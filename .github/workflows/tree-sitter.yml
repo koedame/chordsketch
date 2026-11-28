@@ -118,13 +118,19 @@ jobs:
       # fails when a file is not in the formatter's layout; run
       # `ts_query_ls format queries/` to fix that.
       #
-      # Capture names are free-form identifiers whose meaning the consuming
-      # editor assigns, so they are deliberately not checked: Neovim and Helix
-      # use different vocabularies, which is why queries/helix/ is its own set.
+      # Capture names are checked too, against the list nvim-treesitter
+      # accepts (.tsqueryrc.json), because the files directly under queries/
+      # are the ones submitted there. Helix reads a different vocabulary, so
+      # queries/helix/ is skipped by the first command and checked on its own
+      # by the second: `--config` replaces .tsqueryrc.json, which leaves the
+      # capture names free and maps the `helix` directory onto the chordpro
+      # parser.
       - name: Check queries
         run: |
           if [ -z "$(find queries -name '*.scm')" ]; then
             echo "::error::No query files found under queries/ — nothing was validated."
             exit 1
           fi
-          ts_query_ls check --format queries/
+          ts_query_ls check --format --ignore helix queries/
+          ts_query_ls check --format queries/helix \
+            --config '{"parser_install_directories":["."],"parser_aliases":{"helix":"chordpro"}}'

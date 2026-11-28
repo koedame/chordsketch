@@ -83,7 +83,7 @@ export interface ChordProDesktopEditorProps {
  * every capture in the body colour (#711).
  *
  * The captures left out are deliberate. `@string` (a directive's
- * value) and `@embedded` (the lines inside a verbatim
+ * value) and `@markup.raw.block` (the lines inside a verbatim
  * `{start_of_abc}` block) are copy, not syntax — the design-system
  * editor reference leaves both unstyled, and so does
  * `<ChordSourceArea>` in `@chordsketch/react`.

@@ -25,7 +25,7 @@ Part of the [ChordSketch](https://github.com/koedame/chordsketch) project.
 
 | File | Capture vocabulary | Purpose |
 |---|---|---|
-| `queries/highlights.scm` | standard tree-sitter highlight names | Directives, chord names, comments, delegate-block bodies |
+| `queries/highlights.scm` | nvim-treesitter highlight names (`@markup.raw.block` for delegate-block bodies) | Directives, chord names, comments, delegate-block bodies |
 | `queries/folds.scm` | nvim-treesitter (`@fold`) | Folds each `{start_of_abc}` … `{end_of_abc}` delegate block |
 | `queries/indents.scm` | nvim-treesitter (`@indent.zero` / `@indent.auto`) | Pins ChordPro lines to column 0; leaves delegate-block bodies to the editor |
 | `queries/helix/highlights.scm` | Helix (`@comment.line`, `@keyword.directive`, `@markup.raw.block`) | The same nodes as `queries/highlights.scm`, named in Helix's vocabulary |
@@ -42,12 +42,16 @@ Every query under `queries/` is checked against the generated parser in CI
 with [`ts_query_ls`](https://github.com/ribru17/ts_query_ls)
 (`.github/workflows/tree-sitter.yml`), so a query referencing a node type
 that `grammar.js` no longer produces fails the build, as does a file that is
-not in the formatter's layout. To check locally, build the parser and run the
-same command:
+not in the formatter's layout. The top-level files are also checked against
+the capture names nvim-treesitter accepts (`.tsqueryrc.json`); `queries/helix/`
+keeps Helix's own names and is checked without that list. To check locally,
+build the parser and run the same commands:
 
 ```bash
 npx tree-sitter build -o chordpro.so
-ts_query_ls check --format queries/   # `ts_query_ls format queries/` fixes layout
+ts_query_ls check --format --ignore helix queries/   # `ts_query_ls format queries/` fixes layout
+ts_query_ls check --format queries/helix \
+  --config '{"parser_install_directories":["."],"parser_aliases":{"helix":"chordpro"}}'
 ```
 
 ## Usage
