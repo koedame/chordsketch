@@ -331,7 +331,6 @@ class ContentTests(unittest.TestCase):
             head = repo.commit("head")
             self.assertEqual(_paths(repo.check(base, head)), [path])
 
-
     def test_removed_rust_assertions_are_reported_when_the_head_file_holds_a_nul_byte(self) -> None:
         # git treats a file with a NUL byte near the top as binary and prints no
         # hunks, so the line counts must be read in text mode.
