@@ -18,7 +18,6 @@
 ;
 ; Copy destination: runtime/queries/chordpro/highlights.scm, either in
 ; ~/.config/helix or in a helix-editor/helix checkout.
-
 (comment) @comment.line
 
 ; Directives: {name} and {name: value}

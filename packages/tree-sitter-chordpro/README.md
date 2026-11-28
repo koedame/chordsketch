@@ -38,9 +38,17 @@ construct opens an indent level. Copy the file that matches your editor,
 not the other one: see
 [`docs/editors.md`](https://github.com/koedame/chordsketch/blob/main/docs/editors.md).
 
-Every query under `queries/` is compiled against the generated parser in CI
+Every query under `queries/` is checked against the generated parser in CI
+with [`ts_query_ls`](https://github.com/ribru17/ts_query_ls)
 (`.github/workflows/tree-sitter.yml`), so a query referencing a node type
-that `grammar.js` no longer produces fails the build.
+that `grammar.js` no longer produces fails the build, as does a file that is
+not in the formatter's layout. To check locally, build the parser and run the
+same command:
+
+```bash
+npx tree-sitter build -o chordpro.so
+ts_query_ls check --format queries/   # `ts_query_ls format queries/` fixes layout
+```
 
 ## Usage
 
