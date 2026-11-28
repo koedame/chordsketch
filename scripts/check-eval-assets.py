@@ -3,7 +3,7 @@
 
 Lists the changes in a pull request that rewrite what "correct" means for the
 project, so that a maintainer reads them before the pull request is merged
-(ADR-0097, `.claude/rules/pr-workflow.md` condition 5).
+and automated merging skips it.
 
 Two kinds of hit, both read from `git diff <base>...<head>` with renames
 disabled (a rename is the deletion of the old path plus an addition):
@@ -234,8 +234,7 @@ def render(findings: list[Finding]) -> str:
     paths = sorted({f.path for f in findings})
     lines = [
         f"**Evaluation assets changed in {len(paths)} file(s).** A maintainer merges this "
-        "pull request after reading the diffs listed below; an AI assistant does not "
-        "enqueue it (`.claude/rules/pr-workflow.md`, condition 5).",
+        "pull request after reading the diffs listed below; automated merging skips it.",
         "",
         "| Path | Change | Why it is flagged |",
         "|---|---|---|",

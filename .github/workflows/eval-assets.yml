@@ -3,12 +3,11 @@ name: Eval assets
 # Flags a pull request that changes an evaluation asset (an existing expected
 # output, corpus, threshold or check, listed in ci/eval-assets.toml, or a diff
 # that removes assertions or tests) so that the maintainer merges it after
-# reading the diffs; an AI assistant does not enqueue it (ADR-0097,
-# .claude/rules/pr-workflow.md condition 5).
+# reading the diffs; automated merging skips it.
 #
 # The check is red on a hit and is deliberately NOT a required check: a required
 # red check would stop the maintainer's own merge too. Condition 2 of the
-# bot-merge rule (every check `pass` or `skipping`) is what keeps the assistant
+# automated-merge rule (every check `pass` or `skipping`) is what keeps automation
 # out, because `gh pr checks` reads a failed job as `fail`.
 #
 # `pull_request_target` runs this file and scripts/check-eval-assets.py from the
@@ -17,8 +16,8 @@ name: Eval assets
 # `git diff`; nothing from them is checked out, built or executed. The token holds `contents: read` and
 # `pull-requests: write` (the label and one comment) and nothing else.
 #
-# It stays off the LINUX_RUNNER pool because it runs under
-# `pull_request_target` (.claude/rules/ci-parallelization.md §7). The merge
+# It runs on a GitHub-hosted runner because it runs under
+# `pull_request_target`. The merge
 # queue has nothing to check: the job passes without running a step.
 
 on:

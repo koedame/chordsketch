@@ -47,7 +47,7 @@ Install the CLI (more [install options](#installation) below):
 
 ```bash
 brew install --formula koedame/tap/chordsketch   # macOS / Linux
-cargo install chordsketch                        # any platform with Rust 1.88+
+cargo install chordsketch --locked               # any platform with Rust 1.89+
 ```
 
 Save a chart as `song.cho`:
@@ -82,8 +82,7 @@ output, CLI flags, binding surfaces, and the minimum supported Rust
 version can all change in a `0.x` bump, without a deprecation cycle.
 Breaking changes are named in the [CHANGELOG](CHANGELOG.md), and larger
 ones get a guide under [`docs/migration/`](docs/migration/). Pin an exact
-version if you depend on this crate today. The full policy is in
-[Versioning and release process](docs/releasing.md#pre-10-breaking-changes-are-expected).
+version if you depend on this crate today.
 
 ## Try it Online
 
@@ -94,8 +93,7 @@ ChordPro text editor and the iReal Pro bar-grid GUI editor at runtime.
 The same engine embedded through each UI package, one editable page per
 binding: [Vue](https://koedame.github.io/chordsketch/vue/) and
 [Svelte](https://koedame.github.io/chordsketch/svelte/). The ChordPro
-playground is the `@chordsketch/react` surface
-([ADR-0053](docs/adr/0053-framework-demos-live-in-the-playground.md)).
+playground is the `@chordsketch/react` surface.
 
 ## Documentation
 
@@ -104,7 +102,7 @@ embedding recipes for `@chordsketch/react`, per-component API
 reference, and cross-binding render / transpose guides. The
 canonical Markdown sources live under
 [`docs/sdk/`](docs/sdk/README.md) and the docs site renders them
-in-place (see [ADR-0021](docs/adr/0021-docs-site-co-located-with-playground.md)).
+in-place.
 
 ## Editor Integration
 
@@ -112,8 +110,8 @@ ChordSketch provides syntax highlighting and Language Server Protocol (LSP)
 support for multiple editors:
 
 - **VS Code / Cursor / Windsurf / VSCodium** — install the [ChordSketch extension](https://marketplace.visualstudio.com/items?itemName=koedame.chordsketch)
-- **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, etc.) — install the ChordSketch plugin
-- **Zed** — install the ChordSketch extension from the extensions panel
+- **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, etc.) — build the plugin from source (not yet on the JetBrains Marketplace)
+- **Zed** — install the extension from source as a dev extension (not yet in the Zed extension registry)
 - **Neovim** — manual tree-sitter + LSP configuration
 - **Helix** — manual grammar + LSP configuration
 
@@ -234,6 +232,10 @@ was ambiguous.
 sudo port install chordsketch
 ```
 
+The MacPorts port is updated after each release, so `port install` can install
+an older release than the other channels. Run `port info chordsketch` to see
+the version it will install.
+
 ### Scoop (Windows)
 
 ```bash
@@ -280,12 +282,16 @@ docker run --rm -v "$PWD:/data" ghcr.io/koedame/chordsketch /data/song.cho
 ### From crates.io
 
 ```bash
-cargo install chordsketch
+cargo install chordsketch --locked
 ```
+
+`--locked` builds with the dependency versions the release was tested with.
+Without it, Cargo may pick a newer dependency release that needs a newer Rust
+than 1.89 and the build fails.
 
 ### From source
 
-Requires Rust 1.88 or later.
+Requires Rust 1.89 or later.
 
 ```bash
 git clone https://github.com/koedame/chordsketch.git
@@ -311,7 +317,7 @@ it carries no identifier, no document content, and not even your app or OS
 version (the request header names only the updater library), but GitHub
 sees your IP address like any web server does. If a newer version exists,
 the app shows its release notes and installs it only after you accept. The
-Flatpak build never checks (the store delivers updates). To stop the
+Flatpak build, which is not published to Flathub yet, never checks for updates (the store would deliver them). To stop the
 automatic check, turn off **Help → Check for Updates Automatically**; the
 choice is kept between launches. **Help → Check for Updates Now** still
 checks when you ask for it. See [Privacy](#privacy).
@@ -357,9 +363,7 @@ distribution for nothing, but the glibc floor still applies: it runs on
 RHEL 10 (glibc 2.39) and not on RHEL 8 (2.28) or RHEL 9 (2.34). RHEL 8
 and 9 therefore have no desktop bundle in any format. The CLI is the
 option there — it has no such constraint, running on glibc 2.18+ with
-no system dependencies
-([ADR-0056](https://github.com/koedame/chordsketch/blob/main/docs/adr/0056-desktop-bundles-target-ubuntu-2204.md),
-[ADR-0057](https://github.com/koedame/chordsketch/blob/main/docs/adr/0057-desktop-rpm-stays-a-webkit2gtk-41-channel.md)).
+no system dependencies.
 
 The libraries the `.AppImage` carries (webkit2gtk, GTK, GLib and what
 they need, mostly LGPL) are listed with their versions, source packages
@@ -435,7 +439,7 @@ workflow — no Rust toolchain required:
 ```yaml
 - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-- uses: koedame/chordsketch/packages/github-action@action-v1
+- uses: koedame/chordsketch/packages/github-action@v0.9.1
   id: render
   with:
     input: songs/setlist.cho
@@ -577,9 +581,7 @@ reference and additional examples.
 - [Unified SDK guide (all bindings, task-oriented)](docs/sdk/README.md)
 - [Editor integration guide](docs/editors.md)
 - [Configuration guide](docs/configuration.md)
-- [Versioning and release process](docs/releasing.md)
 - [GitHub Action reference](docs/github-action.md)
-- [Architecture decision records](docs/adr/README.md)
 - [SECURITY.md](SECURITY.md)
 - [TRADEMARK.md](TRADEMARK.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -647,5 +649,4 @@ Third-party dependency notices are in [NOTICE](NOTICE) and
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). They ship with the CLI
 archives, container images, the desktop app, the VS Code extension, the
 wasm and napi npm packages, and the PyPI, RubyGems, Maven, and Swift
-packages — see
-[ADR-0085](docs/adr/0085-binaries-ship-a-generated-third-party-license-notice.md).
+packages.

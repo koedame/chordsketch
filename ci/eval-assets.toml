@@ -5,8 +5,8 @@
 # lists every pull request that modifies, deletes or changes the type of an
 # existing file matched below. Adding a new file is not a change and is not
 # reported; a rename counts as the deletion of the old path. A pull request that
-# is reported is merged by the maintainer after reading the listed diffs
-# (ADR-0097, `.claude/rules/pr-workflow.md` condition 5).
+# is reported is merged by the maintainer after reading the listed diffs;
+# automated merging skips it.
 #
 # `*` matches within one path segment, `**` any number of segments. The
 # registry is read from the base branch, so a pull request cannot remove its

@@ -3,8 +3,8 @@ name: Publishable
 # Fails when something this repository publishes could no longer be
 # published: a package a registry would refuse, a publish dry run that
 # warns, a file that must not ship, a package that installs but does not
-# load. ADR-0070 records why this exists; `docs/publishing-requirements.md`
-# lists every condition per registry and the job that checks it.
+# load. Before this workflow, such a problem surfaced only when a registry
+# was asked to take the release.
 #
 # The checks are defined once, in `scripts/_publish_checks.py`, and
 # `publish-registries.yml` runs the same definitions before it publishes
@@ -12,8 +12,8 @@ name: Publishable
 # held to.
 #
 # The `Publishable` job at the bottom is the required status check, and
-# every change reaches `main` through the merge queue, where every job runs
-# (ADR-0079). On a pull request the `scope` job runs them only when the
+# every change reaches `main` through the merge queue, where every job runs.
+# On a pull request the `scope` job runs them only when the
 # change touches something they read or adds a large file
 # (`packaging_reasons` in `scripts/_publish_checks.py`); otherwise they are
 # skipped and `Publishable` passes, so the author waits for them once, in
@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
 
 # Linux-only, so this guards against stale runs piling up on Linux
-# capacity rather than the macOS ceiling (`.claude/rules/ci-parallelization.md` §5).
+# capacity rather than the macOS ceiling.
 concurrency:
   group: publishable-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -370,7 +370,7 @@ jobs:
       - name: Stage with the release staging script
         run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
 
-      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1
         with:
           ruby-version: "3.3"
 
@@ -419,10 +419,16 @@ jobs:
       - name: Stage with the release staging script
         run: packages/kotlin/scripts/stage-jni-libs.sh jni-artifacts
 
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "17"
           distribution: "temurin"
+
+      - uses: ./.github/actions/gradle-cache
+        with:
+          phase: restore
+          directory: packages/kotlin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Maven Central refuses unsigned artifacts, so the check requires a
       # signature on every file. The release signs with its own key; a pull
@@ -442,6 +448,12 @@ jobs:
       - name: Publish to a scratch repository and check it
         run: python3 scripts/check-publishable.py maven
 
+      - uses: ./.github/actions/gradle-cache
+        with:
+          phase: save
+          directory: packages/kotlin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
   container-image:
     name: GHCR and Docker Hub
     needs: [scope]
@@ -456,7 +468,7 @@ jobs:
           toolchain: stable
 
       - name: Install cross
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cross
 
@@ -504,7 +516,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: Homebrew/actions/setup-homebrew@63a2d4d8d4193eab3e62b1b782ff3ab8408f5b29 # master
+      - uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # master
 
       - name: Generate, audit and style-check
         run: python3 scripts/check-publishable.py homebrew
@@ -559,13 +571,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "17"
           distribution: "temurin"
 
+      - uses: ./.github/actions/gradle-cache
+        with:
+          phase: restore
+          directory: packages/jetbrains-plugin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Build and check the plugin distribution
         run: python3 scripts/check-publishable.py jetbrains
+
+      - uses: ./.github/actions/gradle-cache
+        with:
+          phase: save
+          directory: packages/jetbrains-plugin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
   macports:
     name: MacPorts

@@ -61,8 +61,7 @@ jobs:
         # which makes `require 'chordsketch'` fail with "version
         # `GLIBC_2.39' not found" on every older distribution. `cross`
         # builds inside a pinned container whose sysroot is glibc 2.23.
-        # See ADR-0046.
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cross
 
@@ -140,7 +139,7 @@ jobs:
         # already built with `cross`, sits at 2.18. Same pin as
         # `kotlin.yml`, which has used `cross` for this target all along.
         if: matrix.cross
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cross
 
@@ -204,7 +203,7 @@ jobs:
           path: packages/ruby/lib/x86_64-linux/
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1
         with:
           ruby-version: "3.3"
 
@@ -260,7 +259,7 @@ jobs:
     # Enforce `bash -eo pipefail` in `run:` blocks. Scoped to this job
     # rather than workflow-level because ruby.yml has a Windows matrix
     # cell (build-native-others) whose `run:` blocks must keep pwsh
-    # defaults. See issue #1845 (fix-propagation from PR #1821).
+    # defaults. See issue #1845 (the same fix PR #1821 made elsewhere).
     defaults:
       run:
         shell: bash
@@ -268,6 +267,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      # Only a commit that is on main is released. A deployment branch policy
+      # looks at the ref the run started from, not at the commit this job
+      # checks out, and a tag can be pushed on any commit. This runs before any
+      # step that executes the checked-out code.
+      - name: Require a release commit on main
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}") || {
+            echo "::error::${TAG} is not a tag of this repository"
+            exit 1
+          }
+          git merge-base --is-ancestor "$commit" origin/main || {
+            echo "::error::${TAG} is not on main: only commits on main are released"
+            exit 1
+          }
 
       - name: Check required secrets present
         # RubyGems uses trusted publishing (OIDC), so there are no long-lived
@@ -325,7 +344,7 @@ jobs:
 
       - name: Set up Ruby
         if: steps.oidc.outputs.available == 'true'
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1
         with:
           ruby-version: "3.3"
 
