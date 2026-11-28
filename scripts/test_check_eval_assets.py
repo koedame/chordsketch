@@ -332,6 +332,47 @@ class ContentTests(unittest.TestCase):
             self.assertEqual(_paths(repo.check(base, head)), [path])
 
 
+    def test_removed_rust_assertions_are_reported_when_the_head_file_holds_a_nul_byte(self) -> None:
+        # git treats a file with a NUL byte near the top as binary and prints no
+        # hunks, so the line counts must be read in text mode.
+        path = "crates/a/tests/t.rs"
+        base_text = "#[test]\nfn t() {\n    assert_eq!(1, 1);\n    assert_eq!(2, 2);\n    assert_eq!(3, 3);\n}\n"
+        with _make({path: base_text}) as (repo, base):
+            (repo.root / path).write_bytes(b"// \x00\nfn t() {\n}\n")
+            head = repo.commit("head")
+            findings = repo.check(base, head)
+        self.assertEqual(_paths(findings), [path])
+        self.assertIn("fewer assertion or test lines", findings[0].rule)
+
+    def test_an_added_rust_ignore_is_reported_when_the_head_file_holds_a_nul_byte(self) -> None:
+        path = "crates/a/tests/t.rs"
+        with _make({path: "#[test]\nfn t() {}\n"}) as (repo, base):
+            (repo.root / path).write_bytes(b"#[test]\n#[ignore]\n// \x00\nfn t() {}\n")
+            head = repo.commit("head")
+            findings = repo.check(base, head)
+        self.assertEqual(_paths(findings), [path])
+        self.assertIn("added `#[ignore]`", findings[0].rule)
+
+    def test_removed_js_expectations_are_reported_when_the_head_file_holds_a_nul_byte(self) -> None:
+        path = "packages/p/a.test.ts"
+        base_text = "it('a', () => {\n  expect(1).toBe(1);\n  expect(2).toBe(2);\n});\n"
+        with _make({path: base_text}) as (repo, base):
+            (repo.root / path).write_bytes(b"// \x00\n")
+            head = repo.commit("head")
+            findings = repo.check(base, head)
+        self.assertEqual(_paths(findings), [path])
+
+    def test_removed_assertions_are_reported_when_gitattributes_marks_the_file_as_binary(self) -> None:
+        path = "crates/a/tests/t.rs"
+        base_text = "#[test]\nfn t() {\n    assert_eq!(1, 1);\n    assert_eq!(2, 2);\n}\n"
+        with _make({path: base_text}) as (repo, base):
+            repo.write(".gitattributes", "*.rs -diff\n")
+            repo.write(path, "fn t() {\n}\n")
+            head = repo.commit("head")
+            findings = repo.check(base, head)
+        self.assertEqual(_paths(findings), [path])
+
+
 class RenderAndExitCodeTests(unittest.TestCase):
     def _run(self, repo: _Repo, base: str, head: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
