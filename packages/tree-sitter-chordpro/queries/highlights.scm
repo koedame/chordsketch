@@ -25,7 +25,7 @@
   name: (directive_name) @keyword
   "}" @punctuation.bracket)
 
-(block_content) @embedded
+(block_content) @markup.raw.block
 
 ; Chord annotations: [Am], [G/B]
 (chord
