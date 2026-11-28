@@ -53,3 +53,5 @@ bool tree_sitter_chordpro_external_scanner_scan(void *payload, TSLexer *lexer,
   lexer->result_symbol = COMMENT;
   return true;
 }
+
+// fuzz check
