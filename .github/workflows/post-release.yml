@@ -336,8 +336,7 @@ jobs:
           cat snap/snapcraft.yaml
 
       - name: Install snapcraft
-        run: |
-          sudo snap install snapcraft --classic
+        uses: ./.github/actions/install-snapcraft
 
       - name: Build snap
         run: |
