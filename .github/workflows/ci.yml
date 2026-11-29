@@ -259,6 +259,27 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check-checkout-tag-ref.py
 
+      # The workflows that carry a required check run on every pull request and
+      # on the merge queue: a check that does not report leaves the pull
+      # request pending until the queue times out.
+      - name: Required workflows report on pull requests and the merge queue
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-required-workflows.py
+
+      # Everything tracked is written in English. The few files that hold
+      # Japanese or Korean as test data are listed, with their line counts, in
+      # `ci/english-only-baseline.json`. The title, body and commit messages of
+      # a pull request are checked by `pr-metadata.yml`.
+      - name: Tracked text is English
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-english-only.py
+
+      # The text, HTML and PDF renderers are tested on the same directives and
+      # share their input limits (`MAX_COLUMNS`).
+      - name: Renderer parity
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-renderer-parity.py
+
       # The Windows preview handler and the desktop app ship in one installer
       # and embed WebView2 through the same `wry` / `windows` / `windows-core`,
       # so the handler's requirements are held at the versions Tauri resolves.
@@ -400,6 +421,10 @@ jobs:
             scripts/test_check_suppressions.py \
             scripts/test_check_runs_on.py \
             scripts/test_check_checkout_tag_ref.py \
+            scripts/test_check_required_workflows.py \
+            scripts/test_check_english_only.py \
+            scripts/test_check_pr_metadata.py \
+            scripts/test_check_renderer_parity.py \
             scripts/test_pr_automation_same_repo.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \
