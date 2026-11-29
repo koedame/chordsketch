@@ -445,9 +445,15 @@ describe('createIrealbEditor — per-field mutation coverage', () => {
     // Programmatically force an out-of-band value — `<select>`
     // will accept this even though no <option> matches.
     keyRoot.value = 'Z-bogus';
-    expect(() => keyRoot.dispatchEvent(new Event('change', { bubbles: true }))).toThrow(
-      /decodeKeyRootValue/,
-    );
+    let thrown: unknown;
+    try {
+      keyRoot.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toMatch(/decodeKeyRootValue/);
 
     editor.destroy();
   });
