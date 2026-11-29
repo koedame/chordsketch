@@ -1,0 +1,6 @@
+Image Test
+[Image: photo.jpg]
+[Image: logo.png]
+[Image: cover.jpg]
+[Image: banner.jpg]
+[Image: full.jpg]

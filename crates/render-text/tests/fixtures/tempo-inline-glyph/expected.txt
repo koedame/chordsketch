@@ -1,0 +1,6 @@
+Tempo Glyph
+G
+Start the song
+[Tempo: 120 BPM (Allegro)]
+C
+Pick up the pace
