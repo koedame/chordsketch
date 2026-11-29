@@ -8,4 +8,6 @@ The `.pen` design file has been removed. These images are a record of how the
 templates looked when it was removed and are not updated afterwards. The
 implementation and `design-system/tokens.css` are the source of truth; the
 colors, fonts, and the logo used by the slides are all defined there and in
-`assets/logo.svg`, and the icons are from [Lucide](https://lucide.dev).
+`assets/logo.svg`, and the icons are from [Lucide](https://lucide.dev). Lucide is under the ISC
+License (the icons it inherits from Feather are also under the MIT License); both
+texts are in `design-system/LICENSE-LUCIDE.txt` and the repository's `NOTICE`.

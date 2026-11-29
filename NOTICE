@@ -177,3 +177,21 @@ All are licensed under the SIL Open Font License, Version 1.1. The license
 text ships next to the files: `font-licenses.txt` at the root of the deployed
 site, and `design-system/fonts/LICENSE-*.txt`. The same text is available with
 a FAQ at https://openfontlicense.org
+
+===============================================================================
+Lucide — icons (Lucide Icons and Contributors; Cole Bemis for the Feather icons)
+===============================================================================
+
+Some icons are drawn from Lucide (https://github.com/lucide-icons/lucide): the
+chevrons-up-down caret that the select controls of `packages/react/`,
+`packages/react-ui/`, `packages/vue/`, `packages/svelte/`,
+`packages/ui-irealb-editor/` and `packages/playground/` paint as an inline SVG
+in their stylesheets, the icons on the design-system reference pages
+(`design-system/`), and the icons in the slide images in
+`design-system/slides/`.
+
+Lucide is licensed under the ISC License, Copyright (c) 2026 Lucide Icons and
+Contributors. The icons it inherits from the Feather project, among them
+music, code, monitor, terminal and arrow-right, are also under the MIT License,
+Copyright (c) 2013-present Cole Bemis. Both license texts are copied in
+`design-system/LICENSE-LUCIDE.txt` and in `THIRD_PARTY_LICENSES.md`.
