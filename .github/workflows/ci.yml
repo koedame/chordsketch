@@ -9,9 +9,12 @@ on:
   # runs the required checks on the merge group before it lands.
   merge_group:
 
+# Only a newer push to the same PR cancels an older run. Pushes to `main`,
+# merge-queue groups and manual dispatches always run to completion, so
+# every commit on `main` keeps its own result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Fail-closed default: jobs that need write scopes must opt in via
 # job-level `permissions:`. See issue #1839.
