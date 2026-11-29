@@ -357,11 +357,11 @@
     },
     "chord_name": {
       "type": "PATTERN",
-      "value": "[^\\[\\]\\n]+"
+      "value": "[^\\[\\]\\r\\n]+"
     },
     "lyrics": {
       "type": "PATTERN",
-      "value": "[^\\[\\n{}]+"
+      "value": "[^\\[\\r\\n{}]+"
     }
   },
   "extras": [
