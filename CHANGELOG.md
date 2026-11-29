@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **VS Code extension: `chordsketch.lsp.path` is now machine-scoped.** The
+  setting is read only from user (or remote) settings and is ignored in
+  workspace and folder settings. If you set it in a workspace
+  `settings.json`, move it to your user settings.
 - **Breaking: external notation tools are off by default.** ABC, Lilypond
   and MusicXML sections are no longer handed to abc2svg, Lilypond or
   MuseScore just because the tool is installed: `delegates.abc2svg`,

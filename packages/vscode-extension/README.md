@@ -113,7 +113,7 @@ Settings live under **ChordSketch** in Settings UI (or edit
 | Setting | Type | Default | Purpose |
 |---|---|---|---|
 | `chordsketch.lsp.enabled` | `boolean` | `true` | Enable the Language Server (diagnostics, completions, hover, formatting). |
-| `chordsketch.lsp.path` | `string` | `""` | Absolute path to a `chordsketch-lsp` binary. Empty uses (1) the binary on `PATH` if present, then (2) the bundled binary for your platform. |
+| `chordsketch.lsp.path` | `string` | `""` | Absolute path to a `chordsketch-lsp` binary. Machine-scoped: honoured only in user (or remote) settings, and ignored in workspace and folder settings. Empty uses (1) the binary on `PATH` if present, then (2) the bundled binary for your platform. |
 
 ## Features
 

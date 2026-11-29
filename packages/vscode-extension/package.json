@@ -134,7 +134,8 @@
         "chordsketch.lsp.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the chordsketch-lsp binary. If empty, the extension looks on the system PATH first, then falls back to the bundled binary (if present)."
+          "scope": "machine",
+          "description": "Path to the chordsketch-lsp binary. Can only be set in user (or remote) settings, not in workspace or folder settings. If empty, the extension looks on the system PATH first, then falls back to the bundled binary (if present)."
         }
       }
     }
