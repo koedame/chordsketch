@@ -14,6 +14,12 @@ Checked in every `.github/workflows/*.yml` / `*.yaml`:
   every following line of the block;
 - no non-comment line may contain `self-hosted`.
 
+On top of that, every runner label must come from `ALLOWED_LABELS` (or be a
+`matrix.*` expression), so a floating alias such as `ubuntu-latest`, or an old
+image, cannot be introduced by accident; and every workflow that runs a job on
+macOS must declare a top-level `concurrency:` block of one of the two shapes
+that keep the account's macOS slots from piling up.
+
 Usage: check-runs-on.py [WORKFLOWS_DIR]   (default `.github/workflows`)
 """
 from __future__ import annotations
@@ -25,6 +31,113 @@ from pathlib import Path
 KEY = re.compile(r"^(\s*)(?:-\s+)?(runs-on|runner|os)\s*:(.*)$")
 VARS = re.compile(r"\bvars\s*[.\[]")
 SELF_HOSTED = re.compile(r"self-hosted", re.IGNORECASE)
+
+
+# Runner labels a job may name. Linux is pinned to one image; macOS and Windows
+# use the hosted alias, which is the only form GitHub offers for them.
+ALLOWED_LABELS = frozenset(
+    {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"}
+)
+# Labels allowed only in one workflow (and only for the named key). The
+# desktop bundles link the build host's webkit2gtk, so the runner label is the
+# support floor of the shipped Linux package. `ci.yml`'s `Test` matrix keeps
+# `ubuntu-latest` as the `os` cell because required checks are matched by that
+# name; the cell's real runner comes from an `include` entry.
+LABEL_EXCEPTIONS = {
+    ("desktop-build.yml", "runner"): frozenset({"ubuntu-22.04"}),
+    ("desktop-release.yml", "runner"): frozenset({"ubuntu-22.04"}),
+    ("ci.yml", "os"): frozenset({"ubuntu-latest"}),
+}
+MATRIX_EXPRESSION = re.compile(
+    r"^\$\{\{\s*matrix\.[\w.]+(?:\s*\|\|\s*matrix\.[\w.]+)*\s*\}\}$"
+)
+
+# Workflows whose `concurrency:` block is known not to follow the shape below.
+# Do not add to this set: fix the workflow, or change the rule and the check.
+CONCURRENCY_DEVIATIONS = frozenset({"ci.yml", "tree-sitter.yml"})
+PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
+PR_SCOPED_CANCEL = "${{ github.event_name == 'pull_request' }}"
+
+
+def _values(raw: str) -> list[str]:
+    """Split the value after `key:` into labels (a scalar or a flow list)."""
+    value = raw.split(" #", 1)[0].strip()
+    if value.startswith("[") and value.endswith("]"):
+        items = [item.strip() for item in value[1:-1].split(",")]
+    else:
+        items = [value]
+    return [item.strip("'\"") for item in items if item]
+
+
+def find_label_violations(source: str, name: str) -> list[tuple[int, str, str]]:
+    """Return `(line, reason, text)` for every runner label outside the allowlist."""
+    violations: list[tuple[int, str, str]] = []
+    block_indent: int | None = None
+    for number, line in enumerate(source.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None and indent <= block_indent:
+            block_indent = None
+        code = line.split(" #", 1)[0]
+        labels: list[tuple[str, str]] = []
+        match = KEY.match(code)
+        if match is not None:
+            key = match.group(2)
+            labels = [(key, label) for label in _values(match.group(3))]
+            if key == "runs-on" and not match.group(3).strip():
+                block_indent = len(match.group(1))
+        elif block_indent is not None and stripped.startswith("- "):
+            labels = [("runs-on", label) for label in _values(stripped[2:])]
+        for key, label in labels:
+            if (
+                label in ALLOWED_LABELS
+                or label in LABEL_EXCEPTIONS.get((name, key), ())
+                or MATRIX_EXPRESSION.match(label)
+            ):
+                continue
+            violations.append(
+                (number, f"`{key}` names `{label}`, which is not an allowed runner", line)
+            )
+    return violations
+
+
+def find_concurrency_violations(source: str, name: str) -> list[tuple[int, str, str]]:
+    """Return a violation when a macOS workflow lacks the required `concurrency:` shape."""
+    lines = source.splitlines()
+    code_lines = [ln.split(" #", 1)[0] for ln in lines if not ln.strip().startswith("#")]
+    if not any("macos-" in ln for ln in code_lines) or name in CONCURRENCY_DEVIATIONS:
+        return []
+    group = cancel = None
+    in_block = False
+    for ln in lines:
+        if ln.startswith("concurrency:"):
+            in_block = True
+            continue
+        if in_block:
+            if ln and not ln[0].isspace():
+                break
+            code = ln.split(" #", 1)[0].strip()
+            if code.startswith("group:"):
+                group = code[len("group:") :].strip()
+            elif code.startswith("cancel-in-progress:"):
+                cancel = code[len("cancel-in-progress:") :].strip()
+    if group is None or cancel is None:
+        return [
+            (1, "runs a job on macOS but has no top-level `concurrency:` with `group` and `cancel-in-progress`", "")
+        ]
+    if cancel == "false" or (PR_SCOPED_GROUP in group and cancel == PR_SCOPED_CANCEL):
+        return []
+    return [
+        (
+            1,
+            "macOS `concurrency:` must be `group: <name>-${{ github.event.pull_request.number || github.ref }}` "
+            "with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, or `cancel-in-progress: false` "
+            f"for a release workflow (found group `{group}`, cancel-in-progress `{cancel}`)",
+            "",
+        )
+    ]
 
 
 def find_violations(source: str) -> list[tuple[int, str, str]]:
@@ -64,18 +177,24 @@ def main(argv: list[str]) -> int:
         return 1
     failed = False
     for path in files:
-        for number, reason, line in find_violations(path.read_text(encoding="utf-8")):
+        text = path.read_text(encoding="utf-8")
+        found = [
+            *find_violations(text),
+            *find_label_violations(text, path.name),
+            *find_concurrency_violations(text, path.name),
+        ]
+        for number, reason, line in sorted(found):
             failed = True
             print(f"{path}:{number}: {reason}\n  {line.strip()}")
     if failed:
         print(
-            "\nLinux jobs must use `runs-on: ubuntu-24.04`. The repository is public:"
+            "\nLinux jobs must use `runs-on: ubuntu-24.04`; macOS workflows need a `concurrency:` block. The repository is public:"
             "\na fork's pull request could run arbitrary code on a self-hosted runner,"
             "\nor on whatever a repository variable is later set to.",
             file=sys.stderr,
         )
         return 1
-    print(f"{len(files)} workflow files: no variable-selected or self-hosted runner")
+    print(f"{len(files)} workflow files: allowed runner labels only, none variable-selected or self-hosted")
     return 0
 
 

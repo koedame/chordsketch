@@ -61,6 +61,83 @@ class FindViolationsTest(unittest.TestCase):
         self.assertEqual(_reasons(src), [])
 
 
+class FindLabelViolationsTest(unittest.TestCase):
+    def _labels(self, source: str, name: str = "a.yml") -> list[str]:
+        return [reason for _, reason, _ in check_runs_on.find_label_violations(source, name)]
+
+    def test_runs_on_is_an_allowed_label_then_nothing_is_reported(self) -> None:
+        for label in ("ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"):
+            self.assertEqual(self._labels(f"    runs-on: {label}\n"), [], label)
+
+    def test_runs_on_is_the_floating_linux_alias_then_it_is_reported(self) -> None:
+        self.assertEqual(len(self._labels("    runs-on: ubuntu-latest\n")), 1)
+
+    def test_runs_on_is_an_older_linux_image_then_it_is_reported(self) -> None:
+        self.assertEqual(len(self._labels("    runs-on: ubuntu-22.04\n")), 1)
+
+    def test_an_older_linux_image_in_a_desktop_matrix_runner_then_nothing_is_reported(self) -> None:
+        src = "          - runner: ubuntu-22.04\n"
+        self.assertEqual(self._labels(src, "desktop-build.yml"), [])
+        self.assertEqual(len(self._labels(src, "ffi.yml")), 1)
+
+    def test_the_exception_is_for_the_runner_key_only_then_an_os_cell_is_reported(self) -> None:
+        self.assertEqual(len(self._labels("        os: [ubuntu-22.04]\n", "desktop-build.yml")), 1)
+
+    def test_a_matrix_expression_is_the_runner_then_nothing_is_reported(self) -> None:
+        for expr in ("${{ matrix.os }}", "${{ matrix.runner || matrix.os }}", "${{ matrix.platform.runner }}"):
+            self.assertEqual(self._labels(f"    runs-on: {expr}\n"), [], expr)
+
+    def test_a_flow_list_holds_a_label_that_is_not_allowed_then_only_that_one_is_reported(self) -> None:
+        self.assertEqual(len(self._labels("        os: [ubuntu-24.04, macos-13, windows-latest]\n")), 1)
+
+    def test_a_block_runs_on_holds_a_label_that_is_not_allowed_then_it_is_reported(self) -> None:
+        self.assertEqual(len(self._labels("    runs-on:\n      - ubuntu-24.04\n      - macos-12\n    steps:\n      - run: x\n")), 1)
+
+    def test_a_comment_mentions_another_label_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._labels("    runs-on: ubuntu-24.04 # not ubuntu-latest\n"), [])
+
+
+class FindConcurrencyViolationsTest(unittest.TestCase):
+    PR_SCOPED = (
+        "concurrency:\n"
+        "  group: x-${{ github.event.pull_request.number || github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+    )
+
+    def _reasons(self, source: str, name: str = "a.yml") -> list[str]:
+        return [r for _, r, _ in check_runs_on.find_concurrency_violations(source, name)]
+
+    def test_a_workflow_without_macos_has_no_concurrency_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._reasons("jobs:\n  a:\n    runs-on: ubuntu-24.04\n"), [])
+
+    def test_a_macos_workflow_has_the_pr_scoped_shape_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._reasons(self.PR_SCOPED + "jobs:\n  a:\n    runs-on: macos-latest\n"), [])
+
+    def test_a_macos_workflow_never_cancels_then_nothing_is_reported(self) -> None:
+        src = "concurrency:\n  group: release-${{ inputs.tag || github.ref }}\n  cancel-in-progress: false\njobs:\n  a:\n    runs-on: macos-latest\n"
+        self.assertEqual(self._reasons(src), [])
+
+    def test_a_macos_workflow_has_no_concurrency_then_it_is_reported(self) -> None:
+        self.assertEqual(len(self._reasons("jobs:\n  a:\n    runs-on: macos-latest\n")), 1)
+
+    def test_a_macos_matrix_cell_has_no_concurrency_then_it_is_reported(self) -> None:
+        self.assertEqual(len(self._reasons("jobs:\n  a:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04, macos-latest]\n")), 1)
+
+    def test_a_macos_workflow_keys_its_group_by_ref_only_then_it_is_reported(self) -> None:
+        src = "concurrency:\n  group: x-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  a:\n    runs-on: macos-latest\n"
+        self.assertEqual(len(self._reasons(src)), 1)
+
+    def test_a_macos_workflow_cancels_main_runs_too_then_it_is_reported(self) -> None:
+        src = "concurrency:\n  group: x-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: true\njobs:\n  a:\n    runs-on: macos-latest\n"
+        self.assertEqual(len(self._reasons(src)), 1)
+
+    def test_a_comment_mentions_macos_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._reasons("# macos-latest is not used here\njobs:\n  a:\n    runs-on: ubuntu-24.04\n"), [])
+
+    def test_a_known_deviation_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._reasons("jobs:\n  a:\n    runs-on: macos-latest\n", "ci.yml"), [])
+
+
 class MainTest(unittest.TestCase):
     def _run(self, files: dict[str, str]) -> tuple[int, str]:
         with TemporaryDirectory() as tmp:
@@ -81,6 +158,11 @@ class MainTest(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("b.yml:1", out)
+
+    def test_one_workflow_names_a_floating_linux_alias_then_it_exits_one(self) -> None:
+        code, out = self._run({"a.yml": "    runs-on: ubuntu-latest\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("a.yml:1", out)
 
     def test_there_are_no_workflow_files_then_it_exits_one(self) -> None:
         code, _ = self._run({})
