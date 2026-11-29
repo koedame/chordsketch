@@ -108,7 +108,7 @@ jobs:
           # events already resolve GITHUB_SHA to the tagged commit,
           # so this `ref:` is a no-op on that path and a correctness
           # fix for manual re-runs (#2226).
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -380,7 +380,7 @@ jobs:
           # Same source-commit-drift class fixed in the `build` job
           # (#2226); a future placeholder rename in the template would
           # otherwise produce a silently-broken cask on re-dispatch.
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -520,7 +520,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Same source-commit-drift reasoning as `update-cask` above.
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -641,7 +641,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
