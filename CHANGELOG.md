@@ -56,6 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tree-sitter-chordpro` gives a CRLF file the same tree as an LF file.**
+  The carriage return of each line ending used to reach the tree as a
+  stray `content_line` holding a `lyrics` node of just `\r`, after every
+  directive and delegate block, and it was part of every comment and of
+  the last `lyrics` of a line. The grammar now leaves the `\r` out of
+  `lyrics`, `chord_name` and comments, and a corpus file with CRLF input
+  keeps this covered.
 - **PDF output: PNG images with transparency are painted correctly.** An
   RGBA or gray + alpha PNG came out as its alpha mask instead of the
   picture (the page referenced the soft-mask object rather than the image),
