@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pure logic / source-text checks: no DOM is touched, so skip the DOM environment.
 /**
  * Unit tests for the small helper exports of `chordpro-jsx.tsx`
  * (`unicodeAccidentals`, `tokenizeGridLine`, `lyricsCaretRatio`).

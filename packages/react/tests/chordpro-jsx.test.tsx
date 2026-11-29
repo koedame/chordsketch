@@ -3195,10 +3195,11 @@ describe('renderChordproAst', () => {
     expect(comment?.textContent).toBe('cmt');
     const styled = container.querySelector('.lyrics span[style]') as HTMLElement | null;
     expect(styled?.textContent).toBe('styled');
-    // jsdom lowercases generic font-family idents (`Serif` →
-    // `serif`), so use a non-generic family that survives the
-    // round-trip.
-    expect(styled?.style.fontFamily).toBe('Courier New');
+    // The style declaration lowercases generic font-family idents
+    // (`Serif` → `serif`), so use a non-generic family that survives
+    // the round-trip. Like browsers, it serialises a family name that
+    // contains a space with quotes.
+    expect(styled?.style.fontFamily).toBe('"Courier New"');
     expect(styled?.style.fontWeight).toBe('bold');
     expect(styled?.style.fontStyle).toBe('italic');
   });
@@ -3404,7 +3405,7 @@ describe('renderChordproAst', () => {
     );
     const lyrics = container.querySelector('.lyrics') as HTMLElement | null;
     expect(lyrics).not.toBeNull();
-    expect(lyrics?.style.fontFamily).toBe('Courier New');
+    expect(lyrics?.style.fontFamily).toBe('"Courier New"');
     // Bare numeric values clamp into the [0.5, 200] band and emit
     // as point sizes — matches the Rust renderer's
     // `sanitize_css_value` + bare-number fallback.
@@ -3452,7 +3453,7 @@ describe('renderChordproAst', () => {
     );
     const chord = container.querySelector('.chord') as HTMLElement | null;
     expect(chord).not.toBeNull();
-    expect(chord?.style.fontFamily).toBe('Courier New');
+    expect(chord?.style.fontFamily).toBe('"Courier New"');
     expect(chord?.style.color).toBe('blue');
   });
 
@@ -3485,7 +3486,7 @@ describe('renderChordproAst', () => {
     const h1 = container.querySelector('h1') as HTMLElement | null;
     expect(h1).not.toBeNull();
     expect(h1?.textContent).toBe('Styled Song');
-    expect(h1?.style.fontFamily).toBe('Courier New');
+    expect(h1?.style.fontFamily).toBe('"Courier New"');
     expect(h1?.style.fontSize).toBe('32pt');
   });
 
@@ -3651,7 +3652,7 @@ describe('renderChordproAst', () => {
     );
     const lyrics = container.querySelector('section.tab .lyrics') as HTMLElement | null;
     expect(lyrics).not.toBeNull();
-    expect(lyrics?.style.fontFamily).toBe('Courier New');
+    expect(lyrics?.style.fontFamily).toBe('"Courier New"');
   });
 
   test('in-chorus formatting directives are scoped — restored on {end_of_chorus}', () => {

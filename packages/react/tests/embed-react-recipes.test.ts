@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pure logic / source-text checks: no DOM is touched, so skip the DOM environment.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
