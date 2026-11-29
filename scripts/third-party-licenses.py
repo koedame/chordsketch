@@ -134,6 +134,7 @@ TOOLING = [
     "vite",
     "vitest",
     "jsdom",
+    "happy-dom",
     "@types/*",
     "@playwright/*",
     "@axe-core/*",
