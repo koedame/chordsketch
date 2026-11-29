@@ -111,6 +111,15 @@ pub fn is_safe_image_src(src: &str) -> bool {
         return false;
     }
 
+    // An HTML character reference (decimal, hex or named, e.g. `&colon;`) in the first path
+    // segment can spell the colon of a scheme, or a letter of it, to any
+    // consumer that decodes it. A real relative path or URL has no `&` before
+    // its first `/`, `?` or `#`, so refuse the form instead of decoding it.
+    let first_segment_end = normalised.find(['/', '?', '#']).unwrap_or(normalised.len());
+    if normalised[..first_segment_end].contains('&') {
+        return false;
+    }
+
     // If the src contains a colon before any slash it has a URI scheme;
     // allow only http: and https:. A colon that appears after a slash is
     // part of a path segment (e.g. `path/to:file`) and is permitted.
@@ -242,5 +251,65 @@ mod tests {
     fn safe_src_rejects_scheme_with_whitespace_prefix() {
         assert!(!is_safe_image_src(" javascript:alert(1)"));
         assert!(!is_safe_image_src("\tfile:///etc/passwd"));
+    }
+
+    // -- Shared URI corpus ---------------------------------------------------
+
+    /// Decodes the `\u{HEX}` escapes the shared corpus uses for control and
+    /// invisible characters.
+    fn decode_corpus_href(raw: &str) -> String {
+        let mut out = String::new();
+        let mut rest = raw;
+        while let Some(start) = rest.find("\\u{") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 3..];
+            let end = after.find('}').expect("unterminated \\u{ escape in corpus");
+            let code = u32::from_str_radix(&after[..end], 16).expect("hex digits in corpus");
+            out.push(char::from_u32(code).expect("valid code point in corpus"));
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Every `blocked` entry of the corpus shared with the SVG sanitiser, the
+    /// React walker and the playground's docs pipeline must also be refused as
+    /// an image source. `allowed` entries are not checked: that verdict is about
+    /// hyperlinks, and an image source is narrower (no `mailto:`, no absolute
+    /// path).
+    #[test]
+    fn safe_src_rejects_every_blocked_entry_of_shared_corpus() {
+        let corpus = include_str!("../../../tests/fixtures/uri-scheme-corpus.txt");
+        let mut checked = 0;
+        let mut accepted = Vec::new();
+        for line in corpus.lines() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut columns = line.splitn(3, '\t');
+            let (verdict, label, href) = match (columns.next(), columns.next(), columns.next()) {
+                (Some(v), Some(l), Some(h)) => (v, l, decode_corpus_href(h)),
+                _ => panic!("corpus line does not have three tab-separated columns: {line:?}"),
+            };
+            match verdict {
+                "blocked" => {
+                    if is_safe_image_src(&href) {
+                        accepted.push(format!("{label:?}: {href:?}"));
+                    }
+                    checked += 1;
+                }
+                "allowed" => {}
+                other => panic!("unknown corpus verdict {other:?} in line {line:?}"),
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "blocked corpus entries accepted as an image source:\n{}",
+            accepted.join("\n")
+        );
+        assert!(
+            checked >= 40,
+            "corpus looks truncated: {checked} blocked entries"
+        );
     }
 }
