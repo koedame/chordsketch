@@ -15,6 +15,11 @@ on:
       # `crates/render-html` and the other copy of the check. A case added
       # there must fail here until this copy handles it.
       - 'tests/fixtures/uri-scheme-corpus.txt'
+      # The Rust chord-diagram coverage list that
+      # `tests/chord-type-coverage.test.ts` reads and compares with the
+      # editor's producible suffixes. A change to the list alone must
+      # still run that comparison.
+      - 'crates/chordpro/src/voicings.rs'
       - '.github/actions/rust-cache/action.yml'
       # The `wasm-pack` pin this workflow consumes through the
       # composite action (#2225). Without this entry a pin bump
@@ -28,6 +33,11 @@ on:
       # `crates/render-html` and the other copy of the check. A case added
       # there must fail here until this copy handles it.
       - 'tests/fixtures/uri-scheme-corpus.txt'
+      # The Rust chord-diagram coverage list that
+      # `tests/chord-type-coverage.test.ts` reads and compares with the
+      # editor's producible suffixes. A change to the list alone must
+      # still run that comparison.
+      - 'crates/chordpro/src/voicings.rs'
       - '.github/actions/rust-cache/action.yml'
       # The `wasm-pack` pin this workflow consumes through the
       # composite action (#2225). Without this entry a pin bump
