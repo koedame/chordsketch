@@ -30,6 +30,8 @@ updates:
       - "/.github/actions/*"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       # `github/codeql-action/init` and `/analyze` must stay on the same
       # version ("All steps in a workflow that use `github/codeql-action` must
@@ -51,6 +53,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
@@ -63,6 +67,8 @@ updates:
     directory: "/packaging/flatpak"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       pip-minor-patch:
         update-types: ["minor", "patch"]
@@ -77,6 +83,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       docker-minor-patch:
         update-types: ["minor", "patch"]

@@ -20,6 +20,7 @@ node_modules/**
 # Git and editor files
 .gitignore
 .editorconfig
+.npmrc
 **/*.map
 
 # Development artifacts
