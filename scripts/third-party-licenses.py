@@ -106,6 +106,17 @@ BUNDLED = [
         "(see also NOTICE).",
         "crates/ireal/LICENSE-THIRD-PARTY.txt",
     ),
+    (
+        "Lucide icons",
+        "https://github.com/lucide-icons/lucide",
+        "A few Lucide icons are drawn as inline SVG in the stylesheets of the "
+        "published UI packages, the design-system pages and the slide images in "
+        "design-system/slides/. Lucide is under the ISC License; the icons it "
+        "inherits from Feather (music, code, monitor, terminal, arrow-right and "
+        "others) are also under the MIT License of Cole Bemis. Both texts are "
+        "below (see also NOTICE).",
+        "design-system/LICENSE-LUCIDE.txt",
+    ),
 ]
 
 # Directories with a package-lock.json whose packages end up inside a shipped
