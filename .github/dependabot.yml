@@ -7,8 +7,8 @@ version: 2
 # resume when the open PRs are merged or closed — an unattended backlog
 # silently stops updates rather than queueing them. Grouping (below) keeps an
 # ecosystem at one grouped PR plus its majors, so the default limit is reached
-# only by five unmerged majors (cargo, capped at two below, by one unmerged
-# major plus the grouped PR's successor).
+# only by five unmerged majors (cargo, capped at two below, by its grouped PR
+# plus one unmerged major).
 #
 # Schedule: each ecosystem opens its pull requests on its own day (cargo
 # Monday, github-actions Tuesday, pip Saturday, docker Sunday, all 03:00
