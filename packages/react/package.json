@@ -55,7 +55,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE-OFL.txt"
+    "LICENSE-OFL.txt",
+    "LICENSE-LUCIDE.txt"
   ],
   "scripts": {
     "build": "tsup && node -e \"require('fs').copyFileSync('src/styles.css','dist/styles.css')\"",

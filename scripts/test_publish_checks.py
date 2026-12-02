@@ -226,6 +226,44 @@ class LicenseTest(unittest.TestCase):
         self.assertRegex(gemspec, r's\.files\s*=\s*\[[^\]]*"LICENSE"')
 
 
+class LucideLicenseTest(unittest.TestCase):
+    LICENSE = (checks.REPO_ROOT / checks.LUCIDE_SOURCE).read_bytes()
+    CARET = b"a{background:url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 24 24' stroke-linecap='round' stroke-linejoin='round'><path d='m7 15 5 5 5-5'/></svg>\")}"
+    OWN_ICON = b"a{background:url('data:image/svg+xml,%3Csvg viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 9v6%27/%3E%3C/svg%3E')}"
+
+    def test_when_a_stylesheet_carries_a_lucide_icon_and_the_license_is_shipped_it_passes(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, self.LICENSE)]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_a_stylesheet_carries_a_lucide_icon_without_the_license_it_is_reported(self) -> None:
+        problems = checks.lucide_license_problems("@chordsketch/vue", [packed("dist/styles.css", self.CARET)])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("without `LICENSE-LUCIDE.txt`", problems[0])
+
+    def test_when_the_shipped_license_differs_from_the_original_it_is_reported(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, b"ISC\n")]
+        problems = checks.lucide_license_problems("pkg", files)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("differs from", problems[0])
+
+    def test_when_the_license_has_windows_line_endings_it_passes(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, self.LICENSE.replace(b"\n", b"\r\n"))]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_no_stylesheet_carries_a_lucide_icon_no_license_is_asked_for(self) -> None:
+        files = [packed("dist/styles.css", self.OWN_ICON), packed("dist/index.js", self.CARET)]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_a_published_package_stylesheet_carries_a_lucide_icon_it_lists_and_holds_the_license(self) -> None:
+        for name, package in checks.NPM_PACKAGES.items():
+            directory = checks.REPO_ROOT / package.directory
+            sheets = [packed(str(path.relative_to(directory)), path.read_bytes()) for path in (directory / "src").rglob("*.css")] if (directory / "src").is_dir() else []
+            if not checks.lucide_icon_files(sheets):
+                continue
+            self.assertEqual((directory / checks.LUCIDE_LICENSE).read_bytes(), self.LICENSE, name)
+            self.assertIn(checks.LUCIDE_LICENSE, json.loads((directory / "package.json").read_text())["files"], name)
+
+
 class HomebrewFieldTest(unittest.TestCase):
     def test_when_a_formula_sets_a_field_to_a_string_it_is_declared(self) -> None:
         self.assertTrue(checks.formula_declares('class X < Formula\n  license "MIT"\nend\n', "license"))
