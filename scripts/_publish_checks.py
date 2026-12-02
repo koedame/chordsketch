@@ -193,6 +193,52 @@ def font_license_problems(label: str, files: list[PackedFile], notice: str) -> l
     ]
 
 
+LUCIDE_LICENSE = "LICENSE-LUCIDE.txt"
+LUCIDE_SOURCE = "design-system/LICENSE-LUCIDE.txt"
+# Lucide draws every icon on a 24x24 grid with round caps and joins, so an inline
+# SVG data URL carrying both is how its icons look inside a stylesheet.
+SVG_DATA_URL = "data:image/svg+xml"
+LUCIDE_SIGNATURE = ("viewBox='0 0 24 24'", "stroke-linecap='round'", "stroke-linejoin='round'")
+STYLESHEET_SUFFIXES = (".css",)
+
+
+def lucide_icon_files(files: list[PackedFile]) -> list[str]:
+    """Stylesheets in a package that draw an icon the way Lucide's are drawn."""
+    found = []
+    for packed in files:
+        if not packed.path.endswith(STYLESHEET_SUFFIXES):
+            continue
+        text = packed.data.decode("utf-8", errors="replace").replace('"', "'").replace("%27", "'")
+        # Each data URL runs to the end of its `<svg>`; its own quotes make a regex on the URL brittle.
+        urls = [chunk.split("</svg>", 1)[0].split("%3C/svg%3E", 1)[0] for chunk in text.split(SVG_DATA_URL)[1:]]
+        if any(all(mark in url for mark in LUCIDE_SIGNATURE) for url in urls):
+            found.append(packed.path)
+    return found
+
+
+def lucide_license_problems(label: str, files: list[PackedFile]) -> list[str]:
+    """A package whose stylesheets carry Lucide icons has to ship Lucide's license text.
+
+    Lucide is ISC (the icons it inherits from Feather are MIT as well). Both
+    require the copyright notice and permission notice to appear in all copies,
+    and the icons here are inlined into the CSS the package ships, so the text
+    has to be in the tarball, as `LICENSE-LUCIDE.txt` beside the package's own
+    license. `design-system/LICENSE-LUCIDE.txt` is the original.
+    """
+    icons = lucide_icon_files(files)
+    if not icons:
+        return []
+    shipped = next((packed for packed in files if packed.path == LUCIDE_LICENSE), None)
+    if shipped is None:
+        return [
+            f"{label} ships Lucide icons inline in {', '.join(icons)} without `{LUCIDE_LICENSE}`, so the ISC and MIT "
+            f"notices they require would not travel with it; copy {LUCIDE_SOURCE} into the package directory and add it to `files`"
+        ]
+    if shipped.data.replace(b"\r\n", b"\n") != (REPO_ROOT / LUCIDE_SOURCE).read_bytes():
+        return [f"{label} ships a `{LUCIDE_LICENSE}` that differs from {LUCIDE_SOURCE}; copy the original over it"]
+    return []
+
+
 def notice_problems(label: str, files: list[PackedFile], root: str = "", *, always: bool = False) -> list[str]:
     """A package that ships compiled code has to ship the third-party notice with it.
 
@@ -726,6 +772,7 @@ def npm_tarball_problems(
     problems += npm_manifest_problems(manifest, files)
     problems += content_problems(package.name, files, package.large_files)
     problems += license_problems(package.name, files)
+    problems += lucide_license_problems(package.name, files)
     problems += npm_dependency_problems(manifest, released_together, view)
 
     with tempfile.TemporaryDirectory(prefix="npm-dry-run-") as scratch:
