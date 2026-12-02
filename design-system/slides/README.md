@@ -12,3 +12,5 @@ colors, fonts, and the logo used by the slides are all defined there and in
 is under the ISC License (the icons it inherits from Feather are also under the
 MIT License); both texts are in `design-system/LICENSE-LUCIDE.txt`, and the
 repository's `NOTICE` points to them.
+
+The repository line on the closing slide uses Lucide's generic `git-branch` icon rather than the GitHub logo, because GitHub's brand guidelines do not allow the logo to be redrawn or recolored.
