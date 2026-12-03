@@ -84,7 +84,8 @@ jobs:
           # events already resolve GITHUB_SHA to the tagged commit,
           # so this `ref:` is a no-op on that path and a correctness
           # fix for manual re-runs (#2226).
-          ref: ${{ inputs.tag || github.ref }}
+          # Qualified as `refs/tags/<tag>` so it can only name a tag.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Install Rust toolchain
         run: |

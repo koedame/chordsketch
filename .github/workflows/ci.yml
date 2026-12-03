@@ -253,6 +253,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check-runs-on.py
 
+      # A tag is checked out by its full `refs/tags/...` name, so the ref
+      # can only name a tag.
+      - name: Tags are checked out by their full name
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-checkout-tag-ref.py
+
       # The Windows preview handler and the desktop app ship in one installer
       # and embed WebView2 through the same `wry` / `windows` / `windows-core`,
       # so the handler's requirements are held at the versions Tauri resolves.
@@ -393,6 +399,7 @@ jobs:
             scripts/test_check_must_use.py \
             scripts/test_check_suppressions.py \
             scripts/test_check_runs_on.py \
+            scripts/test_check_checkout_tag_ref.py \
             scripts/test_pr_automation_same_repo.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \

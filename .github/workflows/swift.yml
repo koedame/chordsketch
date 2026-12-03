@@ -375,7 +375,7 @@ jobs:
       # resolve, and it says which zip belongs to this release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ format('refs/tags/{0}', inputs.tag) }}
 
       - name: Validate release tag
         # Format-validate the tag before `gh release upload` sees it. See #1797.
