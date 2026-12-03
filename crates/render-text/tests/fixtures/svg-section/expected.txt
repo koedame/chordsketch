@@ -1,0 +1,5 @@
+SVG Section Test
+[SVG]
+[SVG block omitted — use the HTML renderer to view it]
+[SVG]
+[SVG block omitted — use the HTML renderer to view it]
