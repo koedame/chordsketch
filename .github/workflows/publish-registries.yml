@@ -194,7 +194,7 @@ jobs:
     if: needs.plan.outputs.pending_npm != '[]' || (inputs.mode == 'check' && needs.plan.outputs.npm != '[]')
     runs-on: ubuntu-24.04
     # Only a gate: the environment's deployment branch policy lets this run
-    # start from main alone. No `id-token` here, so no OIDC token comes with it.
+    # start from main alone. It asks for no OIDC token, so none comes with it.
     environment: npm
     permissions:
       contents: read
