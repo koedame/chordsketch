@@ -408,12 +408,15 @@ jobs:
     name: Test (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.runner || matrix.os }}
     env:
-      # Keep line tables (panic backtraces still name file and line) but drop
-      # the rest of the DWARF/PDB data. Compiling and linking that data is
-      # most of the cold build on macOS and Windows, which have no cache here,
-      # and no test reads it. Debug assertions and overflow checks, which the
+      # No debug info in the test build. A cold workspace test build is
+      # about twice as fast without it and its `target/` is under two fifths
+      # the size (measured on one machine: 166 s and 6.2 GB with it, 65 s and
+      # 2.3 GB without), and the Actions cache that holds `target/` is shared
+      # with every other workflow's within a 10 GiB budget. A failing
+      # assertion still reports file and line; only symbolised backtraces of a
+      # panic are lost. Debug assertions and overflow checks, which the
       # dev/test profile enables, are untouched.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
