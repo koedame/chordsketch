@@ -26,9 +26,9 @@ RENDERERS = ("render-text", "render-html", "render-pdf")
 # Directives some renderer's fixtures use and another's do not, as of this
 # check. Close a gap by adding the fixture and deleting the entry.
 KNOWN_GAPS: dict[str, frozenset[str]] = {
-    "render-text": frozenset({"image", "start_of_svg", "tempo"}),
+    "render-text": frozenset(),
     "render-html": frozenset(),
-    "render-pdf": frozenset({"image", "start_of_svg", "tempo"}),
+    "render-pdf": frozenset(),
 }
 
 # Limits every named renderer must define.
