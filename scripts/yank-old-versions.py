@@ -187,8 +187,8 @@ def satisfies(version: str, requirement: str) -> bool:
             if pre and not (req_pre and (major, minor, patch) == triple):
                 ok = False
                 break
-            if b in ("*", "x", "X"):
-                op = "="
+            if op == "^" and (b in ("*", "x", "X") or c in ("*", "x", "X")):
+                op = "="  # `1.2.*` pins the minor; a caret would also admit 1.3
             if op in ("^", "~", "="):
                 low, high = _bounds(op, major, minor, patch)
                 ok = ok and triple >= low and (high is None or triple < high)
