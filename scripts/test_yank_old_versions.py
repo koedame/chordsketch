@@ -75,6 +75,14 @@ class SatisfiesTest(unittest.TestCase):
         self.assertTrue(yank.satisfies("0.9.1", "^0.9.0"))
         self.assertFalse(yank.satisfies("0.10.0", "^0.9.0"))
 
+    def test_when_the_requirement_is_a_patch_wildcard_the_minor_is_pinned(self):
+        self.assertTrue(yank.satisfies("1.2.7", "1.2.*"))
+        self.assertFalse(yank.satisfies("1.3.0", "1.2.*"))
+        self.assertFalse(yank.satisfies("1.1.9", "1.2.x"))
+        self.assertTrue(yank.satisfies("1.9.0", "1.*"))
+        self.assertFalse(yank.satisfies("2.0.0", "1.*"))
+        self.assertTrue(yank.satisfies("1.5.0", ">=1.x"))
+
     def test_when_the_requirement_has_alternatives_any_one_may_match(self):
         self.assertTrue(yank.satisfies("1.2.0", "^0.9.0 || ^1.0.0"))
 
