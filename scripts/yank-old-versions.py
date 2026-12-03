@@ -340,10 +340,10 @@ def summary(lines: list[str]) -> None:
             handle.write("\n".join(lines) + "\n")
 
 
-def rejected_message(registry: str, secret: str, detail: str) -> str:
+def rejected_message(registry: str, store_name: str, detail: str) -> str:
     return (
-        f"{registry} rejected {secret} (expired or revoked): the older versions were NOT marked. "
-        f"The release itself is unaffected. Create a new token, store it as the environment secret {secret}, "
+        f"{registry} rejected {store_name} (expired or revoked): the older versions were NOT marked. "
+        f"The release itself is unaffected. Create a new one, store it as the environment secret {store_name}, "
         f"and run the \"Mark older versions\" workflow for this release again. ({detail.strip()[:200]})"
     )
 
@@ -353,7 +353,7 @@ def mark(
     command: Callable[[str, str], list[str]],
     env: dict[str, str],
     registry: str,
-    secret: str,
+    store_name: str,
     dry_run: bool,
     run: Runner = _run,
 ) -> int:
@@ -369,7 +369,7 @@ def mark(
             print(f"marked {name} {version}", flush=True)
             continue
         if AUTH_FAILURE.search(output):
-            message = rejected_message(registry, secret, output)
+            message = rejected_message(registry, store_name, output)
             print(f"::error::{message}", flush=True)
             summary([f"### {registry}: token rejected", "", message])
             return 1
@@ -378,12 +378,12 @@ def mark(
     return 1 if failed else 0
 
 
-def check_token(var: str, secret: str, registry: str, dry_run: bool) -> bool:
-    if dry_run or os.environ.get(var):
+def check_token(env_name: str, store_name: str, registry: str, dry_run: bool) -> bool:
+    if dry_run or os.environ.get(env_name):
         return True
     message = (
-        f"{registry}: {secret} is not set in this environment, so the older versions were NOT marked. "
-        f"The release itself is unaffected. Store the token as the environment secret {secret}."
+        f"{registry}: {store_name} is not set in this environment, so the older versions were NOT marked. "
+        f"The release itself is unaffected. Store it as the environment secret {store_name}."
     )
     print(f"::error::{message}", flush=True)
     summary([f"### {registry}: no token", "", message])
