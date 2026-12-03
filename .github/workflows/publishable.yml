@@ -11,6 +11,16 @@ name: Publishable
 # crates.io and npm, so a release is held to exactly what every merge was
 # held to.
 #
+# Checks are grouped into few jobs on purpose. Most of them are seconds to a
+# couple of minutes of work, and a job of its own costs a checkout, a toolchain
+# install and, above all, a place in the runner queue that the account shares
+# with every other workflow: a pull request used to sit behind its own thirty
+# small jobs. Checks that need the same toolchain share a job, one step each,
+# every step but the first of a group runs even when an earlier one failed so
+# one run still reports every broken channel, and a check that is long
+# (`flathub`, `vscode-extension`, `pypi`) or needs another operating system
+# keeps its own job so it starts at once.
+#
 # The `Publishable` job at the bottom is the required status check, and
 # every change reaches `main` through the merge queue, where every job runs.
 # On a pull request the `scope` job runs them only when the
@@ -92,145 +102,29 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest scripts/test_publish_checks.py scripts/test_release.py scripts/test_publish_registries.py
 
-  crates-io:
-    name: crates.io
+  # The longest check. It is its own job so that it starts as soon as `scope`
+  # has answered and the rest finish while it runs.
+  flathub:
+    name: Flathub (desktop app)
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          toolchain: stable
+          python-version: "3.12"
 
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: publishable-crates-io
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the source list generators' dependencies
+        run: python3 -m pip install -r packaging/flatpak/requirements.txt
 
-      - name: Check every published crate
-        run: python3 scripts/check-publishable.py crates-io
-
-  npm-matrix:
-    name: npm package list
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    outputs:
-      packages: ${{ steps.matrix.outputs.packages }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Read from the definition rather than listed here, so a package
-      # added to `scripts/_publish_checks.py` is checked without anyone
-      # remembering this file.
-      - name: Read the npm packages from the publish definition
-        id: matrix
-        run: echo "packages=$(python3 scripts/check-publishable.py npm-matrix)" >> "$GITHUB_OUTPUT"
-
-  npm:
-    name: npm (${{ matrix.package }})
-    needs: [npm-matrix]
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.npm-matrix.outputs.packages) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-
-      - name: Install Rust toolchain
-        if: contains(matrix.tools, 'wasm-pack')
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        if: contains(matrix.tools, 'wasm-pack')
-        uses: ./.github/actions/install-wasm-pack
-
-      - uses: ./.github/actions/rust-cache
-        if: contains(matrix.tools, 'wasm-pack')
-        with:
-          shared-key: publishable-wasm
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build, pack, dry-run and smoke-install
-        env:
-          PACKAGE: ${{ matrix.package }}
-        run: python3 scripts/check-publishable.py npm --package "$PACKAGE"
-
-  napi:
-    name: npm (@chordsketch/node)
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: publishable-napi
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-
-      # The same CLI napi.yml builds the release addons with.
-      - name: Install @napi-rs/cli
-        run: npm install -g @napi-rs/cli
-
-      # A debug build is enough: what this job checks is the staging, the
-      # packages and that the resolver loads the addon. napi.yml builds and
-      # smoke-tests the release addon for every target.
-      - name: Build the linux-x64-gnu addon
-        working-directory: crates/napi
-        env:
-          # Without debug info the debug addon is a fraction of its size,
-          # and it is packed five times below.
-          CARGO_PROFILE_DEV_DEBUG: "0"
-        run: napi build --manifest-path Cargo.toml --target x86_64-unknown-linux-gnu
-
-      # `napi build` rewrites the committed `index.d.ts`. The release job
-      # packs a fresh checkout, so restore the committed file before packing
-      # to check the package the release would publish.
-      - name: Restore the committed resolver files
-        run: git checkout -- crates/napi/index.js crates/napi/index.d.ts
-
-      # Lay the build out the way napi.yml's release job downloads its
-      # artifacts. Only the host addon can be built here, so it stands in
-      # for the four other targets: the platform packages are staged,
-      # packed and dry-run exactly as at release, and only the Linux
-      # x86_64 one is loaded.
-      - name: Lay out the addon as release artifacts
-        run: |
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc; do
-            mkdir -p "napi-artifacts/napi-${target}"
-            cp crates/napi/*.node "napi-artifacts/napi-${target}/"
-          done
-
-      - name: Stage and pack with the release staging script
-        run: |
-          version=$(node -p "require('./crates/napi/package.json').version")
-          crates/napi/scripts/stage-release-tarballs.sh napi-artifacts "$version" release-staging
-
-      - name: Check the staged tarballs
-        run: python3 scripts/check-publishable.py napi --tarballs release-staging
+      # desktop-release.yml's `Generate Flathub files`, flatpak-builder-lint on
+      # the manifest, metainfo and built repository, an offline build in the
+      # image Flathub's GitHub actions use, and a launch under Xvfb that has to
+      # reach the window title the app sets once its startup has finished.
+      - name: Generate, lint, build and launch the Flatpak
+        run: python3 scripts/check-publishable.py flathub
 
   vscode-extension:
     name: VS Code Marketplace and Open VSX
@@ -304,158 +198,89 @@ jobs:
       - name: Check the distributions
         run: python3 scripts/check-publishable.py python --dist dist
 
-  ffi-library:
-    name: chordsketch-ffi library for the binding packages
+  # The npm packages. Which package needs which tool is read from the publish
+  # definition (`check-publishable.py npm-matrix`) rather than listed here, so
+  # a package added to `scripts/_publish_checks.py` is checked without anyone
+  # remembering this file: the packages that build with wasm-pack are checked
+  # here, every other one in `npm-packages`. Each package is checked from a
+  # clean tree, as it was on a runner of its own.
+  npm-wasm:
+    name: npm (packages built with wasm-pack)
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        uses: ./.github/actions/install-wasm-pack
+
       - uses: ./.github/actions/rust-cache
         with:
-          shared-key: publishable-ffi
+          shared-key: publishable-wasm
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # Without debug info the library is small enough to pack five times
-      # into one gem and one jar. The symbols UniFFI reads stay.
-      - name: Build chordsketch-ffi
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo build -p chordsketch-ffi
+      - name: Build, pack, dry-run and smoke-install
+        run: |
+          packages=$(python3 scripts/check-publishable.py npm-matrix | jq -r '.[] | select(.tools | index("wasm-pack")) | .package')
+          if [ -z "$packages" ]; then
+            echo "::error::the publish definition lists no package that builds with wasm-pack"
+            exit 1
+          fi
+          failed=0
+          for package in $packages; do
+            echo "::group::$package"
+            # Anything an earlier package left behind, except the build cache.
+            git clean -ffdxq --exclude=target
+            python3 scripts/check-publishable.py npm --package "$package" || { echo "::error::$package is not publishable"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: publishable-ffi
-          path: target/debug/libchordsketch_ffi.so
-          retention-days: 1
-
-  rubygems:
-    name: RubyGems
-    needs: [ffi-library]
+  npm-packages:
+    name: npm (packages without a Rust build)
+    needs: [scope]
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          name: publishable-ffi
-          path: ffi
+          node-version: "22"
 
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: publishable-ffi
-          save-if: false
-
-      - name: Generate the Ruby bindings with ruby.yml's script
-        run: packages/ruby/scripts/generate-bindings.sh ffi/libchordsketch_ffi.so
-
-      # The release gem carries one library per platform, built by ruby.yml.
-      # The Linux x86_64 one stands in for the others here, under each
-      # platform's file name, so the gem is staged and checked as released
-      # and only that one is loaded.
-      - name: Lay out the library as ruby.yml's build artifacts
+      - name: Build, pack, dry-run and smoke-install
         run: |
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            mkdir -p "native-artifacts/native-${target}"
-            cp ffi/libchordsketch_ffi.so "native-artifacts/native-${target}/"
+          packages=$(python3 scripts/check-publishable.py npm-matrix | jq -r '.[] | select(.tools | index("wasm-pack") | not) | .package')
+          if [ -z "$packages" ]; then
+            echo "::error::the publish definition lists no package without a wasm-pack build"
+            exit 1
+          fi
+          failed=0
+          for package in $packages; do
+            echo "::group::$package"
+            # Anything an earlier package left behind.
+            git clean -ffdxq
+            python3 scripts/check-publishable.py npm --package "$package" || { echo "::error::$package is not publishable"; failed=1; }
+            echo "::endgroup::"
           done
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            mkdir -p "native-artifacts/native-${target}"
-            cp ffi/libchordsketch_ffi.so "native-artifacts/native-${target}/libchordsketch_ffi.dylib"
-          done
-          mkdir -p native-artifacts/native-x86_64-pc-windows-msvc
-          cp ffi/libchordsketch_ffi.so native-artifacts/native-x86_64-pc-windows-msvc/chordsketch_ffi.dll
+          exit "$failed"
 
-      - name: Stage with the release staging script
-        run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
-
-      - uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63 # v1
-        with:
-          ruby-version: "3.3"
-
-      - name: Build, check, install and load the gem
-        run: python3 scripts/check-publishable.py gem
-
-  maven-central:
-    name: Maven Central
-    needs: [ffi-library]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: publishable-ffi
-          path: ffi
-
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: publishable-ffi
-          save-if: false
-
-      - name: Generate the Kotlin bindings as kotlin.yml does
-        run: |
-          cargo run -p chordsketch-ffi --bin uniffi-bindgen generate \
-            --library ffi/libchordsketch_ffi.so \
-            --language kotlin \
-            --out-dir packages/kotlin/lib/src/main/kotlin/
-
-      # As in the rubygems job: the Linux x86_64 library stands in for the
-      # other platforms under their file names.
-      - name: Lay out the library as kotlin.yml's build artifacts
-        run: |
-          for platform in linux-x86-64 linux-aarch64; do
-            mkdir -p "jni-artifacts/jni-${platform}"
-            cp ffi/libchordsketch_ffi.so "jni-artifacts/jni-${platform}/"
-          done
-          for platform in darwin-aarch64 darwin-x86-64; do
-            mkdir -p "jni-artifacts/jni-${platform}"
-            cp ffi/libchordsketch_ffi.so "jni-artifacts/jni-${platform}/libchordsketch_ffi.dylib"
-          done
-          mkdir -p jni-artifacts/jni-win32-x86-64
-          cp ffi/libchordsketch_ffi.so jni-artifacts/jni-win32-x86-64/chordsketch_ffi.dll
-
-      - name: Stage with the release staging script
-        run: packages/kotlin/scripts/stage-jni-libs.sh jni-artifacts
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: "17"
-          distribution: "temurin"
-
-      - uses: ./.github/actions/gradle-cache
-        with:
-          phase: restore
-          directory: packages/kotlin
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # Maven Central refuses unsigned artifacts, so the check requires a
-      # signature on every file. The release signs with its own key; a pull
-      # request has none, so it signs with one made for this run.
-      - name: Make a throwaway signing key
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"
-          mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'Publish check <publish-check@invalid>' ed25519 sign never
-          {
-            echo "ORG_GRADLE_PROJECT_signingInMemoryKey<<KEY"
-            gpg --batch --armor --export-secret-keys
-            echo "KEY"
-            echo "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword="
-          } >> "$GITHUB_ENV"
-
-      - name: Publish to a scratch repository and check it
-        run: python3 scripts/check-publishable.py maven
-
-      - uses: ./.github/actions/gradle-cache
-        with:
-          phase: save
-          directory: packages/kotlin
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-  container-image:
-    name: GHCR and Docker Hub
+  # The CLI's own channels, on the toolchain and target directory they share.
+  cli-packages:
+    name: crates.io, GHCR and Docker Hub, GitHub Release archives and Snap Store
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
@@ -474,16 +299,41 @@ jobs:
 
       - uses: ./.github/actions/rust-cache
         with:
-          shared-key: publishable-cli-x86_64-unknown-linux-musl-cross
+          shared-key: publishable-cli
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check every published crate
+        run: python3 scripts/check-publishable.py crates-io
+
+      # The snap stages the x86_64 glibc CLI from the release archives; a
+      # debug build of the same target stands in for it.
+      - name: Build the CLI and language server
+        if: ${{ !cancelled() }}
+        run: cargo build -p chordsketch -p chordsketch-lsp
+
+      # release.yml's archive step and checksum step, which every package
+      # manager's download depends on.
+      - name: Package and check the release archive
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py cli-archive --binaries target/debug
+
+      - name: Install snapcraft
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/install-snapcraft
+
+      - name: Generate and pack the snap
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py snap --binary target/debug/chordsketch
 
       # The image copies the musl CLI release.yml builds with `cross`. The
       # x86_64 build stands in for arm64 as well: both architectures are
       # built and tagged as released, and the amd64 one is run.
       - name: Build the CLI for x86_64 musl
+        if: ${{ !cancelled() }}
         run: cross build --target x86_64-unknown-linux-musl -p chordsketch
 
       - name: Stage the binary where Dockerfile.release copies it from
+        if: ${{ !cancelled() }}
         run: |
           cp target/x86_64-unknown-linux-musl/debug/chordsketch chordsketch-amd64
           cp target/x86_64-unknown-linux-musl/debug/chordsketch chordsketch-arm64
@@ -491,6 +341,7 @@ jobs:
 
       - name: Tag and build as docker.yml does, without pushing
         id: image
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/docker-release-image
         with:
           tag: ${{ env.TAG }}
@@ -498,31 +349,210 @@ jobs:
           push: "false"
 
       - name: Load the amd64 image
+        if: ${{ !cancelled() }}
         run: docker buildx build --platform linux/amd64 --load --tag publish-check:amd64 --file Dockerfile.release .
 
       - name: Check the tags and run the image
+        if: ${{ !cancelled() }}
         env:
           TAGS: ${{ steps.image.outputs.tags }}
         run: python3 scripts/check-publishable.py container-image --tag "$TAG" --tags "$TAGS" --image publish-check:amd64
 
-  # The package-manager jobs run the release workflows' own generating steps
-  # (lifted out of the workflow file, not copied) against a fabricated
-  # release, then lint the result with each channel's tool.
-  homebrew:
-    name: Homebrew formula and cask
+  # The binding packages. The `chordsketch-ffi` library is built once and the
+  # RubyGems, Maven Central and npm native-addon checks read it.
+  native-bindings:
+    name: npm (@chordsketch/node), RubyGems and Maven Central
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
+    env:
+      # Without debug info the library is small enough to pack five times
+      # into one gem and one jar, and the addon is a fraction of its size.
+      # The symbols UniFFI reads stay.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # master
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
 
-      - name: Generate, audit and style-check
-        run: python3 scripts/check-publishable.py homebrew
+      - uses: ./.github/actions/rust-cache
+        with:
+          shared-key: publishable-ffi
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-  manifests:
-    name: Scoop, winget, nixpkgs and the desktop updater
+      - name: Build chordsketch-ffi
+        run: |
+          cargo build -p chordsketch-ffi
+          mkdir ffi
+          cp target/debug/libchordsketch_ffi.so ffi/
+
+      # ---- npm (@chordsketch/node)
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      # The same CLI napi.yml builds the release addons with.
+      - name: Install @napi-rs/cli
+        if: ${{ !cancelled() }}
+        run: npm install -g @napi-rs/cli
+
+      # A debug build is enough: what this check covers is the staging, the
+      # packages and that the resolver loads the addon. napi.yml builds and
+      # smoke-tests the release addon for every target.
+      - name: Build the linux-x64-gnu addon
+        if: ${{ !cancelled() }}
+        working-directory: crates/napi
+        run: napi build --manifest-path Cargo.toml --target x86_64-unknown-linux-gnu
+
+      # `napi build` rewrites the committed `index.d.ts`. The release job
+      # packs a fresh checkout, so restore the committed file before packing
+      # to check the package the release would publish.
+      - name: Restore the committed resolver files
+        if: ${{ !cancelled() }}
+        run: git checkout -- crates/napi/index.js crates/napi/index.d.ts
+
+      # Lay the build out the way napi.yml's release job downloads its
+      # artifacts. Only the host addon can be built here, so it stands in
+      # for the four other targets: the platform packages are staged,
+      # packed and dry-run exactly as at release, and only the Linux
+      # x86_64 one is loaded.
+      - name: Lay out the addon as release artifacts
+        if: ${{ !cancelled() }}
+        run: |
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            mkdir -p "napi-artifacts/napi-${target}"
+            cp crates/napi/*.node "napi-artifacts/napi-${target}/"
+          done
+
+      - name: Stage and pack with the release staging script
+        if: ${{ !cancelled() }}
+        run: |
+          version=$(node -p "require('./crates/napi/package.json').version")
+          crates/napi/scripts/stage-release-tarballs.sh napi-artifacts "$version" release-staging
+
+      - name: Check the staged tarballs
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py napi --tarballs release-staging
+
+      # ---- RubyGems
+
+      - name: Generate the Ruby bindings with ruby.yml's script
+        if: ${{ !cancelled() }}
+        run: packages/ruby/scripts/generate-bindings.sh ffi/libchordsketch_ffi.so
+
+      # The release gem carries one library per platform, built by ruby.yml.
+      # The Linux x86_64 one stands in for the others here, under each
+      # platform's file name, so the gem is staged and checked as released
+      # and only that one is loaded.
+      - name: Lay out the library as ruby.yml's build artifacts
+        if: ${{ !cancelled() }}
+        run: |
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            mkdir -p "native-artifacts/native-${target}"
+            cp ffi/libchordsketch_ffi.so "native-artifacts/native-${target}/"
+          done
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            mkdir -p "native-artifacts/native-${target}"
+            cp ffi/libchordsketch_ffi.so "native-artifacts/native-${target}/libchordsketch_ffi.dylib"
+          done
+          mkdir -p native-artifacts/native-x86_64-pc-windows-msvc
+          cp ffi/libchordsketch_ffi.so native-artifacts/native-x86_64-pc-windows-msvc/chordsketch_ffi.dll
+
+      - name: Stage with the release staging script
+        if: ${{ !cancelled() }}
+        run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
+
+      - uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63 # v1
+        if: ${{ !cancelled() }}
+        with:
+          ruby-version: "3.3"
+
+      - name: Build, check, install and load the gem
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py gem
+
+      # ---- Maven Central
+
+      - name: Generate the Kotlin bindings as kotlin.yml does
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run -p chordsketch-ffi --bin uniffi-bindgen generate \
+            --library ffi/libchordsketch_ffi.so \
+            --language kotlin \
+            --out-dir packages/kotlin/lib/src/main/kotlin/
+
+      # As in the gem check: the Linux x86_64 library stands in for the
+      # other platforms under their file names.
+      - name: Lay out the library as kotlin.yml's build artifacts
+        if: ${{ !cancelled() }}
+        run: |
+          for platform in linux-x86-64 linux-aarch64; do
+            mkdir -p "jni-artifacts/jni-${platform}"
+            cp ffi/libchordsketch_ffi.so "jni-artifacts/jni-${platform}/"
+          done
+          for platform in darwin-aarch64 darwin-x86-64; do
+            mkdir -p "jni-artifacts/jni-${platform}"
+            cp ffi/libchordsketch_ffi.so "jni-artifacts/jni-${platform}/libchordsketch_ffi.dylib"
+          done
+          mkdir -p jni-artifacts/jni-win32-x86-64
+          cp ffi/libchordsketch_ffi.so jni-artifacts/jni-win32-x86-64/chordsketch_ffi.dll
+
+      - name: Stage with the release staging script
+        if: ${{ !cancelled() }}
+        run: packages/kotlin/scripts/stage-jni-libs.sh jni-artifacts
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !cancelled() }}
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - uses: ./.github/actions/gradle-cache
+        if: ${{ !cancelled() }}
+        with:
+          phase: restore
+          directory: packages/kotlin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Maven Central refuses unsigned artifacts, so the check requires a
+      # signature on every file. The release signs with its own key; a pull
+      # request has none, so it signs with one made for this run.
+      - name: Make a throwaway signing key
+        if: ${{ !cancelled() }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'Publish check <publish-check@invalid>' ed25519 sign never
+          {
+            echo "ORG_GRADLE_PROJECT_signingInMemoryKey<<KEY"
+            gpg --batch --armor --export-secret-keys
+            echo "KEY"
+            echo "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword="
+          } >> "$GITHUB_ENV"
+
+      - name: Publish to a scratch repository and check it
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py maven
+
+      - uses: ./.github/actions/gradle-cache
+        with:
+          phase: save
+          directory: packages/kotlin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+  # The checks that need no compiler: each generates a manifest or a package
+  # from a fabricated release and lints it with its channel's tool. Seconds to
+  # a minute and a half of work apiece, so they share one runner.
+  #
+  # These run the release workflows' own generating steps (lifted out of the
+  # workflow file, not copied) against the fabricated release.
+  light-packages:
+    name: Scoop, winget, nixpkgs, Homebrew, AUR, Swift Package and JetBrains Marketplace
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
@@ -533,56 +563,41 @@ jobs:
         run: python3 scripts/check-publishable.py scoop
 
       - name: Check the winget manifests
+        if: ${{ !cancelled() }}
         run: python3 scripts/check-publishable.py winget
 
       - name: Check the nixpkgs derivation template
+        if: ${{ !cancelled() }}
         run: python3 scripts/check-publishable.py nixpkgs
 
       - name: Build and check the desktop updater manifest
+        if: ${{ !cancelled() }}
         run: python3 scripts/check-publishable.py desktop-updater
 
-  flathub:
-    name: Flathub (desktop app)
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check and parse Package.swift
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py swift-package
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install the source list generators' dependencies
-        run: python3 -m pip install -r packaging/flatpak/requirements.txt
-
-      # desktop-release.yml's `Generate Flathub files`, flatpak-builder-lint on
-      # the manifest, metainfo and built repository, an offline build in the
-      # image Flathub's GitHub actions use, and a launch under Xvfb that has to
-      # reach the window title the app sets once its startup has finished.
-      - name: Generate, lint, build and launch the Flatpak
-        run: python3 scripts/check-publishable.py flathub
-
-  jetbrains:
-    name: JetBrains Marketplace
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The AUR check runs makepkg in an Arch container (docker).
+      - name: Generate both AUR packages, build the source package, run namcap
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py aur
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !cancelled() }}
         with:
           java-version: "17"
           distribution: "temurin"
 
       - uses: ./.github/actions/gradle-cache
+        if: ${{ !cancelled() }}
         with:
           phase: restore
           directory: packages/jetbrains-plugin
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build and check the plugin distribution
+      - name: Build and check the JetBrains plugin distribution
+        if: ${{ !cancelled() }}
         run: python3 scripts/check-publishable.py jetbrains
 
       - uses: ./.github/actions/gradle-cache
@@ -590,6 +605,15 @@ jobs:
           phase: save
           directory: packages/jetbrains-plugin
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Homebrew's setup puts its own tools first on PATH, so it is the last
+      # step: every check above ran with the runner's.
+      - uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # master
+        if: ${{ !cancelled() }}
+
+      - name: Generate, audit and style-check the Homebrew formula and cask
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-publishable.py homebrew
 
   macports:
     name: MacPorts
@@ -645,66 +669,6 @@ jobs:
       - name: Package and check the Windows release archive
         run: python scripts/check-publishable.py cli-archive --binaries target/debug --target x86_64-pc-windows-msvc
 
-  aur:
-    name: AUR
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    # the AUR check runs makepkg in an Arch container (docker).
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Generate both packages, build the source package, run namcap
-        run: python3 scripts/check-publishable.py aur
-
-  snap:
-    name: GitHub Release archives and Snap Store
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    # Pinned to 24.04: snapcraft refuses a core24 build on any other Ubuntu
-    # release (`ubuntu-latest` moved to 26.04 on 2026-11-01).
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: publishable-cli
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The snap stages the x86_64 glibc CLI from the release archives; a
-      # debug build of the same target stands in for it.
-      - name: Build the CLI and language server
-        run: cargo build -p chordsketch -p chordsketch-lsp
-
-      # release.yml's archive step and checksum step, which every package
-      # manager's download depends on.
-      - name: Package and check the release archive
-        run: python3 scripts/check-publishable.py cli-archive --binaries target/debug
-
-      - name: Install snapcraft
-        uses: ./.github/actions/install-snapcraft
-
-      - name: Generate and pack the snap
-        run: python3 scripts/check-publishable.py snap --binary target/debug/chordsketch
-
-  swift-package:
-    name: Swift Package
-    needs: [scope]
-    if: needs.scope.outputs.run == 'true'
-    # the Swift check needs the Swift toolchain the hosted image ships.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check and parse Package.swift
-        run: python3 scripts/check-publishable.py swift-package
-
   publishable:
     name: Publishable
     # The one required status check. It stands for every job above, so a
@@ -713,26 +677,17 @@ jobs:
     needs:
       - scope
       - self-test
-      - crates-io
-      - npm-matrix
-      - npm
-      - napi
+      - flathub
       - vscode-extension
       - pypi
-      - ffi-library
-      - rubygems
-      - maven-central
-      - container-image
-      - homebrew
-      - manifests
-      - flathub
-      - jetbrains
+      - npm-wasm
+      - npm-packages
+      - cli-packages
+      - native-bindings
+      - light-packages
       - macports
       - nixpkgs-build
       - chocolatey
-      - aur
-      - snap
-      - swift-package
     if: always()
     runs-on: ubuntu-24.04
     steps:
