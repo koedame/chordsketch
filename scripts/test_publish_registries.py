@@ -138,10 +138,11 @@ def job_block(job: str) -> str:
 
 
 class CredentialSeparationTest(unittest.TestCase):
-    def test_the_job_that_runs_the_packages_code_has_no_id_token_and_no_environment(self) -> None:
+    def test_the_job_that_runs_the_packages_code_has_no_id_token_and_only_gates_on_the_environment(self) -> None:
         block = job_block("npm-check")
         self.assertNotIn("id-token", block)
-        self.assertNotIn("environment:", block)
+        self.assertNotIn("secrets.", block)
+        self.assertIn("environment: npm", block, "the deployment branch policy is the gate on the dispatch")
         self.assertIn("publish-registries.py npm-check", block)
 
     def test_the_job_that_holds_the_id_token_runs_only_the_exchange_and_the_publish(self) -> None:
