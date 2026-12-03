@@ -186,13 +186,16 @@ jobs:
 
   # Builds, packs and runs every pending package (the napi tarballs are
   # installed and loaded by the smoke check). That is other people's code
-  # and build scripts, so this job holds no OIDC token and no environment:
-  # it can reach no registry. The `npm` job below publishes what it leaves.
+  # and build scripts, so this job holds no OIDC token: it can reach no
+  # registry. The `npm` job below publishes what it leaves.
   npm-check:
     name: npm checks
     needs: [plan]
     if: needs.plan.outputs.pending_npm != '[]' || (inputs.mode == 'check' && needs.plan.outputs.npm != '[]')
     runs-on: ubuntu-24.04
+    # Only a gate: the environment's deployment branch policy lets this run
+    # start from main alone. No `id-token` here, so no OIDC token comes with it.
+    environment: npm
     permissions:
       contents: read
       # Reads the build provenance of the napi tarballs.
