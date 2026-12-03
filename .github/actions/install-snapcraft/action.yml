@@ -1,0 +1,16 @@
+name: "Install snapcraft"
+description: >
+  Install snapcraft at one pinned Snap Store revision. A bare
+  `snap install snapcraft --classic` follows the store's stable channel, so
+  the snapcraft that holds the Snap Store credentials on a release day would
+  be whatever was published last. The revision lives here so the pre-merge
+  check, the release-credentials check and the publish job all run the same
+  build. Bump `revision` below when a newer snapcraft is wanted; find it with
+  `snap info snapcraft` (the number in brackets on the `latest/stable` line
+  of the amd64 runner).
+runs:
+  using: "composite"
+  steps:
+    - name: Install snapcraft
+      shell: bash
+      run: sudo snap install snapcraft --classic --revision=19607

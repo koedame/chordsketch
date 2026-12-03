@@ -688,7 +688,7 @@ jobs:
         run: python3 scripts/check-publishable.py cli-archive --binaries target/debug
 
       - name: Install snapcraft
-        run: sudo snap install snapcraft --classic
+        uses: ./.github/actions/install-snapcraft
 
       - name: Generate and pack the snap
         run: python3 scripts/check-publishable.py snap --binary target/debug/chordsketch
