@@ -29,6 +29,10 @@ name: Publish to crates.io and npm
 # The registries are the state: a publish skips what already serves its
 # manifest version, so a failed run is resumed by dispatching it again.
 #
+# A publish ends by marking every older version of these packages (yank on
+# crates.io, deprecate on npm), by calling yank-old-versions.yml. That is a
+# clean-up: a rejected or expired token fails its job there, not this run.
+#
 # Trusted publisher registration (once per package, in the registry's
 # settings for it): repository koedame/chordsketch, workflow
 # publish-registries.yml, environment `crates-io` or `npm`. A package that has
@@ -229,3 +233,19 @@ jobs:
         run: >-
           python3 scripts/publish-registries.py npm --packages "$PACKAGES" --all-packages "$ALL_PACKAGES"
           --mode "$MODE" --tag "$TAG" --out "$RUNNER_TEMP/npm-tarballs"
+
+  # Last: once the release is on both registries, mark every older version
+  # (yank on crates.io, deprecate on npm) so a fresh install picks only the
+  # newest. Skipped when a publish above failed, so a package that did not
+  # reach its registry keeps the version it has. A rejected token fails its
+  # job inside the called workflow without failing this run.
+  yank-old-versions:
+    name: Mark older versions
+    needs: [plan, crates-io, npm]
+    if: ${{ always() && inputs.mode == 'publish' && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/yank-old-versions.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
