@@ -22,7 +22,7 @@ on:
       - ".github/workflows/napi.yml"
       - ".github/actions/rust-cache/action.yml"
       - ".github/actions/install-napi-cli/**"
-  # Reusable: called by release.yml's fan-out after the GitHub Release
+  # Reusable: called by release.yml's fan-out after the draft GitHub Release
   # exists, so `upload-release-tarballs` has somewhere to upload to.
   # A non-empty `tag` is what puts this workflow in release
   # mode; on `push` / `pull_request` it is empty and only build + lint run.
@@ -304,6 +304,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Build provenance for the tarballs, checked again before they are
+      # published to npm.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -318,6 +322,13 @@ jobs:
         # pre-validated; this re-check guards `workflow_dispatch`, whose
         # input is user-supplied.
         uses: ./.github/actions/validate-release-tag
+        with:
+          tag: ${{ inputs.tag }}
+
+      # The tarballs go to the draft Release before it is published; a
+      # published Release's assets are fixed.
+      - name: Require a draft Release
+        uses: ./.github/actions/require-draft-release
         with:
           tag: ${{ inputs.tag }}
 
@@ -353,12 +364,19 @@ jobs:
         # against the real release binaries.
         run: python3 scripts/check-publishable.py napi --tarballs release-staging
 
+      # `publish-registries.yml` verifies this attestation before it
+      # publishes a tarball to npm.
+      - name: Attest the tarballs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-staging/*.tgz
+
       - name: Upload tarballs to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
-        # `--clobber` lets a re-run overwrite the previous tarball if a
-        # build was rebuilt against the same tag.
+        # `--clobber` lets a re-run overwrite the previous tarball while
+        # the Release is still a draft (the step above refuses otherwise).
         run: |
           set -euo pipefail
           gh release upload "$TAG" release-staging/*.tgz --clobber -R "$GITHUB_REPOSITORY"

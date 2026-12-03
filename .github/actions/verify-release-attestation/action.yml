@@ -1,0 +1,49 @@
+name: "Verify release asset attestations"
+description: >
+  Check that each given file was built by this repository's release
+  workflow, using the build provenance attestation published with it.
+  A file whose attestation is missing, was signed by another workflow,
+  or does not match the file's digest fails the step, so a downstream
+  channel never repackages an asset it cannot trace back to a build.
+
+  Needs the `gh` CLI and a token that can read the repository's
+  attestations (the job's own `GITHUB_TOKEN` is enough).
+inputs:
+  files:
+    description: "Paths of the files to verify, one per line."
+    required: true
+  signer-workflow:
+    description: >
+      The workflow that must have signed the files, as
+      `owner/repo/.github/workflows/<file>`. Empty: this repository's
+      `release.yml`, which builds the CLI archives and checksums.txt.
+      A reusable workflow signs as itself, so the napi tarballs name
+      `napi.yml`.
+    required: false
+    default: ""
+  token:
+    description: "Token `gh` verifies with."
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: "composite"
+  steps:
+    - name: Verify attestations
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        FILES: ${{ inputs.files }}
+        SIGNER: ${{ inputs.signer-workflow }}
+      run: |
+        set -euo pipefail
+        signer="${SIGNER:-${GITHUB_REPOSITORY}/.github/workflows/release.yml}"
+        verified=0
+        while IFS= read -r file; do
+          [ -n "$file" ] || continue
+          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$signer"
+          verified=$((verified + 1))
+        done <<< "$FILES"
+        if [ "$verified" -eq 0 ]; then
+          echo "::error::no file was given to verify"
+          exit 1
+        fi

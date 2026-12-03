@@ -184,15 +184,73 @@ jobs:
           mapfile -t flags < <(jq -r '.[] | ("-p", .)' <<< "$CRATES")
           cargo publish --locked "${flags[@]}"
 
+  # Builds, packs and runs every pending package (the napi tarballs are
+  # installed and loaded by the smoke check). That is other people's code
+  # and build scripts, so this job holds no OIDC token and no environment:
+  # it can reach no registry. The `npm` job below publishes what it leaves.
+  npm-check:
+    name: npm checks
+    needs: [plan]
+    if: needs.plan.outputs.pending_npm != '[]' || (inputs.mode == 'check' && needs.plan.outputs.npm != '[]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Reads the build provenance of the napi tarballs.
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Install Rust toolchain
+        if: needs.plan.outputs.wasm == 'true'
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        if: needs.plan.outputs.wasm == 'true'
+        uses: ./.github/actions/install-wasm-pack
+
+      - name: Check the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGES: ${{ needs.plan.outputs.pending_npm }}
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: >-
+          python3 scripts/publish-registries.py npm-check --packages "$PACKAGES"
+          --mode "$MODE" --tag "$TAG" --out "$RUNNER_TEMP/npm-tarballs"
+
+      - name: Keep the checked tarballs for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm-tarballs
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the OIDC token and runs none of the packages' code: it publishes
+  # the tarballs `npm-check` left, or (in check mode) proves each package's
+  # trusted publisher accepts this workflow.
   npm:
     name: npm
-    needs: [plan]
+    needs: [plan, npm-check]
     if: needs.plan.outputs.pending_npm != '[]' || (inputs.mode == 'check' && needs.plan.outputs.npm != '[]')
     runs-on: ubuntu-24.04
     environment: npm
     permissions:
       contents: read
       id-token: write
+      # Reads the build provenance of the napi tarballs.
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,27 +270,22 @@ jobs:
           npm install -g npm@11.19.1
           npm --version
 
-      - name: Install Rust toolchain
-        if: needs.plan.outputs.wasm == 'true'
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+      - name: Fetch the checked tarballs
+        if: inputs.mode == 'publish'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm-tarballs
 
-      - name: Install wasm-pack
-        if: needs.plan.outputs.wasm == 'true'
-        uses: ./.github/actions/install-wasm-pack
-
-      - name: ${{ inputs.mode == 'publish' && 'Check and publish' || 'Check, and exchange the OIDC token for each package' }}
+      - name: ${{ inputs.mode == 'publish' && 'Publish' || 'Exchange the OIDC token for each package' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGES: ${{ needs.plan.outputs.pending_npm }}
           ALL_PACKAGES: ${{ needs.plan.outputs.npm }}
           MODE: ${{ inputs.mode }}
-          TAG: ${{ needs.plan.outputs.tag }}
         run: >-
           python3 scripts/publish-registries.py npm --packages "$PACKAGES" --all-packages "$ALL_PACKAGES"
-          --mode "$MODE" --tag "$TAG" --out "$RUNNER_TEMP/npm-tarballs"
+          --mode "$MODE" --out "$RUNNER_TEMP/npm-tarballs"
 
   # Last: once the release is on both registries, mark every older version
   # (yank on crates.io, deprecate on npm) so a fresh install picks only the
