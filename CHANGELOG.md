@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Before 1.0, only the newest version of each package is installable.**
+  Once a release is published, `yank-old-versions.yml` yanks every older
+  version of the workspace crates on crates.io and deprecates every older
+  version of the npm packages. Existing lockfiles keep working; a new
+  install just no longer picks an older version, which may carry a
+  vulnerability a later version fixed. Both marks can be undone
+  (`cargo yank --undo`, `npm deprecate <package>@<version> ""`).
 - **VS Code extension: `chordsketch.lsp.path` is now machine-scoped.** The
   setting is read only from user (or remote) settings and is ignored in
   workspace and folder settings. If you set it in a workspace
