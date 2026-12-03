@@ -24,9 +24,11 @@ on:
       - "packages/tree-sitter-chordpro/**"
       - ".github/workflows/tree-sitter.yml"
 
+# Only a newer push to the same PR cancels an older run; pushes to `main`
+# run to completion so every commit on `main` keeps its own result.
 concurrency:
-  group: tree-sitter-${{ github.ref }}
-  cancel-in-progress: true
+  group: tree-sitter-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
