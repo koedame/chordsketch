@@ -42,6 +42,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Reads the build provenance of the assets the jobs repackage.
+  attestations: read
 
 defaults:
   run:
@@ -79,6 +81,11 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           gh release download "$TAG" -p checksums.txt
+
+      - name: Verify checksums.txt was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: checksums.txt
 
       - name: Generate formula
         env:
@@ -181,6 +188,11 @@ jobs:
         run: |
           gh release download "$TAG" -p checksums.txt
 
+      - name: Verify checksums.txt was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: checksums.txt
+
       - name: Generate manifest
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -264,6 +276,11 @@ jobs:
         run: |
           gh release download "$TAG" -p checksums.txt
 
+      - name: Verify checksums.txt was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: checksums.txt
+
       - name: Generate package
         # Shared with chocolatey-retry.yml, like the pack-and-push step
         # below, so the two publication paths cannot drift in how the
@@ -321,6 +338,15 @@ jobs:
         run: |
           ARCHIVE="chordsketch-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
           gh release download "$TAG" -p "$ARCHIVE"
+          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+
+      - name: Verify the binary was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: ${{ env.ARCHIVE }}
+
+      - name: Extract binary
+        run: |
           mkdir -p stage
           tar xzf "$ARCHIVE" --strip-components=1 -C stage
           chmod +x stage/chordsketch
@@ -395,6 +421,11 @@ jobs:
           # checksum is taken from the same bytes makepkg will fetch.
           curl -fsSL --retry 3 -o "chordsketch-${VERSION}.tar.gz" \
             "https://github.com/koedame/chordsketch/archive/refs/tags/${TAG}.tar.gz"
+
+      - name: Verify checksums.txt was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: checksums.txt
 
       - name: Generate PKGBUILD and .SRCINFO
         env:

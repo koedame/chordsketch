@@ -1,0 +1,34 @@
+name: "Require a draft Release"
+description: >
+  Fail unless the GitHub Release for the tag exists and is still a draft.
+  A release is published once every asset is on it, and a published
+  release's assets are fixed, so a step that adds or replaces an asset
+  must run before that point. Failing here says so, instead of letting
+  the upload fail with a less specific error (or, on a repository that
+  does not yet fix published assets, silently rewrite them).
+inputs:
+  tag:
+    description: "The release tag. Validate it first."
+    required: true
+  token:
+    description: "Token that can read the repository's releases, drafts included."
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: "composite"
+  steps:
+    - name: Check the Release is a draft
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        if ! draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+          echo "::error::the Release for $TAG does not exist"
+          exit 1
+        fi
+        if [ "$draft" != "true" ]; then
+          echo "::error::the Release for $TAG is already published, and a published Release's assets are not changed. Re-run the failed jobs of the Release run while it is still a draft."
+          exit 1
+        fi

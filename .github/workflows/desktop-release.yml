@@ -352,6 +352,7 @@ jobs:
             --generate-notes
             --verify-tag
             --latest=false
+            --draft
           )
           # Prerelease suffix is anything after the `MAJOR.MINOR.PATCH`
           # triplet; the tag format regex (validate job above) already
@@ -360,6 +361,9 @@ jobs:
             args+=(--prerelease)
           fi
           gh release create "${args[@]}" release/*
+          # Every asset is on the draft; publishing fixes them. Nothing
+          # later in this workflow adds to the Release.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
 
   update-cask:
     name: Update Homebrew Cask
@@ -962,18 +966,6 @@ jobs:
           git commit --allow-empty \
             -m "Publish updater manifest for ${TAG}"
           git push origin desktop-updater-manifest
-
-      - name: Also upload latest.json to the release (convenience)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          # Duplicate the manifest as a release asset so maintainers
-          # inspecting a specific release can see the exact
-          # signature payloads without branch-checkout. The branch
-          # is the source of truth for the live updater endpoint.
-          gh release upload "$TAG" sigs/latest.json --clobber
 
   # Last in the graph: once the release, the Homebrew tap, Flathub and the
   # updater manifest all point at the new release, delete the older desktop

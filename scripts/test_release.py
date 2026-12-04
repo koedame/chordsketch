@@ -15,7 +15,10 @@ part a refactor could quietly break without any registry noticing:
   4. The small parsers the preflight relies on. (What crates.io and npm are
      checked for is tested in `test_publish_checks.py` and
      `test_publish_registries.py`.)
-  5. The script is executable, since the documented invocation is
+  5. The release tags are pushed with the release deploy key and nothing
+     else; with tags to push, a missing or unusable key fails the preflight
+     before anything is published.
+  6. The script is executable, since the documented invocation is
      `scripts/release.py X.Y.Z` rather than `python3 scripts/release.py`.
 
 Stdlib `unittest` only. Nothing here touches the network, git or gh.
@@ -26,6 +29,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -253,6 +257,65 @@ class PreflightSwiftTest(unittest.TestCase):
     def test_when_the_commit_the_zip_was_built_from_cannot_be_fetched_it_is_a_problem_not_a_pass(self) -> None:
         problems = self.findings(fetch_ok=False)
         self.assertTrue(any("cannot fetch" in p for p in problems), problems)
+
+
+class TagPushTest(unittest.TestCase):
+    def state(self) -> object:
+        return mock.Mock(commit=SHA, version="1.2.0")
+
+    def plan(self, tags: tuple[str, ...]) -> object:
+        return mock.Mock(tags_to_push=tags)
+
+    def test_the_environment_authenticates_with_the_deploy_key_alone(self) -> None:
+        env = release.tag_push_env(Path("/keys/release key"))
+        self.assertIn("-i '/keys/release key'", env["GIT_SSH_COMMAND"])
+        self.assertIn("IdentitiesOnly=yes", env["GIT_SSH_COMMAND"])
+
+    def test_tags_are_pushed_over_ssh_to_the_repository_not_through_origin(self) -> None:
+        with tempfile.NamedTemporaryFile() as key, mock.patch.dict(os.environ, {release.DEPLOY_KEY_ENV: key.name}), \
+                mock.patch.object(release, "run") as ran:
+            release.push_tags(self.state(), ("v1.2.0", "desktop-v1.2.0"))
+        command = ran.call_args.args[0]
+        self.assertEqual(command[:3], ["git", "push", "git@github.com:koedame/chordsketch.git"])
+        self.assertEqual(command[3:], [f"{SHA}:refs/tags/v1.2.0", f"{SHA}:refs/tags/desktop-v1.2.0"])
+        self.assertIn("GIT_SSH_COMMAND", ran.call_args.kwargs["env"])
+
+    def test_without_the_deploy_key_no_tag_is_pushed(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(release, "run") as ran:
+            os.environ.pop(release.DEPLOY_KEY_ENV, None)
+            with self.assertRaises(release.ReleaseError):
+                release.push_tags(self.state(), ("v1.2.0",))
+        ran.assert_not_called()
+
+    def test_a_deploy_key_path_that_is_not_a_file_is_named(self) -> None:
+        with mock.patch.dict(os.environ, {release.DEPLOY_KEY_ENV: "/nonexistent/key"}):
+            key, problem = release.deploy_key_problem()
+        self.assertIsNone(key)
+        self.assertIn("/nonexistent/key", problem)
+
+    def test_the_preflight_fails_when_there_are_tags_to_push_and_no_key(self) -> None:
+        findings = release.Findings()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(release.DEPLOY_KEY_ENV, None)
+            release.preflight_tag_push(self.state(), self.plan(("v1.2.0",)), findings)
+        self.assertEqual(len(findings.problems), 1)
+        self.assertIn(release.DEPLOY_KEY_ENV, findings.problems[0])
+
+    def test_the_preflight_asks_nothing_of_the_key_when_the_tags_are_already_out(self) -> None:
+        findings = release.Findings()
+        with mock.patch.object(release, "run") as ran:
+            release.preflight_tag_push(self.state(), self.plan(()), findings)
+        self.assertEqual(findings.problems, [])
+        ran.assert_not_called()
+
+    def test_the_preflight_dry_runs_the_push_with_the_key_and_reports_a_refusal(self) -> None:
+        findings = release.Findings()
+        refused = mock.Mock(returncode=1, stderr="ERROR: The key you have provided is read-only", stdout="")
+        with tempfile.NamedTemporaryFile() as key, mock.patch.dict(os.environ, {release.DEPLOY_KEY_ENV: key.name}), \
+                mock.patch.object(release, "run", return_value=refused) as ran:
+            release.preflight_tag_push(self.state(), self.plan(("v1.2.0",)), findings)
+        self.assertIn("--dry-run", ran.call_args.args[0])
+        self.assertIn("read-only", findings.problems[0])
 
 
 class AnnotationErrorsTest(unittest.TestCase):
