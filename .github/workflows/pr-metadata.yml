@@ -1,0 +1,46 @@
+name: PR metadata
+
+# Checks the text a pull request carries (branch name, title, body, commit
+# messages) against the repository's conventions. `edited` is in the trigger
+# list so that fixing a title or body re-runs the check; `ci.yml` does not
+# list it because every run of that workflow builds on macOS.
+#
+# Required checks must report on every pull request and on the merge queue's
+# `merge_group` run, so the workflow has no `paths:` filter and listens to
+# `merge_group`; the job itself only has something to look at on a pull request
+# and is skipped (which counts as passing) on the queue run.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  merge_group:
+
+concurrency:
+  group: pr-metadata-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pr-metadata:
+    name: PR metadata
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit messages of the whole branch are read with `git log`.
+          fetch-depth: 0
+
+      # The text of the pull request is written by its author, so it reaches
+      # the script through the environment and never through the command line.
+      - name: Check the branch name, title, body and commit messages
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check-pr-metadata.py
