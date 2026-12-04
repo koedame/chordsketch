@@ -362,13 +362,68 @@ jobs:
       tag: ${{ needs.release.outputs.tag }}
     secrets: inherit
 
+  # Every asset the release ends up with — the CLI archives built above plus
+  # the npm tarballs (`napi`) and the XCFramework (`swift`), which are
+  # uploaded by their own channels after the release exists — gets one line
+  # in `checksums.txt` and one build-provenance attestation. The file is
+  # regenerated from the release's assets rather than appended to, so it
+  # cannot drift from what is actually downloadable. It runs after every
+  # job that downloads `checksums.txt` (re-uploading it deletes the old copy
+  # first) and before pruning.
+  checksums:
+    name: Checksums and attestations
+    needs: [release, napi, swift, vscode-extension, post-release]
+    if: ${{ always() && needs.release.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download every release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir assets
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir assets
+          rm -f assets/checksums.txt
+
+      - name: Regenerate checksums.txt over all of them
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          # Exact `<sha256>  <name>` lines, the format `sha256sum -c` reads.
+          # Exclude the old checksums.txt (removed above) so it never lists itself.
+          sha256sum -- * > ../checksums.txt
+          cat ../checksums.txt
+          # The files this release is known to ship must all be there; a
+          # missing channel would otherwise be a silently shorter list.
+          grep -q 'chordsketch-xcframework\.zip$' ../checksums.txt
+          grep -q 'chordsketch-node-[0-9].*\.tgz$' ../checksums.txt
+          grep -q 'chordsketch-node-win32-x64-msvc-.*\.tgz$' ../checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/*
+            checksums.txt
+
+      - name: Replace checksums.txt on the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" checksums.txt --clobber -R "$GITHUB_REPOSITORY"
+
   # Last in the graph: once the release and every channel that serves its
   # assets are up to date, delete the older releases. Skipped
   # when any job above failed, so a channel that still points at an older
   # release keeps working until it is repaired.
   prune-old-releases:
     name: Prune old releases
-    needs: [release, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release]
+    needs: [release, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release, checksums]
     if: ${{ always() && needs.release.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
       contents: write

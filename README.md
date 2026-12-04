@@ -299,6 +299,10 @@ cd chordsketch
 cargo install --path crates/cli
 ```
 
+### Verifying a download
+
+Every file attached to a release is listed in `checksums.txt` and carries a build-provenance attestation. After downloading a file and `checksums.txt` into the same directory, check it with `sha256sum --ignore-missing -c checksums.txt` (GNU coreutils; on macOS compare `shasum -a 256 <file>` with its line in `checksums.txt`), or check where it was built with `gh attestation verify <file> --repo koedame/chordsketch`.
+
 ## Desktop application
 
 ChordSketch also ships a native desktop editor (Tauri v2) with
