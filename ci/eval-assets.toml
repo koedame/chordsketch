@@ -61,6 +61,10 @@ glob = "ci/suppression-baseline.json"
 reason = "the per-package counts of suppression comments that scripts/check-suppressions.py compares against"
 
 [[asset]]
+glob = "scripts/test_check_suppressions.py"
+reason = "tests of the suppression check; weakening them would let suppressions through uncounted"
+
+[[asset]]
 glob = "scripts/check-*.py"
 reason = "CI check scripts and the floors they carry (for example MINIMUMS in check-fixture-counts.py)"
 
