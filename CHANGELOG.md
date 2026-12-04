@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Every release asset is now listed in `checksums.txt` and attested.**
+  The npm tarballs and the XCFramework were missing from `checksums.txt`
+  and nothing carried an attestation. The release workflow now regenerates
+  `checksums.txt` over all assets and attests them with build provenance;
+  see "Verifying a download" in the README.
 - **Before 1.0, only the newest version of each package is installable.**
   Once a release is published, `yank-old-versions.yml` yanks every older
   version of the workspace crates on crates.io and deprecates every older
