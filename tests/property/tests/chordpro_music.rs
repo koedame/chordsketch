@@ -1,8 +1,11 @@
 //! Properties of chord names, keys, transposition and the small scanners
 //! (grid rows, inline markup, RRJSON) in the ChordPro crate.
 
+#[path = "common/chords.rs"]
+mod chords;
 mod common;
 
+use chords::chord_name;
 use chordsketch_chordpro::ast::{Line, Song};
 use chordsketch_chordpro::chord_diagram::{canonical_chord_name, normalise_keyboard_keys};
 use chordsketch_chordpro::grid::tokenize_grid_line;
@@ -16,7 +19,7 @@ use chordsketch_chordpro::{
     Accidental, Note, convert_abc, convert_plain_text, parse_chord, parse_key, parse_lenient,
     song_to_chordpro,
 };
-use common::{chord_name, chordpro_text};
+use common::chordpro_text;
 use proptest::prelude::*;
 
 fn key_text() -> impl Strategy<Value = String> {

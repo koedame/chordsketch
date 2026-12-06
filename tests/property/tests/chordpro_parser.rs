@@ -3,14 +3,22 @@
 //! Each property generalises a bug that was fixed with a single example. The
 //! commit that fixed it is named next to the property.
 
+#[path = "common/chords.rs"]
+mod chords;
 mod common;
 
+use chords::chord_name;
 use chordsketch_chordpro::{
     FormatOptions, ast::Song, format_chordpro, parse, parse_lenient, parse_multi,
     parse_multi_lenient,
 };
-use common::{chord_name, chordpro_text, line_ending};
+use common::chordpro_text;
 use proptest::prelude::*;
+
+/// A line terminator as it appears in files written on different platforms.
+pub fn line_ending() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["\n", "\r\n", "\r"])
+}
 
 proptest! {
     #![proptest_config(common::config())]

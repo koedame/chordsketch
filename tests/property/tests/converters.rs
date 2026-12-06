@@ -1,11 +1,14 @@
 //! Properties of the importers and converters: MusicXML, iReal Pro and the
 //! string-to-string conversions the bindings expose.
 
+#[path = "common/chords.rs"]
+mod chords;
 mod common;
 
+use chords::chord_name;
 use chordsketch_chordpro::{parse_lenient, parse_multi_lenient};
 use chordsketch_convert_musicxml::{MAX_INPUT_BYTES, from_musicxml, to_musicxml};
-use common::{chord_name, chordpro_text};
+use common::chordpro_text;
 use proptest::prelude::*;
 
 /// XML 1.0 `Char`: the only code points a document may contain.
