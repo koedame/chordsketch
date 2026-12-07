@@ -208,7 +208,7 @@ jobs:
           ruby-version: "3.3"
 
       - name: Install dependencies
-        run: gem install ffi minitest
+        run: gem install ffi:1.17.4 minitest:6.1.0
 
       - name: Run tests
         working-directory: packages/ruby
