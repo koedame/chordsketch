@@ -399,7 +399,7 @@ jobs:
       # The same CLI napi.yml builds the release addons with.
       - name: Install @napi-rs/cli
         if: ${{ !cancelled() }}
-        run: npm install -g @napi-rs/cli
+        uses: ./.github/actions/install-napi-cli
 
       # A debug build is enough: what this check covers is the staging, the
       # packages and that the resolver loads the addon. napi.yml builds and

@@ -453,3 +453,19 @@ fn images_after_a_transparent_png_still_resolve_to_their_own_object() {
     assert_pixels(&paint(&pdf, 1), &[&[RED]]);
     assert_pixels(&paint(&pdf, 2), &[&[BLUE]]);
 }
+
+#[test]
+fn indexed_png_with_trns_larger_than_the_decode_limit_is_skipped() {
+    // A 16384 x 16384 image: its mask (one byte per pixel plus a filter
+    // byte per row) is just over the decode limit.
+    let side: u32 = 16384;
+    let row_bytes = side as usize / 8;
+    let raw = vec![0u8; side as usize * (1 + row_bytes)];
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&raw).unwrap();
+    let idat = encoder.finish().unwrap();
+    assert!(indexed_alpha(&idat, side, side, 1, &[0]).is_none());
+    // A small image of the same kind still gets its mask.
+    let small = zlib_compress(&[0, 0b1000_0000]).unwrap();
+    assert!(indexed_alpha(&small, 2, 1, 1, &[0]).is_some());
+}

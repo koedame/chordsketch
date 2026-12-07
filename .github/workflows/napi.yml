@@ -11,6 +11,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/napi.yml"
       - ".github/actions/rust-cache/action.yml"
+      - ".github/actions/install-napi-cli/**"
   pull_request:
     paths:
       - "crates/napi/**"
@@ -20,6 +21,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/napi.yml"
       - ".github/actions/rust-cache/action.yml"
+      - ".github/actions/install-napi-cli/**"
   # Reusable: called by release.yml's fan-out after the GitHub Release
   # exists, so `upload-release-tarballs` has somewhere to upload to.
   # A non-empty `tag` is what puts this workflow in release
@@ -116,7 +118,7 @@ jobs:
           node-version: 22
 
       - name: Install @napi-rs/cli
-        run: npm install -g @napi-rs/cli
+        uses: ./.github/actions/install-napi-cli
 
       - name: Build native addon
         working-directory: crates/napi

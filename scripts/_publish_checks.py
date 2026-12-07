@@ -2417,6 +2417,7 @@ PACKAGING_PATHS = (
     ".github/actions/docker-release-image/*",
     ".github/actions/gradle-cache/*",
     ".github/actions/install-macports/*",
+    ".github/actions/install-napi-cli/*",
     ".github/actions/install-snapcraft/*",
     ".github/actions/install-wasm-pack/*",
     ".github/actions/rust-cache/*",
