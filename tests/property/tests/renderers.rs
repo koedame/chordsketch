@@ -39,7 +39,7 @@ fn hostile_svg() -> impl Strategy<Value = String> {
         "\"",
         "'",
         "&",
-        "日本",
+        "\u{65E5}\u{672C}",
     ]);
     prop::collection::vec(piece, 0..24).prop_map(|v| v.concat())
 }

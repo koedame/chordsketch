@@ -30,7 +30,7 @@ pub fn chordpro_text() -> impl Strategy<Value = String> {
             "{", "}", "[", "]", "|", ":", "/", "\"", "'", "=", "<", ">", "&", "#",
             "\n", "\r", "\r\n", "\t", " ", "{title: ", "{define: ", "{start_of_svg}",
             "{end_of_svg}", "{new_song}", "{transpose: ", "{key: ", "[C]", "[Am7/G]",
-            "<b>", "</b>", "<i>", "<span ", "日本語", "é", "😀", "\u{0301}", "\u{0}",
+            "<b>", "</b>", "<i>", "<span ", "\u{65E5}\u{672C}\u{8A9E}", "é", "😀", "\u{0301}", "\u{0}",
         ]).prop_map(str::to_owned),
         1 => any::<char>().prop_map(|c| c.to_string()),
     ];
