@@ -2755,6 +2755,11 @@ fn indexed_alpha(
     let expected_size = h.checked_mul(1 + row_bytes)?;
     const MAX_DECOMPRESSED_SIZE: u64 = 256 * 1024 * 1024;
     let limit = (expected_size as u64).min(MAX_DECOMPRESSED_SIZE);
+    // The mask has one byte per pixel; it stays within the same limit.
+    let alpha_size = h.checked_mul(w.checked_add(1)?)?;
+    if alpha_size as u64 > MAX_DECOMPRESSED_SIZE {
+        return None;
+    }
 
     let mut decoder = ZlibDecoder::new(idat_data).take(limit + 1);
     let mut raw = Vec::new();
@@ -2763,7 +2768,7 @@ fn indexed_alpha(
     }
     let decoded = unfilter_scanlines(&raw, h, row_bytes, 1)?;
 
-    let mut alpha_raw = Vec::with_capacity(h * (1 + w));
+    let mut alpha_raw = Vec::with_capacity(alpha_size);
     for row in 0..h {
         alpha_raw.push(0); // filter byte = None
         let row_data = &decoded[row * row_bytes..(row + 1) * row_bytes];
