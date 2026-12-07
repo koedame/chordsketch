@@ -221,6 +221,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check-checkout-tag-ref.py
 
+      # A tool installed from a registry names its version, so a build does
+      # not pick up whatever release the registry serves on the day.
+      - name: Registry installs name a version
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-tool-installs.py
+
       # The workflows that carry a required check run on every pull request and
       # on the merge queue: a check that does not report leaves the pull
       # request pending until the queue times out.
@@ -385,6 +391,7 @@ jobs:
             scripts/test_check_suppressions.py \
             scripts/test_check_runs_on.py \
             scripts/test_check_checkout_tag_ref.py \
+            scripts/test_check_tool_installs.py \
             scripts/test_check_required_workflows.py \
             scripts/test_check_english_only.py \
             scripts/test_check_pr_metadata.py \

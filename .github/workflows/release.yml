@@ -94,7 +94,7 @@ jobs:
 
       - name: Install cross
         if: matrix.cross
-        run: cargo install cross --locked
+        run: cargo install cross --version 0.2.5 --locked
 
       # NOTE: no Swatinem/rust-cache here:
       # this workflow fires on version-tag pushes (~every 10 days) and GitHub

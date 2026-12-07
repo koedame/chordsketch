@@ -633,6 +633,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$CARGO_HOME"
+          # unpinned-install: checks the install command the README gives, which takes the newest release
           cargo install chordsketch --locked
           "$CARGO_HOME/bin/chordsketch" --version
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
@@ -686,6 +687,7 @@ jobs:
           # Fail if the toolchain in use is not the one that was asked for,
           # so the job cannot pass on a newer compiler by accident.
           rustc --version | grep -F "rustc $MSRV"
+          # unpinned-install: checks that the newest release still builds on the minimum supported Rust
           cargo install chordsketch
           "$CARGO_HOME/bin/chordsketch" --version
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
