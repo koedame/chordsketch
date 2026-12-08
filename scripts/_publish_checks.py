@@ -1612,7 +1612,11 @@ def homebrew_problems(version: str, runner: Runner = run) -> list[str]:
             if trusted.returncode != 0:
                 problems.append(f"`brew trust` refuses the {kind}:\n{tail(trusted.stdout)}")
                 continue
-            for command in (["brew", "audit", "--strict", f"--{kind}"], ["brew", "style", f"--{kind}"]):
+            # A cask is audited as macOS, and the audit fetches that platform's
+            # package index. Homebrew serves no index named just `macos` and no
+            # Intel one any more (both 404), so name a release on Apple silicon.
+            audit = ["brew", "audit", "--strict", f"--{kind}", *(["--os=tahoe", "--arch=arm"] if kind == "cask" else [])]
+            for command in (audit, ["brew", "style", f"--{kind}"]):
                 checked = runner([*command, f"publish-check/local/{package}"], REPO_ROOT, env)
                 if checked.returncode != 0:
                     problems.append(f"`{' '.join(command)}` refuses the {kind}:\n{tail(checked.stdout)}")
@@ -2417,6 +2421,7 @@ PACKAGING_PATHS = (
     ".github/actions/docker-release-image/*",
     ".github/actions/gradle-cache/*",
     ".github/actions/install-macports/*",
+    ".github/actions/install-napi-cli/*",
     ".github/actions/install-snapcraft/*",
     ".github/actions/install-wasm-pack/*",
     ".github/actions/rust-cache/*",

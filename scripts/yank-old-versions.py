@@ -31,9 +31,11 @@ Which versions of a package are marked, given the release version `V`:
 
 Credentials: `CARGO_REGISTRY_TOKEN` (crates.io, scope `yank` only) and
 `NODE_AUTH_TOKEN` (npm, can deprecate but not publish). A token the
-registry rejects (expired, revoked) stops the run at once with an error
-that says so and names the secret to renew; versions already marked stay
-marked, and a re-run picks up the rest.
+registry rejects stops the run at once with an error that quotes the
+registry's own reason and names the secret; versions already marked stay
+marked, and a re-run picks up the rest. The reason is not guessed: a token
+can be refused for being expired, revoked, short of scope, or (npm) because
+the account or package demands two-factor authentication.
 
 Stdlib only. Every problem is printed as a `::error::` annotation.
 """
@@ -75,6 +77,13 @@ AUTH_FAILURE = re.compile(
     r"|must be logged in|permission denied|does not have (the )?permission",
     re.IGNORECASE,
 )
+
+# npm refuses a token that cannot satisfy the package's two-factor setting:
+# "Two-factor authentication is required to publish this package but an
+# automation token was specified". The token is fine; its settings are not.
+TWO_FACTOR = re.compile(r"two-factor authentication|\b2FA\b|\bOTP\b|one-time password", re.IGNORECASE)
+
+REASON_LIMIT = 400
 
 Fetch = Callable[..., tuple[int, str]]
 Runner = Callable[[list[str], dict[str, str]], subprocess.CompletedProcess]
@@ -340,11 +349,30 @@ def summary(lines: list[str]) -> None:
             handle.write("\n".join(lines) + "\n")
 
 
+def registry_reason(output: str) -> str:
+    """The reason the registry gave, as it said it (npm's `npm error` lines when present)."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    npm = [re.sub(r"^npm (error|ERR!)\s*", "", line) for line in lines if re.match(r"npm (error|ERR!)", line)]
+    npm = [line for line in npm if line and not line.startswith("A complete log")]
+    return " | ".join(npm or lines)[:REASON_LIMIT]
+
+
 def rejected_message(registry: str, store_name: str, detail: str) -> str:
+    reason = registry_reason(detail)
+    if TWO_FACTOR.search(detail):
+        hint = (
+            f"The registry wants two-factor authentication, which is a setting, not an expiry: renewing {store_name} will not help by itself. "
+            f"Check that the token has \"Bypass 2FA\" turned on and that the package's Publishing access allows tokens "
+            f"(not \"Require two-factor authentication and disallow tokens\"), then run the \"Mark older versions\" workflow for this release again."
+        )
+    else:
+        hint = (
+            f"Check {store_name} (it may be expired, revoked, or missing the needed scope or package access); "
+            f"fix or recreate it as the environment secret {store_name}, then run the \"Mark older versions\" workflow for this release again."
+        )
     return (
-        f"{registry} rejected {store_name} (expired or revoked): the older versions were NOT marked. "
-        f"The release itself is unaffected. Create a new one, store it as the environment secret {store_name}, "
-        f"and run the \"Mark older versions\" workflow for this release again. ({detail.strip()[:200]})"
+        f"{registry} rejected {store_name}: the older versions were NOT marked. "
+        f"The release itself is unaffected. Registry said: {reason} -- {hint}"
     )
 
 

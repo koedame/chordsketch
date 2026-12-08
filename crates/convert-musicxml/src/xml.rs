@@ -595,12 +595,12 @@ fn decode_entities(s: &str) -> String {
                             _ => None,
                         }
                     };
-                    // All recognised entity bodies (named entities and numeric
-                    // digit strings) are ASCII-only, so `semi` (a byte offset)
-                    // equals the char count up to the semicolon, and
-                    // `semi + 1` is the total chars to skip including `;`.
-                    debug_assert!(entity.is_ascii(), "entity body must be ASCII");
-                    (semi + 1, ch)
+                    // `semi` is a byte offset, but the caller skips whole
+                    // chars. Recognised entity bodies are ASCII, yet an
+                    // unrecognised body (which is emitted literally, so the
+                    // skip is unused) may hold multi-byte chars; count chars
+                    // rather than assume the two agree.
+                    (entity.chars().count() + 1, ch)
                 } else {
                     (0, None)
                 }
@@ -631,6 +631,15 @@ fn decode_entities(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_entities_with_non_ascii_body_is_kept_verbatim() {
+        assert_eq!(decode_entities("a &\u{e9}; b"), "a &\u{e9}; b");
+        assert_eq!(
+            decode_entities("&\u{3042}\u{3044};&amp;"),
+            "&\u{3042}\u{3044};&"
+        );
+    }
 
     #[test]
     fn parse_simple_element() {
