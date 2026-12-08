@@ -1615,7 +1615,7 @@ def homebrew_problems(version: str, runner: Runner = run) -> list[str]:
             # Homebrew no longer serves the Intel macOS package index (the default
             # simulated platform when auditing a cask on x86_64 Linux), so the
             # cask audit would fail on a 404 there; audit it as Apple silicon.
-            audit = ["brew", "audit", "--strict", f"--{kind}", *(["--arch=arm64"] if kind == "cask" else [])]
+            audit = ["brew", "audit", "--strict", f"--{kind}", *(["--arch=arm"] if kind == "cask" else [])]
             for command in (audit, ["brew", "style", f"--{kind}"]):
                 checked = runner([*command, f"publish-check/local/{package}"], REPO_ROOT, env)
                 if checked.returncode != 0:
