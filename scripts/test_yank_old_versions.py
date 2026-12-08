@@ -185,6 +185,27 @@ class MarkTest(unittest.TestCase):
         self.assertIn("::error::crates.io rejected CARGO_YANK_TOKEN", out)
         self.assertIn("The release itself is unaffected", out)
 
+    def test_when_npm_refuses_for_two_factor_the_message_says_so_and_not_expired(self):
+        npm_output = (
+            "npm error code E403\n"
+            "npm error 403 403 Forbidden - PUT https://registry.npmjs.org/-/package/chordsketch/dist-tags/latest - "
+            "Two-factor authentication is required to publish this package but an automation token was specified\n"
+            "npm error A complete log of this run can be found in: /home/runner/.npm/_logs/x.log\n"
+        )
+        code, out = run_mark([("a", "0.8.0"), ("a", "0.9.0")], lambda cmd, env: result(1, npm_output))
+        self.assertEqual(code, 1)
+        self.assertIn("Two-factor authentication is required", out)
+        self.assertIn("Bypass 2FA", out)
+        self.assertIn("Publishing access", out)
+        self.assertNotIn("expired or revoked", out)
+        self.assertNotIn("A complete log", out)
+
+    def test_when_the_refusal_has_no_known_reason_the_message_quotes_it_without_claiming_expiry(self):
+        code, out = run_mark([("a", "0.8.0")], lambda cmd, env: result(101, "status 403 Forbidden: must be logged in"))
+        self.assertEqual(code, 1)
+        self.assertIn("Registry said: status 403 Forbidden: must be logged in", out)
+        self.assertNotIn("expired or revoked", out)
+
     def test_when_one_call_fails_for_another_reason_the_rest_still_run_and_the_step_fails(self):
         outcomes = iter([result(1, "network unreachable"), result(0)])
         code, out = run_mark([("a", "0.8.0"), ("a", "0.9.0")], lambda cmd, env: next(outcomes))
