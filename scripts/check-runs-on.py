@@ -52,9 +52,6 @@ MATRIX_EXPRESSION = re.compile(
     r"^\$\{\{\s*matrix\.[\w.]+(?:\s*\|\|\s*matrix\.[\w.]+)*\s*\}\}$"
 )
 
-# Workflows whose `concurrency:` block is known not to follow the shape below.
-# Do not add to this set: fix the workflow, or change the rule and the check.
-CONCURRENCY_DEVIATIONS = frozenset({"ci.yml", "tree-sitter.yml"})
 PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
 PR_SCOPED_CANCEL = "${{ github.event_name == 'pull_request' }}"
 
@@ -103,11 +100,11 @@ def find_label_violations(source: str, name: str) -> list[tuple[int, str, str]]:
     return violations
 
 
-def find_concurrency_violations(source: str, name: str) -> list[tuple[int, str, str]]:
+def find_concurrency_violations(source: str) -> list[tuple[int, str, str]]:
     """Return a violation when a macOS workflow lacks the required `concurrency:` shape."""
     lines = source.splitlines()
     code_lines = [ln.split(" #", 1)[0] for ln in lines if not ln.strip().startswith("#")]
-    if not any("macos-" in ln for ln in code_lines) or name in CONCURRENCY_DEVIATIONS:
+    if not any("macos-" in ln for ln in code_lines):
         return []
     group = cancel = None
     in_block = False
@@ -181,7 +178,7 @@ def main(argv: list[str]) -> int:
         found = [
             *find_violations(text),
             *find_label_violations(text, path.name),
-            *find_concurrency_violations(text, path.name),
+            *find_concurrency_violations(text),
         ]
         for number, reason, line in sorted(found):
             failed = True
