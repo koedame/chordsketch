@@ -20,10 +20,10 @@ GOOD_BODY = "## What\nx\n## Why\ny\n## Test Results\nz\n"
 
 
 def run(head_ref="fix/transpose-sharps", title="Fix sharps", body=GOOD_BODY, commits=None,
-        is_bot=False) -> list[str]:
+        author_login="someone") -> list[str]:
     return check_pr_metadata.check(
         head_ref=head_ref, title=title, body=body, commits=commits or ["Fix sharps\n\nBody."],
-        is_bot=is_bot,
+        author_login=author_login,
     )
 
 
@@ -100,12 +100,31 @@ class BodyShapeTest(unittest.TestCase):
 class BotTest(unittest.TestCase):
     def test_dependabot_branch_with_its_own_body_then_nothing_is_reported(self) -> None:
         self.assertEqual(
-            run(head_ref="dependabot/cargo/x-1", body="Bumps x. @dependabot rebase", is_bot=True),
+            run(head_ref="dependabot/cargo/x-1", body="Bumps x. @dependabot rebase",
+                author_login="dependabot[bot]"),
             [],
         )
 
-    def test_bot_title_has_japanese_then_it_is_reported(self) -> None:
-        self.assertEqual(len(run(head_ref="dependabot/cargo/x", title="\u66f4\u65b0", is_bot=True)), 1)
+    def test_dependabot_is_the_author_of_a_branch_it_renamed_then_nothing_is_reported(self) -> None:
+        self.assertEqual(
+            run(head_ref="deps-bump", body="Bumps x. @dependabot rebase",
+                author_login="dependabot[bot]"),
+            [],
+        )
+
+    def test_dependabot_title_has_japanese_then_it_is_reported(self) -> None:
+        self.assertEqual(
+            len(run(head_ref="dependabot/cargo/x", title="\u66f4\u65b0", author_login="dependabot[bot]")), 1)
+
+    def test_other_github_app_has_no_type_prefix_on_its_branch_then_it_is_reported(self) -> None:
+        self.assertEqual(len(run(head_ref="update-docs", author_login="koedame-dev[bot]")), 1)
+
+    def test_other_github_app_names_a_handle_in_its_body_then_it_is_reported(self) -> None:
+        self.assertEqual(len(run(body="Thanks @someone", author_login="koedame-dev[bot]")), 1)
+
+    def test_other_github_app_has_japanese_in_a_commit_then_it_is_reported(self) -> None:
+        self.assertEqual(
+            len(run(commits=["Fix \u66f4\u65b0"], author_login="koedame-dev[bot]")), 1)
 
 
 if __name__ == "__main__":

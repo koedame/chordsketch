@@ -2,7 +2,9 @@
 """Fail a pull request whose branch name, title, body or commit messages break
 the repository's conventions.
 
-Checked, for a pull request that is not opened by a bot:
+Checked, for every pull request except dependabot's own (opened by
+`dependabot[bot]`, or from a `dependabot/...` branch; those only get the title
+checked). Pull requests opened by any other bot or GitHub App are checked in full:
 
 * the head branch is `issue-<N>-<slug>`, `<type>/<slug>`, `batch-<date>-<N>...`
   or `dependabot/...` (dependabot's own branches are not checked further);
@@ -18,7 +20,7 @@ how it was verified) is a convention a reviewer reads, and a heading check
 passes an empty section just as well.
 
 Everything comes from the environment (`PR_HEAD_REF`, `PR_TITLE`, `PR_BODY`,
-`PR_AUTHOR_TYPE`) and from `git log <base>..<head>` (`PR_BASE_SHA`,
+`PR_AUTHOR_LOGIN`) and from `git log <base>..<head>` (`PR_BASE_SHA`,
 `PR_HEAD_SHA`), never from the command line, so text written by the author of
 the pull request is never interpolated into a shell command.
 
@@ -92,17 +94,21 @@ def check_handles(label: str, text: str) -> list[str]:
     ]
 
 
+DEPENDABOT_LOGIN = "dependabot[bot]"
+
+
+
 def check(
     *,
     head_ref: str,
     title: str,
     body: str,
     commits: list[str],
-    is_bot: bool,
+    author_login: str,
 ) -> list[str]:
     problems: list[str] = []
-    if head_ref.startswith("dependabot/") or is_bot:
-        # Bots write their own branch names and bodies; only keep their text English.
+    if head_ref.startswith("dependabot/") or author_login == DEPENDABOT_LOGIN:
+        # Dependabot writes its own branch names and bodies; only keep its title English.
         problems += check_english("title", title)
         return problems
     problems += check_branch(head_ref, body)
@@ -134,7 +140,7 @@ def main(argv: list[str]) -> int:
         title=env.get("PR_TITLE", ""),
         body=env.get("PR_BODY", ""),
         commits=commits,
-        is_bot=env.get("PR_AUTHOR_TYPE", "") == "Bot",
+        author_login=env.get("PR_AUTHOR_LOGIN", ""),
     )
     for problem in problems:
         print(f"- {problem}")
