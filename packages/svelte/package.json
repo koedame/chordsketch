@@ -1,6 +1,6 @@
 {
   "name": "@chordsketch/svelte",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Svelte 5 components for embedding ChordPro previews, editors and chord diagrams, powered by @chordsketch/wasm",
   "license": "MIT",
   "type": "module",
@@ -49,7 +49,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@chordsketch/wasm-export": "^0.9.1",
+    "@chordsketch/wasm-export": "^0.10.0",
     "svelte": "^5.0.0"
   },
   "peerDependenciesMeta": {
@@ -58,7 +58,7 @@
     }
   },
   "dependencies": {
-    "@chordsketch/wasm": "^0.9.1",
+    "@chordsketch/wasm": "^0.10.0",
     "esm-env": "^1.2.2"
   },
   "devDependencies": {
