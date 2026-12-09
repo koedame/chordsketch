@@ -2443,7 +2443,7 @@ mod tests {
         }
     }
 
-    /// 長調の異名同音の調を渡したとき、key_scale_pitches が同じ音の列を返すこと
+    /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
     #[test]
     fn enharmonic_major_keys_return_same_scale_pitches() {
         for (sharp, flat) in [("C#", "Db"), ("F#", "Gb")] {
@@ -2454,7 +2454,7 @@ mod tests {
         }
     }
 
-    /// 短調の異名同音の調を渡したとき、key_scale_pitches が同じ音の列を返すこと
+    /// When enharmonic minor keys are given, `key_scale_pitches` returns the same pitches.
     #[test]
     fn enharmonic_minor_keys_return_same_scale_pitches() {
         for (sharp, flat) in [("G#m", "Abm"), ("D#m", "Ebm")] {
@@ -2465,7 +2465,7 @@ mod tests {
         }
     }
 
-    /// 異名同音の調を渡したとき、key_tonic_triad が同じ音の列を返すこと
+    /// When enharmonic keys are given, `key_tonic_triad` returns the same pitches.
     #[test]
     fn enharmonic_keys_return_same_tonic_triad() {
         for (sharp, flat) in [("C#", "Db"), ("F#", "Gb"), ("G#m", "Abm"), ("D#m", "Ebm")] {
@@ -2476,7 +2476,7 @@ mod tests {
         }
     }
 
-    /// 12 の主音の長調と短調を渡したとき、返る音がすべて MIDI の範囲 0〜127 に収まること
+    /// For every major and minor key over the twelve tonics, all returned pitches stay within the MIDI range 0..=127.
     #[test]
     fn all_keys_return_pitches_within_midi_range() {
         let tonics = [
