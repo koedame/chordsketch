@@ -2443,6 +2443,35 @@ mod tests {
         }
     }
 
+    /// When a chord extension is given as a key, both `key_scale_pitches` and
+    /// `key_tonic_triad` return `None` (a key is never reduced to a triad).
+    #[test]
+    fn key_functions_return_none_for_chord_extensions() {
+        for bad in ["Cmaj7", "C7", "Cm7", "Csus4"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When an empty or malformed key name is given, both `key_scale_pitches`
+    /// and `key_tonic_triad` return `None`.
+    #[test]
+    fn key_functions_return_none_for_empty_or_malformed_names() {
+        for bad in ["", "   ", "H", "C##", "Cb#"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When a key has surrounding whitespace, both `key_scale_pitches` and
+    /// `key_tonic_triad` return the same pitches as the trimmed key.
+    #[test]
+    fn key_functions_ignore_surrounding_whitespace() {
+        assert!(key_scale_pitches("C").is_some());
+        assert_eq!(key_scale_pitches(" C "), key_scale_pitches("C"));
+        assert_eq!(key_tonic_triad(" C "), key_tonic_triad("C"));
+    }
+
     /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
     #[test]
     fn enharmonic_major_keys_return_same_scale_pitches() {
