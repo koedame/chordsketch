@@ -2443,6 +2443,59 @@ mod tests {
         }
     }
 
+    /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_major_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic minor keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_minor_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic keys are given, `key_tonic_triad` returns the same pitches.
+    #[test]
+    fn enharmonic_keys_return_same_tonic_triad() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb"), ("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_tonic_triad(sharp);
+            let b = key_tonic_triad(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same triad");
+        }
+    }
+
+    /// For every major and minor key over the twelve tonics, all returned pitches stay within the MIDI range 0..=127.
+    #[test]
+    fn all_keys_return_pitches_within_midi_range() {
+        let tonics = [
+            "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+        ];
+        for tonic in tonics {
+            for key in [tonic.to_string(), format!("{tonic}m")] {
+                let scale =
+                    key_scale_pitches(&key).unwrap_or_else(|| panic!("{key} must give a scale"));
+                let triad =
+                    key_tonic_triad(&key).unwrap_or_else(|| panic!("{key} must give a triad"));
+                assert!(
+                    scale.iter().chain(triad.iter()).all(|&p| p <= 127),
+                    "{key} pitches must be within the MIDI range 0..=127"
+                );
+            }
+        }
+    }
+
     // -- Ambiguous-notation suggestion --------------------------
 
     fn canonical_of(name: &str) -> Option<String> {
