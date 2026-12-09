@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Claude Code plugin: renamed from `chordsketch` to `koedame`.** The
+  plugin is now installed as `koedame@chordsketch` (the marketplace is
+  still `chordsketch`), and its skill appears as `koedame:chordpro`, in line
+  with the other plugins koedame publishes. To switch, uninstall the old one
+  and install the new one:
+  `/plugin uninstall chordsketch@chordsketch`, then
+  `/plugin install koedame@chordsketch`.
 - **Every release asset is now listed in `checksums.txt` and attested.**
   The npm tarballs and the XCFramework were missing from `checksums.txt`
   and nothing carried an attestation. The release workflow now regenerates

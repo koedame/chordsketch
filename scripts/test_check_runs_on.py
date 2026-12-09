@@ -104,8 +104,8 @@ class FindConcurrencyViolationsTest(unittest.TestCase):
         "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
     )
 
-    def _reasons(self, source: str, name: str = "a.yml") -> list[str]:
-        return [r for _, r, _ in check_runs_on.find_concurrency_violations(source, name)]
+    def _reasons(self, source: str) -> list[str]:
+        return [r for _, r, _ in check_runs_on.find_concurrency_violations(source)]
 
     def test_a_workflow_without_macos_has_no_concurrency_then_nothing_is_reported(self) -> None:
         self.assertEqual(self._reasons("jobs:\n  a:\n    runs-on: ubuntu-24.04\n"), [])
@@ -133,9 +133,6 @@ class FindConcurrencyViolationsTest(unittest.TestCase):
 
     def test_a_comment_mentions_macos_then_nothing_is_reported(self) -> None:
         self.assertEqual(self._reasons("# macos-latest is not used here\njobs:\n  a:\n    runs-on: ubuntu-24.04\n"), [])
-
-    def test_a_known_deviation_then_nothing_is_reported(self) -> None:
-        self.assertEqual(self._reasons("jobs:\n  a:\n    runs-on: macos-latest\n", "ci.yml"), [])
 
 
 class MainTest(unittest.TestCase):

@@ -2397,6 +2397,134 @@ mod tests {
         }
     }
 
+    #[test]
+    fn key_scale_pitches_sharp_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("F#"),
+            Some(vec![54, 56, 58, 59, 61, 63, 65, 66])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("Bb"),
+            Some(vec![58, 60, 62, 63, 65, 67, 69, 70])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_highest_root_b_major_ends_on_octave_71() {
+        let scale = key_scale_pitches("B").unwrap();
+        assert_eq!(scale[0], 59);
+        assert_eq!(scale[7], 71);
+        assert_eq!(scale, vec![59, 61, 63, 64, 66, 68, 70, 71]);
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_minor_key_is_natural_minor() {
+        assert_eq!(
+            key_scale_pitches("Ebm"),
+            Some(vec![51, 53, 54, 56, 58, 59, 61, 63])
+        );
+    }
+
+    #[test]
+    fn key_tonic_triad_sharp_major_and_flat_minor_use_correct_thirds() {
+        assert_eq!(key_tonic_triad("F#"), Some(vec![54, 58, 61]));
+        assert_eq!(key_tonic_triad("Ebm"), Some(vec![51, 54, 58]));
+    }
+
+    #[test]
+    fn key_scale_pitches_and_tonic_triad_empty_or_unknown_letter_return_none() {
+        for bad in ["", "H"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When a chord extension is given as a key, both `key_scale_pitches` and
+    /// `key_tonic_triad` return `None` (a key is never reduced to a triad).
+    #[test]
+    fn key_functions_return_none_for_chord_extensions() {
+        for bad in ["Cmaj7", "C7", "Cm7", "Csus4"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When an empty or malformed key name is given, both `key_scale_pitches`
+    /// and `key_tonic_triad` return `None`.
+    #[test]
+    fn key_functions_return_none_for_empty_or_malformed_names() {
+        for bad in ["", "   ", "H", "C##", "Cb#"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When a key has surrounding whitespace, both `key_scale_pitches` and
+    /// `key_tonic_triad` return the same pitches as the trimmed key.
+    #[test]
+    fn key_functions_ignore_surrounding_whitespace() {
+        assert!(key_scale_pitches("C").is_some());
+        assert_eq!(key_scale_pitches(" C "), key_scale_pitches("C"));
+        assert_eq!(key_tonic_triad(" C "), key_tonic_triad("C"));
+    }
+
+    /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_major_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic minor keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_minor_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic keys are given, `key_tonic_triad` returns the same pitches.
+    #[test]
+    fn enharmonic_keys_return_same_tonic_triad() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb"), ("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_tonic_triad(sharp);
+            let b = key_tonic_triad(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same triad");
+        }
+    }
+
+    /// For every major and minor key over the twelve tonics, all returned pitches stay within the MIDI range 0..=127.
+    #[test]
+    fn all_keys_return_pitches_within_midi_range() {
+        let tonics = [
+            "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+        ];
+        for tonic in tonics {
+            for key in [tonic.to_string(), format!("{tonic}m")] {
+                let scale =
+                    key_scale_pitches(&key).unwrap_or_else(|| panic!("{key} must give a scale"));
+                let triad =
+                    key_tonic_triad(&key).unwrap_or_else(|| panic!("{key} must give a triad"));
+                assert!(
+                    scale.iter().chain(triad.iter()).all(|&p| p <= 127),
+                    "{key} pitches must be within the MIDI range 0..=127"
+                );
+            }
+        }
+    }
+
     // -- Ambiguous-notation suggestion --------------------------
 
     fn canonical_of(name: &str) -> Option<String> {

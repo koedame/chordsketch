@@ -1,5 +1,5 @@
 {
-  "name": "chordsketch",
+  "name": "koedame",
   "displayName": "ChordSketch",
   "version": "0.10.0",
   "description": "Render, transpose, validate, format and convert ChordPro and iReal Pro chord charts through the chordsketch CLI.",
