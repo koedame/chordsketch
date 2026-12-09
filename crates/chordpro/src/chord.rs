@@ -2397,6 +2397,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn key_scale_pitches_sharp_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("F#"),
+            Some(vec![54, 56, 58, 59, 61, 63, 65, 66])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("Bb"),
+            Some(vec![58, 60, 62, 63, 65, 67, 69, 70])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_highest_root_b_major_ends_on_octave_71() {
+        let scale = key_scale_pitches("B").unwrap();
+        assert_eq!(scale[0], 59);
+        assert_eq!(scale[7], 71);
+        assert_eq!(scale, vec![59, 61, 63, 64, 66, 68, 70, 71]);
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_minor_key_is_natural_minor() {
+        assert_eq!(
+            key_scale_pitches("Ebm"),
+            Some(vec![51, 53, 54, 56, 58, 59, 61, 63])
+        );
+    }
+
+    #[test]
+    fn key_tonic_triad_sharp_major_and_flat_minor_use_correct_thirds() {
+        assert_eq!(key_tonic_triad("F#"), Some(vec![54, 58, 61]));
+        assert_eq!(key_tonic_triad("Ebm"), Some(vec![51, 54, 58]));
+    }
+
+    #[test]
+    fn key_scale_pitches_and_tonic_triad_empty_or_unknown_letter_return_none() {
+        for bad in ["", "H"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
     // -- Ambiguous-notation suggestion --------------------------
 
     fn canonical_of(name: &str) -> Option<String> {
