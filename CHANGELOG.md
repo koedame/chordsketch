@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-08
+
 ### Changed
 
 - **Claude Code plugin: renamed from `chordsketch` to `koedame`.** The
@@ -93,7 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   viewer. Indexed PNGs with a `tRNS` chunk and gray / RGB PNGs with a
   transparent color are now transparent too, and indexed PNGs stored with
   the Sub, Average or Paeth filter no longer decode with a wrong pixel
-  size.
+  size. The alpha mask built for an indexed PNG with a `tRNS` chunk is held
+  to the same 256 MiB decode limit as the image data; an image over the
+  limit is skipped like any other image the decoder refuses.
+- **The npm packages that inline Lucide icons ship its license.**
+  `@chordsketch/react`, `@chordsketch/react-ui`, `@chordsketch/vue` and
+  `@chordsketch/svelte` draw the `chevrons-up-down` caret in their
+  stylesheets from Lucide (ISC, with the Feather-derived icons under MIT),
+  and the tarballs did not carry the notice. Each now includes
+  `LICENSE-LUCIDE.txt`.
 - **Transposing a minor-key song now spells the key and its chords as
   F♯m / C♯m / G♯m** instead of the 9-, 8- and 7-flat keys `Gbm` / `Dbm` /
   `Abm`. The key spelling table is now mode-aware (`Bbm` and `Ebm` keep
@@ -106,6 +116,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from 1.3.2 to 1.4.
 - **`url` 2.5.9** clears RUSTSEC-2026-0592.
 - **`cookie` 0.18.3** clears RUSTSEC-2026-0594.
+- **`dompurify` 3.5.0** clears GHSA-qm7q-q8h9-jg8q (a `SAFE_FOR_TEMPLATES`
+  bypass). It is used only at build time by the documentation renderer,
+  which does not enable that option.
+- **`cross-spawn`, `minimatch`, `glob` and `ws`** are raised to their patched
+  releases in the VS Code extension, Vue, playground and lint lockfiles,
+  clearing GHSA-ghv9-86vm-4v8m, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  GHSA-hqmv-qgp3-jx75, GHSA-qxr8-q827-836c and GHSA-37g9-w4hg-h9qr.
 
 ## [0.9.1] - 2026-11-16
 
