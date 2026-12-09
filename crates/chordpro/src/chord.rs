@@ -2443,6 +2443,34 @@ mod tests {
         }
     }
 
+    // 和音の拡張を調として渡したとき、key_scale_pitches と key_tonic_triad がどちらも None を返すこと
+    // (厳格な調の書き方 DEC-0033 は拡張を拒む。DEC-0034 のゆるい入力でも変わらない)
+    #[test]
+    fn key_functions_return_none_for_chord_extensions() {
+        for bad in ["Cmaj7", "C7", "Cm7", "Csus4"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    // 空や不正な音名を調として渡したとき、key_scale_pitches と key_tonic_triad がどちらも None を返すこと
+    #[test]
+    fn key_functions_return_none_for_empty_or_malformed_names() {
+        for bad in ["", "   ", "H", "C##", "Cb#"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    // 前後に空白がある調を渡したとき、key_scale_pitches と key_tonic_triad が空白なしの調と同じ値を返すこと
+    // (実装が前後の空白を取り除くことを、実際に呼んで確かめたうえでの期待値)
+    #[test]
+    fn key_functions_ignore_surrounding_whitespace() {
+        assert!(key_scale_pitches("C").is_some());
+        assert_eq!(key_scale_pitches(" C "), key_scale_pitches("C"));
+        assert_eq!(key_tonic_triad(" C "), key_tonic_triad("C"));
+    }
+
     /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
     #[test]
     fn enharmonic_major_keys_return_same_scale_pitches() {
