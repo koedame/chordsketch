@@ -1,14 +1,14 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "chordsketch",
-  "description": "ChordSketch plugins for Claude Code. Install the chordsketch plugin to get the /chordpro skill.",
+  "description": "ChordSketch plugins for Claude Code. Install the koedame plugin to get the /chordpro skill.",
   "owner": {
     "name": "koedame",
     "url": "https://github.com/koedame"
   },
   "plugins": [
     {
-      "name": "chordsketch",
+      "name": "koedame",
       "source": "./packages/claude-code-plugin",
       "version": "0.9.1",
       "category": "productivity",

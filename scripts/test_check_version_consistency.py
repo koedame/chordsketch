@@ -183,14 +183,14 @@ def _build_repo(
     plugin_dir = root / "packages" / "claude-code-plugin" / ".claude-plugin"
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.json").write_text(
-        f'{{\n  "name": "chordsketch",\n  "version": "{plugin_version}"\n}}\n',
+        f'{{\n  "name": "koedame",\n  "version": "{plugin_version}"\n}}\n',
         encoding="utf-8",
     )
     marketplace_dir = root / ".claude-plugin"
     marketplace_dir.mkdir(parents=True, exist_ok=True)
     (marketplace_dir / "marketplace.json").write_text(
         f'{{\n  "name": "chordsketch",\n  "plugins": [\n'
-        f'    {{ "name": "chordsketch", "source": "./{plugin_source}",\n'
+        f'    {{ "name": "koedame", "source": "./{plugin_source}",\n'
         f'      "version": "{marketplace_version}" }}\n'
         f"  ]\n}}\n",
         encoding="utf-8",
