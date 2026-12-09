@@ -123,7 +123,7 @@ Install the `/chordpro` skill, which drives the CLI from natural language:
 
 ```
 /plugin marketplace add koedame/chordsketch
-/plugin install chordsketch@chordsketch
+/plugin install koedame@chordsketch
 ```
 
 See [packages/claude-code-plugin](packages/claude-code-plugin) for what it
