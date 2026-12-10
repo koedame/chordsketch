@@ -2150,7 +2150,7 @@ def flatpak_lint_problems(kind: str, output: str, returncode: int, update_blocke
 
 def flatpak_unstamped(output: str) -> str:
     """`build.txt` without the epoch second the build container put in front of every line."""
-    return "\n".join(line.split(" ", 1)[-1] for line in output.splitlines())
+    return "\n".join(line.split(" ", 1)[-1] for line in output.split("\n"))
 
 
 def flatpak_slow_steps(output: str, threshold: int = 30) -> str:
@@ -2159,7 +2159,9 @@ def flatpak_slow_steps(output: str, threshold: int = 30) -> str:
     The build prints nothing to the job log while it runs; this says where its minutes went.
     """
     stamped = []
-    for line in output.splitlines():
+    # Split on newlines only: a progress meter redraws itself with carriage returns, and the
+    # pieces after them carry no stamp (`str.splitlines` would read their first number as one).
+    for line in output.split("\n"):
         epoch, _, text = line.partition(" ")
         if epoch.isdigit():
             stamped.append((int(epoch), text))
