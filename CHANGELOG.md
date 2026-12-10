@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Text output: chord names above the lyrics use `♭` and `♯`.** The chord
+  line of the plain-text output now spells accidentals with the musical
+  symbols (`B♭ E♭ F♯m7♭5`) instead of ASCII `b` and `#` (`Bb Eb F#m7b5`),
+  matching the `[Key: ...]` line and the HTML output. Column alignment with
+  the lyrics is unchanged. Anything that parses the chord line of the text
+  output for `b` / `#` needs to accept the new symbols.
+
 ## [0.10.0] - 2026-12-08
 
 ### Changed

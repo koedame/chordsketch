@@ -214,7 +214,7 @@ fn test_transpose_down() {
         .args([&fixture("simple.cho"), "--transpose=-2"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("F     A#"))
+        .stdout(predicate::str::contains("F     A♯"))
         .stdout(predicate::str::contains("Hello world"));
 }
 
@@ -229,7 +229,7 @@ fn test_transpose_down_space_form() {
         .args([&fixture("simple.cho"), "--transpose", "-2"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("F     A#"))
+        .stdout(predicate::str::contains("F     A♯"))
         .stdout(predicate::str::contains("Hello world"));
 }
 
@@ -383,13 +383,13 @@ fn test_config_nonexistent_file() {
 
 #[test]
 fn test_define_valid() {
-    // --define settings.transpose=3 should transpose G→A# and C→D#
+    // --define settings.transpose=3 should transpose G→A♯ and C→D♯
     Command::cargo_bin("chordsketch")
         .unwrap()
         .args(["--define", "settings.transpose=3", &fixture("simple.cho")])
         .assert()
         .success()
-        .stdout(predicate::str::contains("A#"))
+        .stdout(predicate::str::contains("A♯"))
         .stdout(predicate::str::contains("Hello world"));
 }
 
@@ -433,7 +433,7 @@ fn test_config_transpose_combined_with_cli() {
     write!(config_file, r#"{{ "settings": {{ "transpose": 2 }} }}"#).unwrap();
     config_file.flush().unwrap();
 
-    // CLI adds --transpose 1, total = 3 semitones: G→A# and C→D#
+    // CLI adds --transpose 1, total = 3 semitones: G→A♯ and C→D♯
     Command::cargo_bin("chordsketch")
         .unwrap()
         .args([
@@ -445,7 +445,7 @@ fn test_config_transpose_combined_with_cli() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("A#"))
+        .stdout(predicate::str::contains("A♯"))
         .stdout(predicate::str::contains("Hello world"));
 }
 
@@ -578,7 +578,7 @@ fn test_no_default_configs_still_applies_define() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("A#"));
+        .stdout(predicate::str::contains("A♯"));
 }
 
 #[test]
@@ -599,7 +599,7 @@ fn test_no_default_configs_still_applies_config_file() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("A#"));
+        .stdout(predicate::str::contains("A♯"));
 }
 
 // --- Song-level config overrides ---
@@ -619,13 +619,13 @@ fn test_song_config_override_transpose() {
 #[test]
 fn test_song_config_override_combined_with_cli_transpose() {
     // Song has {+config.settings.transpose: 2}, CLI adds --transpose 1
-    // Total = 3 semitones: G→A# and C→D#
+    // Total = 3 semitones: G→A♯ and C→D♯
     Command::cargo_bin("chordsketch")
         .unwrap()
         .args([&fixture("config-override.cho"), "--transpose", "1"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("A#"))
+        .stdout(predicate::str::contains("A♯"))
         .stdout(predicate::str::contains("Hello world"));
 }
 
