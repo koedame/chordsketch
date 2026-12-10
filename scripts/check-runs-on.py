@@ -17,7 +17,7 @@ Checked in every `.github/workflows/*.yml` / `*.yaml`:
 On top of that, every runner label must come from `ALLOWED_LABELS` (or be a
 `matrix.*` expression), so a floating alias such as `ubuntu-latest`, or an old
 image, cannot be introduced by accident; and every workflow that runs a job on
-macOS must declare a top-level `concurrency:` block of one of the two shapes
+macOS must declare a top-level `concurrency:` block of one of the shapes
 that keep the account's macOS slots from piling up.
 
 Usage: check-runs-on.py [WORKFLOWS_DIR]   (default `.github/workflows`)
@@ -54,6 +54,11 @@ MATRIX_EXPRESSION = re.compile(
 
 PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
 PR_SCOPED_CANCEL = "${{ github.event_name == 'pull_request' }}"
+# A merge-queue group is named after its PR and base commit, so the same group
+# arriving again is the same entry queued again; the earlier run is stale.
+QUEUE_AWARE_CANCEL = (
+    "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}"
+)
 
 
 def _values(raw: str) -> list[str]:
@@ -124,13 +129,16 @@ def find_concurrency_violations(source: str) -> list[tuple[int, str, str]]:
         return [
             (1, "runs a job on macOS but has no top-level `concurrency:` with `group` and `cancel-in-progress`", "")
         ]
-    if cancel == "false" or (PR_SCOPED_GROUP in group and cancel == PR_SCOPED_CANCEL):
+    if cancel == "false" or (
+        PR_SCOPED_GROUP in group and cancel in (PR_SCOPED_CANCEL, QUEUE_AWARE_CANCEL)
+    ):
         return []
     return [
         (
             1,
             "macOS `concurrency:` must be `group: <name>-${{ github.event.pull_request.number || github.ref }}` "
-            "with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, or `cancel-in-progress: false` "
+            "with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` (optionally "
+            "`|| github.event_name == 'merge_group'`), or `cancel-in-progress: false` "
             f"for a release workflow (found group `{group}`, cancel-in-progress `{cancel}`)",
             "",
         )

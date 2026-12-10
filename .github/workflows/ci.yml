@@ -9,12 +9,21 @@ on:
   # runs the required checks on the merge group before it lands.
   merge_group:
 
-# Only a newer push to the same PR cancels an older run. Pushes to `main`,
-# merge-queue groups and manual dispatches always run to completion, so
-# every commit on `main` keeps its own result.
+# Only a newer push to the same PR cancels an older run. Pushes to `main`
+# and manual dispatches always run to completion, so every commit on `main`
+# keeps its own result. A merge-queue group is named after the PR and the
+# base commit it is built on, so the same ref coming back means the same
+# entry was queued again; the earlier run is then dead weight and must not
+# hold the group (and its runners) until it finishes by itself.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+# Every job carries a `timeout-minutes` of 2-3 times its slowest successful
+# run since 11/24 (Format 0.5 min, Clippy 2.4, guards 1.5, Test 8.0, Desktop
+# smoke 8.2 once the slow apt mirrors are excluded). The default is 360
+# minutes, and one job stuck that long keeps the merge-queue group busy. The
+# limit counts from the job's start, not from the wait for a runner.
 
 # Fail-closed default: jobs that need write scopes must opt in via
 # job-level `permissions:`. See issue #1839.
@@ -28,6 +37,7 @@ jobs:
   fmt:
     name: Format
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -43,6 +53,7 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -119,6 +130,7 @@ jobs:
     # jobs had: a push that breaks three guards reports all three in one run
     # instead of stopping at the first.
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -439,6 +451,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.runner || matrix.os }}
+    timeout-minutes: 20
     env:
       # No debug info in the test build. A cold workspace test build is
       # about twice as fast without it and its `target/` is under two fifths
@@ -512,13 +525,18 @@ jobs:
     # without a `paths:` filter so any workspace or dep change is
     # exercised.
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Tauri system dependencies
+        # The mirror once served this step at ~10 kB/s for over an hour and
+        # apt never gave up, because the transfer never stalled. Normally it
+        # takes 0.5-1.6 minutes, so a limit here ends a slow mirror early.
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libayatana-appindicator3-dev \

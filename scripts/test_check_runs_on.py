@@ -113,6 +113,22 @@ class FindConcurrencyViolationsTest(unittest.TestCase):
     def test_a_macos_workflow_has_the_pr_scoped_shape_then_nothing_is_reported(self) -> None:
         self.assertEqual(self._reasons(self.PR_SCOPED + "jobs:\n  a:\n    runs-on: macos-latest\n"), [])
 
+    def test_a_macos_workflow_also_cancels_a_requeued_merge_group_then_nothing_is_reported(self) -> None:
+        src = (
+            "concurrency:\n  group: x-${{ github.event.pull_request.number || github.ref }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}\n"
+            "jobs:\n  a:\n    runs-on: macos-latest\n"
+        )
+        self.assertEqual(self._reasons(src), [])
+
+    def test_a_macos_workflow_cancels_every_event_but_the_queue_one_then_it_is_reported(self) -> None:
+        src = (
+            "concurrency:\n  group: x-${{ github.event.pull_request.number || github.ref }}\n"
+            "  cancel-in-progress: ${{ github.event_name != 'push' }}\n"
+            "jobs:\n  a:\n    runs-on: macos-latest\n"
+        )
+        self.assertEqual(len(self._reasons(src)), 1)
+
     def test_a_macos_workflow_never_cancels_then_nothing_is_reported(self) -> None:
         src = "concurrency:\n  group: release-${{ inputs.tag || github.ref }}\n  cancel-in-progress: false\njobs:\n  a:\n    runs-on: macos-latest\n"
         self.assertEqual(self._reasons(src), [])
