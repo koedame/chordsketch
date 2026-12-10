@@ -29,6 +29,13 @@ name: Publishable
 # skipped and `Publishable` passes, so the author waits for them once, in
 # the queue, instead of on every push. There is no `paths:` filter: a
 # required check must report on every pull request and every merge group.
+#
+# A push to `main` is the same commit the merge queue just checked, so it
+# runs only the jobs that save a build cache for later runs (the cache is
+# written on `main` alone, and a pull request reads only its own and
+# `main`'s). The four that save none (`flathub`, `npm-packages`, `macports`,
+# `nixpkgs-build`) are the longest and the ones that need a macOS runner;
+# they are skipped there.
 on:
   push:
     branches: [main]
@@ -107,7 +114,7 @@ jobs:
   flathub:
     name: Flathub (desktop app)
     needs: [scope]
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,7 +258,7 @@ jobs:
   npm-packages:
     name: npm (packages without a Rust build)
     needs: [scope]
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -618,13 +625,13 @@ jobs:
   macports:
     name: MacPorts
     needs: [scope]
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
     uses: ./.github/workflows/macports-smoke.yml
 
   nixpkgs-build:
     name: nixpkgs
     needs: [scope]
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
     uses: ./.github/workflows/nix.yml
 
   chocolatey:
@@ -695,6 +702,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN: ${{ needs.scope.outputs.run }}
+          EVENT: ${{ github.event_name }}
         run: |
           python3 - <<'EOF'
           import json, os, sys
@@ -705,9 +713,15 @@ jobs:
           # said so, and a skip counts only when it did not.
           always = {"scope", "self-test"}
           skipped_is_fine = os.environ["RUN"] == "false" and results["scope"] == "success"
+          # A push to `main` skips the jobs that save no build cache: the
+          # merge queue ran them on this very commit.
+          queue_only = {"flathub", "npm-packages", "macports", "nixpkgs-build"}
+          pushed = os.environ["EVENT"] == "push"
           failed = [
               job for job, result in results.items()
-              if result != "success" and not (skipped_is_fine and job not in always and result == "skipped")
+              if result != "success"
+              and not (skipped_is_fine and job not in always and result == "skipped")
+              and not (pushed and job in queue_only and result == "skipped")
           ]
           if failed:
               print(f"::error::not publishable: {', '.join(sorted(failed))}")

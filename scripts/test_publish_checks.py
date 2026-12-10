@@ -1210,6 +1210,19 @@ class PackageRuleTest(unittest.TestCase):
 
 
 class FlathubTest(unittest.TestCase):
+    def test_a_silence_in_the_build_output_is_reported_with_its_length(self):
+        output = "100 Building module chordsketch\n101 Compiling a\n221 Compiling b\n222 Committing stage build"
+        report = checks.flatpak_slow_steps(output)
+        self.assertIn("122 s from its first line to its last", report)
+        self.assertIn("  120 s after: Compiling a", report)
+        self.assertNotIn("Building module", report.split("\n", 1)[1])
+
+    def test_a_build_without_stamped_lines_says_it_printed_nothing(self):
+        self.assertEqual(checks.flatpak_slow_steps(""), "flatpak-builder printed nothing")
+
+    def test_the_stamp_is_dropped_before_the_build_output_is_shown_as_a_failure(self):
+        self.assertEqual(checks.flatpak_unstamped("100 error: boom\n101 caused by x"), "error: boom\ncaused by x")
+
     def test_when_flatpak_builder_lint_prints_no_report_there_is_no_problem(self) -> None:
         self.assertEqual(checks.flatpak_lint_problems("manifest", "", 0), [])
 
