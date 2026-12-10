@@ -15,6 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matching the `[Key: ...]` line and the HTML output. Column alignment with
   the lyrics is unchanged. Anything that parses the chord line of the text
   output for `b` / `#` needs to accept the new symbols.
+- **PDF output: chord names above the lyrics use `♭` and `♯`.** The chord
+  line of the PDF now spells accidentals with the musical symbols, like the
+  text and HTML output, and the `Key:` line and chord diagram titles show
+  them instead of a blank. The symbols come from two small embedded fonts
+  (about 3.6 KB each, regular and bold), so a song with accidentals but no
+  CJK, Greek or Cyrillic text no longer embeds the 6.5 MB CJK font and its
+  PDF drops from about 6.5 MB to a few KB.
+
+### Fixed
+
+- **PDF output: CJK, Greek and Cyrillic text was drawn with the wrong
+  glyphs.** The text was written with glyph indices where the embedded
+  CID-keyed font expects CIDs, so PDF viewers showed unrelated
+  characters in place of the lyrics and titles. The text is now written
+  with the CIDs, and copying or searching the text of the PDF is unchanged.
 
 ## [0.10.0] - 2026-12-08
 
