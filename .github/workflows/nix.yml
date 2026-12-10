@@ -1,7 +1,7 @@
 name: Nix
 
 # Verify that the Nix flake builds the chordsketch CLI correctly.
-# Called by publishable.yml on every PR, push to main and nightly; no paths:
+# Called by publishable.yml on every PR, in the merge queue and nightly; no paths:
 # filter (guarantee-style check). It is part of the required `Publishable`
 # check because a derivation that builds is what nixpkgs accepts.
 #
