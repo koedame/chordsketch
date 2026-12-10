@@ -1217,6 +1217,12 @@ class FlathubTest(unittest.TestCase):
         self.assertIn("  120 s after: Compiling a", report)
         self.assertNotIn("Building module", report.split("\n", 1)[1])
 
+    def test_a_progress_meter_redrawn_with_carriage_returns_is_one_line_of_the_build_output(self):
+        output = "1796872600 Downloading\n1796872601   0  1M\r 50  1M\r100  1M\n1796872602 Compiling a\n1796872722 Committing stage build"
+        report = checks.flatpak_slow_steps(output).split("\n")
+        self.assertEqual(report[0], "flatpak-builder: 122 s from its first line to its last")
+        self.assertEqual([row.strip() for row in report[1:]], ["120 s after: Compiling a"])
+
     def test_a_build_without_stamped_lines_says_it_printed_nothing(self):
         self.assertEqual(checks.flatpak_slow_steps(""), "flatpak-builder printed nothing")
 
