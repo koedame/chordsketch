@@ -97,7 +97,6 @@ def check_handles(label: str, text: str) -> list[str]:
 DEPENDABOT_LOGIN = "dependabot[bot]"
 
 
-
 def check(
     *,
     head_ref: str,
