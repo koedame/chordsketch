@@ -11,16 +11,18 @@ Checked, for a pull request that is not opened by a bot:
   Korean characters (trailer lines such as `Co-authored-by:` carry a person's
   display name and are not text we wrote, so they are skipped);
 * the body and the commit messages do not name a GitHub handle (`@someone`)
-  outside a code span, except the `@`-words that are not accounts;
-* with `--require-sections`, the body has the `What`, `Why`, `Test results` and
-  `Review summary` sections.
+  outside a code span, except the `@`-words that are not accounts.
+
+The body's headings are not checked: what a body must say (what changes, why,
+how it was verified) is a convention a reviewer reads, and a heading check
+passes an empty section just as well.
 
 Everything comes from the environment (`PR_HEAD_REF`, `PR_TITLE`, `PR_BODY`,
 `PR_AUTHOR_TYPE`) and from `git log <base>..<head>` (`PR_BASE_SHA`,
 `PR_HEAD_SHA`), never from the command line, so text written by the author of
 the pull request is never interpolated into a shell command.
 
-Usage: check-pr-metadata.py [--require-sections]
+Usage: check-pr-metadata.py
 """
 from __future__ import annotations
 
@@ -53,8 +55,6 @@ AT_WORDS = frozenset(
         "unittest", "embedded", "fold", "indent", "comment", "900px",
     }
 )
-
-SECTIONS = ("what", "why", "test results", "review summary")
 
 
 def strip_trailers(message: str) -> str:
@@ -92,14 +92,6 @@ def check_handles(label: str, text: str) -> list[str]:
     ]
 
 
-def check_sections(body: str) -> list[str]:
-    headings = {m.group(1).strip().lower() for m in re.finditer(r"(?m)^#{2,3}\s+(.+?)\s*$", body)}
-    # "Test result" / "Test results" are the same section.
-    headings = {"test results" if h == "test result" else h for h in headings}
-    missing = [s for s in SECTIONS if s not in headings]
-    return [f"body has no `## {s.title()}` section" for s in missing]
-
-
 def check(
     *,
     head_ref: str,
@@ -107,7 +99,6 @@ def check(
     body: str,
     commits: list[str],
     is_bot: bool,
-    require_sections: bool = False,
 ) -> list[str]:
     problems: list[str] = []
     if head_ref.startswith("dependabot/") or is_bot:
@@ -123,8 +114,6 @@ def check(
         label = f"commit message {index} ({first[:50]!r})"
         problems += check_english(label, message)
         problems += check_handles(label, message)
-    if require_sections:
-        problems += check_sections(body)
     return problems
 
 
@@ -146,7 +135,6 @@ def main(argv: list[str]) -> int:
         body=env.get("PR_BODY", ""),
         commits=commits,
         is_bot=env.get("PR_AUTHOR_TYPE", "") == "Bot",
-        require_sections="--require-sections" in argv[1:],
     )
     for problem in problems:
         print(f"- {problem}")

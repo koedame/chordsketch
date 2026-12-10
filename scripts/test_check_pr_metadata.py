@@ -16,14 +16,14 @@ check_pr_metadata = importlib.util.module_from_spec(_spec)
 sys.modules["check_pr_metadata"] = check_pr_metadata
 _spec.loader.exec_module(check_pr_metadata)
 
-GOOD_BODY = "## What\nx\n## Why\ny\n## Test Results\nz\n## Review Summary\nw\n"
+GOOD_BODY = "## What\nx\n## Why\ny\n## Test Results\nz\n"
 
 
 def run(head_ref="fix/transpose-sharps", title="Fix sharps", body=GOOD_BODY, commits=None,
-        is_bot=False, require_sections=False) -> list[str]:
+        is_bot=False) -> list[str]:
     return check_pr_metadata.check(
         head_ref=head_ref, title=title, body=body, commits=commits or ["Fix sharps\n\nBody."],
-        is_bot=is_bot, require_sections=require_sections,
+        is_bot=is_bot,
     )
 
 
@@ -89,23 +89,18 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(run(commits=["Count @ts-expect-error and @generated markers"]), [])
 
 
-class SectionsTest(unittest.TestCase):
-    def test_body_has_all_four_sections_then_nothing_is_reported(self) -> None:
-        self.assertEqual(run(require_sections=True), [])
+class BodyShapeTest(unittest.TestCase):
+    def test_body_has_no_headings_then_nothing_is_reported(self) -> None:
+        self.assertEqual(run(body="Fix the key parser. It dropped a flat. Covered by a new unit test."), [])
 
-    def test_body_lacks_two_sections_then_both_are_reported(self) -> None:
-        got = run(body="## What\nx\n## Why\ny\n", require_sections=True)
-        self.assertEqual(len(got), 2)
-
-    def test_sections_are_not_required_by_default_then_an_empty_body_passes(self) -> None:
+    def test_body_is_empty_then_nothing_is_reported(self) -> None:
         self.assertEqual(run(body=""), [])
 
 
 class BotTest(unittest.TestCase):
     def test_dependabot_branch_with_its_own_body_then_nothing_is_reported(self) -> None:
         self.assertEqual(
-            run(head_ref="dependabot/cargo/x-1", body="Bumps x. @dependabot rebase", is_bot=True,
-                require_sections=True),
+            run(head_ref="dependabot/cargo/x-1", body="Bumps x. @dependabot rebase", is_bot=True),
             [],
         )
 
