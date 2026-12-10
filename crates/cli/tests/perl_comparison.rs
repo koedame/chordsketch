@@ -177,7 +177,8 @@ fn section_header(inner: &str) -> Option<&str> {
 
 /// ChordSketch's text output, reduced to the form shared with Perl's.
 fn normalize_rust(raw: &str) -> String {
-    let text = unify(raw);
+    // ChordSketch typesets accidentals as `♭` / `♯`; Perl prints `b` / `#`.
+    let text = unify(raw).replace('\u{266D}', "b").replace('\u{266F}', "#");
     let mut out: Vec<String> = Vec::new();
     for line in text.split('\n') {
         let bracketed = line

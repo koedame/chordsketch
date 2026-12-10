@@ -4,7 +4,10 @@
 //! characters are rendered using built-in Helvetica Type1 fonts. Characters
 //! outside the Latin-1 range (e.g. CJK, Greek, Cyrillic) are rendered with a
 //! bundled Noto Sans CJK JP subset font embedded as a CID composite font
-//! (Type0 / CIDFontType0C). Uses `flate2` for PNG image decompression.
+//! (Type0 / CIDFontType0C). The accidentals `♭` `♮` `♯` of chord names come
+//! from two tiny Noto Sans JP subsets (one per weight), so a song without
+//! other non-Latin-1 text does not embed the CJK font. Uses `flate2` for PNG
+//! image decompression.
 //!
 //! Supports multi-page output: content automatically flows to new pages when
 //! the current page overflows, and `{new_page}` / `{new_physical_page}`
@@ -43,27 +46,129 @@ use std::io::{Read as IoRead, Write as IoWrite};
 // Unicode CID font support
 // ---------------------------------------------------------------------------
 
-/// Bundled Noto Sans CJK JP subset font (OFL-licensed).
+/// The embedded fonts that are written to the PDF as Type0 (CID) fonts.
 ///
-/// Covers Latin Extended A/B (U+0100–U+024F), Greek (U+0370–U+03FF),
-/// Cyrillic (U+0400–U+04FF), Hiragana (U+3040–U+309F), Katakana
-/// (U+30A0–U+30FF), and CJK Unified Ideographs (U+4E00–U+9FFF), plus
-/// CJK punctuation and fullwidth forms.  Characters in this range that are
-/// not already covered by WinAnsiEncoding are rendered using this font.
-static UNICODE_FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansCJK-subset.otf");
+/// Characters covered by WinAnsiEncoding use the built-in Helvetica Type1
+/// fonts; every other character is routed to one of these by
+/// [`cid_font_for`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CidFont {
+    /// Bundled Noto Sans CJK JP subset (OFL-licensed).
+    ///
+    /// Covers Latin Extended A/B (U+0100–U+024F), Greek (U+0370–U+03FF),
+    /// Cyrillic (U+0400–U+04FF), Hiragana (U+3040–U+309F), Katakana
+    /// (U+30A0–U+30FF), and CJK Unified Ideographs (U+4E00–U+9FFF), plus
+    /// CJK punctuation and fullwidth forms.
+    Cjk,
+    /// `♭` `♮` `♯` in Noto Sans JP Regular (OFL-licensed), about 3.6 KB.
+    AccidentalsRegular,
+    /// `♭` `♮` `♯` in Noto Sans JP Bold (OFL-licensed), about 3.6 KB.
+    AccidentalsBold,
+}
 
-/// Returns a reference to the parsed Unicode CID font face.
-///
-/// The face is parsed once on first access and cached for the lifetime of the
-/// process. Panics if the bundled font data is corrupt, which should never
-/// happen with the shipped asset.
-fn unicode_face() -> &'static ttf_parser::Face<'static> {
-    use std::sync::OnceLock;
-    static FACE: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
-    FACE.get_or_init(|| {
-        ttf_parser::Face::parse(UNICODE_FONT_BYTES, 0)
-            .expect("bundled NotoSansCJK-subset.otf must be a valid font face")
-    })
+/// Every [`CidFont`], in the order their objects are written.
+const CID_FONTS: [CidFont; 3] = [
+    CidFont::Cjk,
+    CidFont::AccidentalsRegular,
+    CidFont::AccidentalsBold,
+];
+
+/// Number of PDF objects one embedded CID font takes (Type0 wrapper,
+/// CIDFontType0 dictionary, FontDescriptor, FontFile3 stream, ToUnicode CMap).
+const CID_OBJ_COUNT: usize = 5;
+
+static CJK_FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansCJK-subset.otf");
+static ACCIDENTALS_REGULAR_FONT_BYTES: &[u8] =
+    include_bytes!("../assets/NotoSansJP-Accidentals-Regular.otf");
+static ACCIDENTALS_BOLD_FONT_BYTES: &[u8] =
+    include_bytes!("../assets/NotoSansJP-Accidentals-Bold.otf");
+
+/// The accidentals that chord names are typeset with (`♭`, `♮`, `♯`).
+fn is_accidental_symbol(c: char) -> bool {
+    matches!(c, '\u{266D}'..='\u{266F}')
+}
+
+impl CidFont {
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Cjk => CJK_FONT_BYTES,
+            Self::AccidentalsRegular => ACCIDENTALS_REGULAR_FONT_BYTES,
+            Self::AccidentalsBold => ACCIDENTALS_BOLD_FONT_BYTES,
+        }
+    }
+
+    /// The font resource name used in content streams (`/F5` is reserved for
+    /// the CJK font; `/F6` is Courier).
+    fn pdf_name(self) -> &'static str {
+        match self {
+            Self::Cjk => "/F5",
+            Self::AccidentalsRegular => "/F7",
+            Self::AccidentalsBold => "/F8",
+        }
+    }
+
+    fn base_name(self) -> &'static str {
+        match self {
+            Self::Cjk => "NotoSansCJK-Regular-Subset",
+            Self::AccidentalsRegular => "NotoSansJP-Regular-Accidentals",
+            Self::AccidentalsBold => "NotoSansJP-Bold-Accidentals",
+        }
+    }
+
+    /// Returns the parsed font face, parsed once and cached for the lifetime of
+    /// the process. Panics if the bundled font data is corrupt, which should
+    /// never happen with the shipped assets.
+    fn face(self) -> &'static ttf_parser::Face<'static> {
+        use std::sync::OnceLock;
+        static FACES: [OnceLock<ttf_parser::Face<'static>>; 3] =
+            [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+        FACES[self as usize].get_or_init(|| {
+            ttf_parser::Face::parse(self.bytes(), 0).unwrap_or_else(|_| {
+                panic!("bundled {} must be a valid font face", self.base_name())
+            })
+        })
+    }
+
+    /// The raw CFF table of the font.
+    ///
+    /// The PDF spec requires `FontFile3` with `/Subtype /CIDFontType0C` to
+    /// contain the raw CFF table, not the OTF wrapper.
+    fn cff_bytes(self) -> &'static [u8] {
+        use std::sync::OnceLock;
+        static CFFS: [OnceLock<&'static [u8]>; 3] =
+            [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+        CFFS[self as usize].get_or_init(|| {
+            extract_cff_table(self.bytes())
+                .unwrap_or_else(|| panic!("bundled {} must contain a CFF table", self.base_name()))
+        })
+    }
+
+    /// The glyph ID of `c`, `0` (`.notdef`) when the font lacks it.
+    fn glyph_id(self, c: char) -> ttf_parser::GlyphId {
+        self.face().glyph_index(c).unwrap_or(ttf_parser::GlyphId(0))
+    }
+
+    /// The CID that selects `c`'s glyph under `/Encoding /Identity-H`.
+    ///
+    /// The embedded programs are CID-keyed CFF fonts, whose glyph IDs and CIDs
+    /// differ (Noto's CIDs follow the Adobe-Japan1 collection). A content
+    /// stream names a glyph by CID, so writing the glyph ID instead selects an
+    /// unrelated glyph. For a name-keyed CFF program the CID is the glyph ID.
+    fn cid(self, c: char) -> u16 {
+        let gid = self.glyph_id(c);
+        self.face()
+            .tables()
+            .cff
+            .and_then(|cff| cff.glyph_cid(gid))
+            .unwrap_or(gid.0)
+    }
+
+    /// Advance width of `c` in 1/1000 em.
+    fn advance(self, c: char) -> f32 {
+        let face = self.face();
+        face.glyph_hor_advance(self.glyph_id(c)).unwrap_or(1000) as f32 * 1000.0
+            / face.units_per_em() as f32
+    }
 }
 
 /// Extract the raw CFF table bytes from an OpenType font binary.
@@ -93,96 +198,79 @@ fn extract_cff_table(otf_bytes: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// Returns a reference to the raw CFF table bytes extracted from the bundled Unicode font.
-///
-/// The PDF spec requires `FontFile3` with `/Subtype /CIDFontType0C` to contain the raw
-/// CFF table, not the full OTF wrapper. This accessor extracts that table once and caches
-/// the result for the lifetime of the process.
-fn unicode_cff_bytes() -> &'static [u8] {
-    use std::sync::OnceLock;
-    static CFF: OnceLock<&'static [u8]> = OnceLock::new();
-    CFF.get_or_init(|| {
-        extract_cff_table(UNICODE_FONT_BYTES)
-            .expect("bundled NotoSansCJK-subset.otf must contain a CFF table")
-    })
-}
-
-/// Returns `true` if `c` must be rendered using the CID Unicode font.
+/// Returns the embedded CID font that must draw `c`, or `None` when the
+/// built-in Helvetica fonts can.
 ///
 /// Characters covered by WinAnsiEncoding (ASCII, Latin-1 Supplement
 /// U+00A0–U+00FF, and the 0x80–0x9F WinAnsi special range) use the
-/// built-in Helvetica Type1 fonts. Every other non-ASCII character is
-/// routed to the embedded CID font.
+/// built-in Helvetica Type1 fonts. `♭` `♮` `♯` use the small accidentals font
+/// of the matching weight; every other non-ASCII character is routed to the
+/// CJK font.
 #[must_use]
-fn needs_cid_font(c: char) -> bool {
+fn cid_font_for(c: char, bold: bool) -> Option<CidFont> {
     let code = c as u32;
-    if code <= 0x7F {
-        return false; // ASCII: handled by Helvetica
+    if code <= 0x7F || (0xA0..=0xFF).contains(&code) || winansi_byte(c).is_some() {
+        return None;
     }
-    if (0xA0..=0xFF).contains(&code) {
-        return false; // Latin-1 Supplement: WinAnsiEncoding octal escapes
-    }
-    winansi_byte(c).is_none() // WinAnsiEncoding 0x80–0x9F range: Helvetica
+    Some(match (is_accidental_symbol(c), bold) {
+        (true, true) => CidFont::AccidentalsBold,
+        (true, false) => CidFont::AccidentalsRegular,
+        (false, _) => CidFont::Cjk,
+    })
 }
 
-/// Split `text` into alternating Latin-1 and CID segments.
+/// Split `text` into runs drawn with the same font.
 ///
-/// Returns a `Vec<(is_cid, segment_text)>` where `is_cid = true` means the
-/// segment should be rendered using the CID font. Adjacent characters with the
-/// same routing are merged into a single segment.
-fn text_segments(text: &str) -> Vec<(bool, String)> {
-    let mut result: Vec<(bool, String)> = Vec::new();
-    let mut current_cid = false;
+/// Returns `(font, segment_text)` pairs: `None` is the built-in Helvetica
+/// font, `Some(f)` an embedded CID font. Adjacent characters with the same
+/// routing are merged into a single segment. `bold` selects the weight of the
+/// accidentals font.
+fn text_segments(text: &str, bold: bool) -> Vec<(Option<CidFont>, String)> {
+    let mut result: Vec<(Option<CidFont>, String)> = Vec::new();
+    let mut current_font = None;
     let mut current = String::new();
     for c in text.chars() {
-        let cid = needs_cid_font(c);
-        if !current.is_empty() && cid != current_cid {
-            result.push((current_cid, std::mem::take(&mut current)));
+        let font = cid_font_for(c, bold);
+        if !current.is_empty() && font != current_font {
+            result.push((current_font, std::mem::take(&mut current)));
         }
-        current_cid = cid;
+        current_font = font;
         current.push(c);
     }
     if !current.is_empty() {
-        result.push((current_cid, current));
+        result.push((current_font, current));
     }
     result
 }
 
 /// Encode a CID text segment as a PDF hex string.
 ///
-/// Each character is looked up in the Unicode font by codepoint and mapped to
-/// its Glyph ID (GID). The output is a hex string of 2-byte big-endian GIDs,
-/// suitable for use as `<GGGG…> Tj` in a PDF content stream when the current
-/// font is the Identity-H encoded CID font `/F5`.
+/// Each character is mapped to its CID in `font`. The output is a hex string
+/// of 2-byte big-endian CIDs, suitable for use as `<CCCC…> Tj` in a PDF
+/// content stream when the current font is the Identity-H encoded CID font.
 ///
-/// Also returns a list of `(gid, char)` pairs for populating the ToUnicode CMap.
-fn encode_cid_text(text: &str) -> (String, Vec<(u16, char)>) {
-    let face = unicode_face();
+/// Also returns a list of `(cid, char)` pairs for populating the ToUnicode CMap.
+fn encode_cid_text(font: CidFont, text: &str) -> (String, Vec<(u16, char)>) {
     let mut hex = String::with_capacity(text.chars().count() * 4);
     let mut mappings: Vec<(u16, char)> = Vec::with_capacity(text.chars().count());
     for c in text.chars() {
-        let gid = face.glyph_index(c).map(|g| g.0).unwrap_or(0);
-        hex.push_str(&format!("{:04X}", gid));
-        mappings.push((gid, c));
+        let cid = font.cid(c);
+        hex.push_str(&format!("{:04X}", cid));
+        mappings.push((cid, c));
     }
     (hex, mappings)
 }
 
 /// Compute the advance width (in PDF points) of a CID text string.
-fn cid_text_width(text: &str, font_size: f32) -> f32 {
-    let face = unicode_face();
-    let units = face.units_per_em() as f32;
+fn cid_text_width(font: CidFont, text: &str, font_size: f32) -> f32 {
     text.chars()
-        .map(|c| {
-            let gid = face.glyph_index(c).unwrap_or(ttf_parser::GlyphId(0));
-            face.glyph_hor_advance(gid).unwrap_or(1000) as f32 / units * font_size
-        })
+        .map(|c| font.advance(c) / 1000.0 * font_size)
         .sum()
 }
 
-/// Build a PDF ToUnicode CMap stream body mapping GIDs to Unicode codepoints.
+/// Build a PDF ToUnicode CMap stream body mapping CIDs to Unicode codepoints.
 ///
-/// The CMap uses `Identity` ordering so that the GID directly identifies the
+/// The CMap uses `Identity` ordering so that the CID directly identifies the
 /// character. Output is grouped in blocks of at most 100 entries as required
 /// by the PDF spec.
 fn build_to_unicode_cmap(cid_glyphs: &BTreeMap<u16, char>) -> String {
@@ -194,22 +282,22 @@ fn build_to_unicode_cmap(cid_glyphs: &BTreeMap<u16, char>) -> String {
     cmap.push_str("/CMapName /Adobe-Identity-UCS def\n");
     cmap.push_str("/CMapType 2 def\n");
 
-    // GID 0 (.notdef) must never appear in a ToUnicode CMap (PDF spec §9.10.3).
+    // CID 0 (.notdef) must never appear in a ToUnicode CMap (PDF spec §9.10.3).
     // Filter it here rather than at recording time so that cid_glyphs accurately
-    // reflects whether /F5 was referenced in the content stream.
-    let entries: Vec<_> = cid_glyphs.iter().filter(|&(&gid, _)| gid != 0).collect();
+    // reflects whether the font was referenced in the content stream.
+    let entries: Vec<_> = cid_glyphs.iter().filter(|&(&cid, _)| cid != 0).collect();
     for chunk in entries.chunks(100) {
         cmap.push_str(&format!("{} beginbfchar\n", chunk.len()));
-        for &(gid, ch) in chunk {
+        for &(cid, ch) in chunk {
             let cp = *ch as u32;
             if cp <= 0xFFFF {
-                cmap.push_str(&format!("<{:04X}> <{:04X}>\n", gid, cp));
+                cmap.push_str(&format!("<{:04X}> <{:04X}>\n", cid, cp));
             } else {
                 // Encode as UTF-16BE surrogate pair
                 let offset = cp - 0x10000;
                 let hi = 0xD800u32 + (offset >> 10);
                 let lo = 0xDC00u32 + (offset & 0x3FF);
-                cmap.push_str(&format!("<{:04X}> <{:04X}{:04X}>\n", gid, hi, lo));
+                cmap.push_str(&format!("<{:04X}> <{:04X}{:04X}>\n", cid, hi, lo));
             }
         }
         cmap.push_str("endbfchar\n");
@@ -447,10 +535,8 @@ fn char_width(c: char) -> f32 {
     }
     // Non-ASCII characters: use the CID font metrics if available, otherwise
     // fall back to an approximation of Helvetica's average character width.
-    if needs_cid_font(c) {
-        let face = unicode_face();
-        let gid = face.glyph_index(c).unwrap_or(ttf_parser::GlyphId(0));
-        return face.glyph_hor_advance(gid).unwrap_or(1000) as f32 / face.units_per_em() as f32;
+    if let Some(font) = cid_font_for(c, false) {
+        return font.advance(c) / 1000.0;
     }
     0.52 // WinAnsiEncoding non-ASCII (Latin-1 Supplement, WinAnsi 0x80–0x9F)
 }
@@ -720,8 +806,11 @@ pub fn render_songs_with_warnings(
     let mut combined = toc_doc;
     // Merge CID glyph map from body into combined so build_pdf() can emit the full
     // ToUnicode CMap and FontDescriptor for all glyphs referenced in the document.
-    for (gid, ch) in body_doc.cid_glyphs.iter() {
-        combined.cid_glyphs.entry(*gid).or_insert(*ch);
+    for (font, glyphs) in body_doc.cid_glyphs.iter() {
+        let merged = combined.cid_glyphs.entry(*font).or_default();
+        for (cid, ch) in glyphs {
+            merged.entry(*cid).or_insert(*ch);
+        }
     }
     for page_ops in body_doc.take_pages() {
         combined.push_page(page_ops);
@@ -1171,11 +1260,11 @@ fn render_lyrics(
         // rendering and width measurement to avoid duplicate transposition.
         let chord_display: Option<String> = seg.chord.as_ref().map(|c| {
             if transpose_offset != 0 {
-                transpose_chord_with_style(c, transpose_offset, prefer_flat)
-                    .display_name()
-                    .to_string()
+                unicode_accidentals(
+                    transpose_chord_with_style(c, transpose_offset, prefer_flat).display_name(),
+                )
             } else {
-                c.display_name().to_string()
+                unicode_accidentals(c.display_name())
             }
         });
         if let Some(ref name) = chord_display {
@@ -2889,20 +2978,20 @@ struct PdfDocument {
     margin_bottom: f32,
     margin_left: f32,
     margin_right: f32,
-    /// GID → char mappings for non-Latin-1 glyphs used in this document.
+    /// CID → char mappings for the glyphs drawn with each embedded font.
     ///
     /// Populated when CID-font segments are rendered (any character outside
     /// the WinAnsiEncoding range). Used in `build_pdf` to emit the ToUnicode
-    /// CMap and the glyph-width `/W` array for the embedded CID font.
+    /// CMap and the glyph-width `/W` array of each embedded CID font, and to
+    /// decide which fonts are written at all.
     ///
-    /// **GID 0 (`.notdef`) entries may be present.** Characters absent from
-    /// the bundled font fall back to GID 0 in the content stream, and those
-    /// GID 0 entries are recorded here so that `cid_needed =
-    /// !self.cid_glyphs.is_empty()` stays `true` whenever `/F5` was
-    /// referenced — even when every non-Latin-1 character maps to `.notdef`.
-    /// GID 0 is excluded from the ToUnicode CMap in `build_to_unicode_cmap`
+    /// **CID 0 (`.notdef`) entries may be present.** Characters absent from
+    /// the font fall back to CID 0 in the content stream, and those entries
+    /// are recorded here so that a font stays in the output whenever it was
+    /// referenced — even when every glyph it was asked for maps to `.notdef`.
+    /// CID 0 is excluded from the ToUnicode CMap in `build_to_unicode_cmap`
     /// (PDF spec §9.10.3 forbids it as a source entry).
-    cid_glyphs: BTreeMap<u16, char>,
+    cid_glyphs: BTreeMap<CidFont, BTreeMap<u16, char>>,
     /// Optional document title for the PDF `/Info` dictionary `/Title` entry.
     ///
     /// Set via [`set_doc_title`](Self::set_doc_title). When non-empty, an
@@ -3180,20 +3269,20 @@ impl PdfDocument {
     /// CID Unicode font `/F5`). Each segment is its own BT…ET block so that
     /// font switching works correctly.
     fn text_at_raw(&mut self, text: &str, font: Font, size: f32, x: f32, y: f32) {
-        let segments = text_segments(text);
+        let segments = text_segments(text, font.is_bold());
         // Collect CID mappings before mutably borrowing pages.
-        let mut cid_mappings: Vec<(u16, char)> = Vec::new();
+        let mut cid_mappings: Vec<(CidFont, u16, char)> = Vec::new();
         let mut ops_batch: Vec<String> = Vec::new();
         let mut cur_x = x;
-        for (is_cid, seg) in &segments {
+        for (cid_font, seg) in &segments {
             ops_batch.push("BT".to_string());
-            if *is_cid {
-                let (hex, mappings) = encode_cid_text(seg);
-                cid_mappings.extend_from_slice(&mappings);
-                ops_batch.push(format!("/F5 {} Tf", fmt_f32(size)));
+            if let Some(cid_font) = *cid_font {
+                let (hex, mappings) = encode_cid_text(cid_font, seg);
+                cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
+                ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(seg, size);
+                cur_x += cid_text_width(cid_font, seg, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3203,11 +3292,15 @@ impl PdfDocument {
             ops_batch.push("ET".to_string());
         }
         self.current_page_mut().extend(ops_batch);
-        for (gid, ch) in cid_mappings {
-            // Record all GIDs (including GID 0 for .notdef) so that cid_needed
-            // remains true whenever the /F5 font was referenced in the content stream.
-            // GID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
-            self.cid_glyphs.entry(gid).or_insert(ch);
+        for (cid_font, cid, ch) in cid_mappings {
+            // Record all CIDs (including CID 0 for .notdef) so that the font stays in
+            // the output whenever it was referenced in the content stream.
+            // CID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
+            self.cid_glyphs
+                .entry(cid_font)
+                .or_default()
+                .entry(cid)
+                .or_insert(ch);
         }
     }
 
@@ -3225,8 +3318,8 @@ impl PdfDocument {
         } else {
             0.0
         };
-        let segments = text_segments(text);
-        let mut cid_mappings: Vec<(u16, char)> = Vec::new();
+        let segments = text_segments(text, font.is_bold());
+        let mut cid_mappings: Vec<(CidFont, u16, char)> = Vec::new();
         let mut ops_batch: Vec<String> = Vec::new();
         if clip {
             let clip_w = (col_right - x).max(0.0);
@@ -3240,15 +3333,15 @@ impl PdfDocument {
             ));
         }
         let mut cur_x = x;
-        for (is_cid, seg) in &segments {
+        for (cid_font, seg) in &segments {
             ops_batch.push("BT".to_string());
-            if *is_cid {
-                let (hex, mappings) = encode_cid_text(seg);
-                cid_mappings.extend_from_slice(&mappings);
-                ops_batch.push(format!("/F5 {} Tf", fmt_f32(size)));
+            if let Some(cid_font) = *cid_font {
+                let (hex, mappings) = encode_cid_text(cid_font, seg);
+                cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
+                ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(seg, size);
+                cur_x += cid_text_width(cid_font, seg, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3261,11 +3354,15 @@ impl PdfDocument {
             ops_batch.push("Q".to_string());
         }
         self.current_page_mut().extend(ops_batch);
-        for (gid, ch) in cid_mappings {
-            // Record all GIDs (including GID 0 for .notdef) so that cid_needed
-            // remains true whenever the /F5 font was referenced in the content stream.
-            // GID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
-            self.cid_glyphs.entry(gid).or_insert(ch);
+        for (cid_font, cid, ch) in cid_mappings {
+            // Record all CIDs (including CID 0 for .notdef) so that the font stays in
+            // the output whenever it was referenced in the content stream.
+            // CID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
+            self.cid_glyphs
+                .entry(cid_font)
+                .or_default()
+                .entry(cid)
+                .or_insert(ch);
         }
     }
 
@@ -3283,8 +3380,8 @@ impl PdfDocument {
         } else {
             0.0
         };
-        let segments = text_segments(text);
-        let mut cid_mappings: Vec<(u16, char)> = Vec::new();
+        let segments = text_segments(text, font.is_bold());
+        let mut cid_mappings: Vec<(CidFont, u16, char)> = Vec::new();
         let mut ops_batch: Vec<String> = Vec::new();
         if clip {
             let clip_w = (col_right - x).max(0.0);
@@ -3298,16 +3395,16 @@ impl PdfDocument {
             ));
         }
         let mut cur_x = x;
-        for (is_cid, seg) in &segments {
+        for (cid_font, seg) in &segments {
             ops_batch.push("BT".to_string());
             ops_batch.push("1 1 1 rg".to_string()); // white fill
-            if *is_cid {
-                let (hex, mappings) = encode_cid_text(seg);
-                cid_mappings.extend_from_slice(&mappings);
-                ops_batch.push(format!("/F5 {} Tf", fmt_f32(size)));
+            if let Some(cid_font) = *cid_font {
+                let (hex, mappings) = encode_cid_text(cid_font, seg);
+                cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
+                ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(seg, size);
+                cur_x += cid_text_width(cid_font, seg, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3321,11 +3418,15 @@ impl PdfDocument {
             ops_batch.push("Q".to_string());
         }
         self.current_page_mut().extend(ops_batch);
-        for (gid, ch) in cid_mappings {
-            // Record all GIDs (including GID 0 for .notdef) so that cid_needed
-            // remains true whenever the /F5 font was referenced in the content stream.
-            // GID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
-            self.cid_glyphs.entry(gid).or_insert(ch);
+        for (cid_font, cid, ch) in cid_mappings {
+            // Record all CIDs (including CID 0 for .notdef) so that the font stays in
+            // the output whenever it was referenced in the content stream.
+            // CID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
+            self.cid_glyphs
+                .entry(cid_font)
+                .or_default()
+                .entry(cid)
+                .or_insert(ch);
         }
     }
 
@@ -3528,11 +3629,14 @@ impl PdfDocument {
     fn build_pdf(&self) -> Vec<u8> {
         let num_pages = self.pages.len();
         let num_images = self.images.len();
-        // CID font chain (Type0 + CIDFontType0 + FontDescriptor + FontFile3 + ToUnicode).
-        // Emitted only when non-Latin-1 glyphs were actually used in the document.
-        const CID_OBJ_COUNT: usize = 5;
-        let cid_needed = !self.cid_glyphs.is_empty();
-        let extra_objs = if cid_needed { CID_OBJ_COUNT } else { 0 };
+        // One CID font chain (Type0 + CIDFontType0 + FontDescriptor + FontFile3 +
+        // ToUnicode) per embedded font, emitted only for the fonts whose glyphs
+        // were actually used in the document.
+        let used_cid_fonts: Vec<CidFont> = CID_FONTS
+            .into_iter()
+            .filter(|font| self.cid_glyphs.get(font).is_some_and(|g| !g.is_empty()))
+            .collect();
+        let extra_objs = CID_OBJ_COUNT * used_cid_fonts.len();
         let mut offsets: Vec<usize> = Vec::new();
         let mut pdf = Vec::<u8>::new();
 
@@ -3552,13 +3656,20 @@ impl PdfDocument {
             .collect::<Vec<_>>()
             .join(" ");
 
-        // Add the CID composite font /F5 when non-Latin-1 glyphs are present.
-        // Object number = 3 + FONTS.len() (first object after the Type1 font block).
-        let cid_font_ref = if cid_needed {
-            format!(" /F5 {} 0 R", 3 + FONTS.len())
-        } else {
-            String::new()
-        };
+        // Add each used CID composite font. The Type0 wrapper of the n-th one is
+        // object 3 + FONTS.len() + n * CID_OBJ_COUNT (the first objects after the
+        // Type1 font block).
+        let cid_font_ref: String = used_cid_fonts
+            .iter()
+            .enumerate()
+            .map(|(n, font)| {
+                format!(
+                    " {} {} 0 R",
+                    font.pdf_name(),
+                    3 + FONTS.len() + n * CID_OBJ_COUNT
+                )
+            })
+            .collect();
 
         // Image XObject references for the Resources dict.
         // Each image is referenced as /Im{i+1}. We compute the actual object
@@ -3614,15 +3725,18 @@ impl PdfDocument {
             pdf.extend_from_slice(obj.as_bytes());
         }
 
-        // CID composite font chain (5 objects), emitted only when used.
-        // Object layout (relative to 3 + FONTS.len()):
-        //   +0: Type0 wrapper   (/F5)
+        // CID composite font chains (CID_OBJ_COUNT objects each), emitted only
+        // for the fonts that were used. Object layout of the n-th font, relative
+        // to 3 + FONTS.len() + n * CID_OBJ_COUNT:
+        //   +0: Type0 wrapper   (/F5, /F7 or /F8)
         //   +1: CIDFontType0 dictionary
         //   +2: FontDescriptor
         //   +3: FontFile3 stream (raw CFF bytes from the bundled OTF)
         //   +4: ToUnicode CMap stream
-        if cid_needed {
-            let f5_obj = 3 + FONTS.len();
+        for (n, &cid_font) in used_cid_fonts.iter().enumerate() {
+            let cid_glyphs = &self.cid_glyphs[&cid_font];
+            let base_name = cid_font.base_name();
+            let f5_obj = 3 + FONTS.len() + n * CID_OBJ_COUNT;
             let cid_dict_obj = f5_obj + 1;
             let desc_obj = f5_obj + 2;
             let font_file_obj = f5_obj + 3;
@@ -3633,10 +3747,10 @@ impl PdfDocument {
             // The `scale()` closure converts design-unit values to PDF glyph-space
             // units (1/1000 em) correctly for any UPM. However, the /W array below
             // uses raw glyph_hor_advance values without scaling, which is only correct
-            // when UPM=1000. If the bundled font is ever swapped for one with a
+            // when UPM=1000. If a bundled font is ever swapped for one with a
             // different UPM (e.g. 2048), /W would silently produce wrong metrics.
             // The debug_assert fires before any metric computation to catch this.
-            let face = unicode_face();
+            let face = cid_font.face();
             debug_assert_eq!(
                 face.units_per_em(),
                 1000,
@@ -3659,20 +3773,17 @@ impl PdfDocument {
             let ury = scale(bbox.y_max as i32);
 
             // Build /W width array for glyphs that differ from the default (1000).
-            // Format: gid [width] gid [width] ...
+            // Format: cid [width] cid [width] ...
             // Values are raw advances from ttf-parser, valid in PDF glyph-space units
             // only because UPM=1000 (see debug_assert above).
             const DW: u16 = 1000;
             let width_array: String = {
-                let entries: Vec<String> = self
-                    .cid_glyphs
-                    .keys()
-                    .filter_map(|&gid| {
-                        let advance = face
-                            .glyph_hor_advance(ttf_parser::GlyphId(gid))
-                            .unwrap_or(DW);
+                let entries: Vec<String> = cid_glyphs
+                    .iter()
+                    .filter_map(|(&cid, &ch)| {
+                        let advance = face.glyph_hor_advance(cid_font.glyph_id(ch)).unwrap_or(DW);
                         if advance != DW {
-                            Some(format!("{} [{}]", gid, advance))
+                            Some(format!("{} [{}]", cid, advance))
                         } else {
                             None
                         }
@@ -3685,12 +3796,12 @@ impl PdfDocument {
                 }
             };
 
-            // Object F5: Type0 (composite) font wrapper.
+            // Object Type0 (composite) font wrapper.
             offsets.push(pdf.len());
             pdf.extend_from_slice(
                 format!(
                     "{f5_obj} 0 obj\n<< /Type /Font /Subtype /Type0 \
-                     /BaseFont /NotoSansCJK-Regular-Subset /Encoding /Identity-H \
+                     /BaseFont /{base_name} /Encoding /Identity-H \
                      /DescendantFonts [{cid_dict_obj} 0 R] \
                      /ToUnicode {to_unicode_obj} 0 R >>\nendobj\n"
                 )
@@ -3702,7 +3813,7 @@ impl PdfDocument {
             pdf.extend_from_slice(
                 format!(
                     "{cid_dict_obj} 0 obj\n<< /Type /Font /Subtype /CIDFontType0 \
-                     /BaseFont /NotoSansCJK-Regular-Subset \
+                     /BaseFont /{base_name} \
                      /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
                      /FontDescriptor {desc_obj} 0 R /DW {DW}{width_array} >>\nendobj\n"
                 )
@@ -3714,7 +3825,7 @@ impl PdfDocument {
             pdf.extend_from_slice(
                 format!(
                     "{desc_obj} 0 obj\n<< /Type /FontDescriptor \
-                     /FontName /NotoSansCJK-Regular-Subset /Flags 6 \
+                     /FontName /{base_name} /Flags 6 \
                      /FontBBox [{llx} {lly} {urx} {ury}] /ItalicAngle 0 \
                      /Ascent {ascender} /Descent {descender} /CapHeight {cap_height} \
                      /StemV 80 /FontFile3 {font_file_obj} 0 R >>\nendobj\n"
@@ -3725,7 +3836,7 @@ impl PdfDocument {
             // Object FontFile3: raw CFF table bytes (not the full OTF wrapper).
             // PDF spec §9.9 requires /FontFile3 with /Subtype /CIDFontType0C to contain
             // the bare CFF font program, not a complete OpenType container.
-            let cff_bytes = unicode_cff_bytes();
+            let cff_bytes = cid_font.cff_bytes();
             offsets.push(pdf.len());
             pdf.extend_from_slice(
                 format!(
@@ -3737,9 +3848,9 @@ impl PdfDocument {
             pdf.extend_from_slice(cff_bytes);
             pdf.extend_from_slice(b"\nendstream\nendobj\n");
 
-            // Object ToUnicode CMap: maps GIDs back to Unicode for text extraction.
+            // Object ToUnicode CMap: maps CIDs back to Unicode for text extraction.
             offsets.push(pdf.len());
-            let cmap_body = build_to_unicode_cmap(&self.cid_glyphs);
+            let cmap_body = build_to_unicode_cmap(cid_glyphs);
             pdf.extend_from_slice(
                 format!(
                     "{to_unicode_obj} 0 obj\n<< /Length {} >>\nstream\n",
@@ -3952,9 +4063,9 @@ enum Font {
 impl Font {
     /// Returns the PDF font resource name (must match the page Resources dict).
     ///
-    /// `/F5` is reserved for the conditionally-emitted Type0 CID font
-    /// (`unicode_face` — NotoSansCJK), so Courier takes `/F6` to avoid
-    /// colliding with it.
+    /// `/F5`, `/F7` and `/F8` are reserved for the conditionally-emitted Type0
+    /// CID fonts ([`CidFont`]), so Courier takes `/F6` to avoid colliding with
+    /// them.
     fn pdf_name(self) -> &'static str {
         match self {
             Self::Helvetica => "/F1",
@@ -3963,6 +4074,12 @@ impl Font {
             Self::HelveticaBoldOblique => "/F4",
             Self::Courier => "/F6",
         }
+    }
+
+    /// Returns `true` for the bold Helvetica faces; the accidentals font of
+    /// the same weight is used next to them.
+    fn is_bold(self) -> bool {
+        matches!(self, Self::HelveticaBold | Self::HelveticaBoldOblique)
     }
 
     /// Returns the PDF BaseFont name for the font dictionary.
@@ -3979,7 +4096,7 @@ impl Font {
 
 /// The Type1 fonts emitted in the output. Courier (index 4) is included
 /// here so it gets its Resources/Font entry alongside the Helvetica
-/// family; the `/F5` slot stays open for the optional Type0 CID font.
+/// family; the `/F5`, `/F7` and `/F8` slots stay open for the optional Type0 CID fonts.
 const FONTS: [Font; 5] = [
     Font::Helvetica,
     Font::HelveticaBold,
@@ -4287,8 +4404,8 @@ mod tests {
             text.contains("/Encoding /Identity-H"),
             "Identity-H encoding must be specified for the CID font"
         );
-        // CJK text is encoded as hex GID sequences, never as '?' literals.
-        // The title '桜' is a single kanji; verify at least one <GGGG> sequence
+        // CJK text is encoded as hex CID sequences, never as '?' literals.
+        // The title '桜' is a single kanji; verify at least one <CCCC> sequence
         // appears (4 uppercase hex digits enclosed in angle brackets).
         assert!(
             bytes.windows(6).any(|w| {
@@ -4296,6 +4413,77 @@ mod tests {
             }),
             "CID hex glyph sequence must appear in content stream"
         );
+    }
+
+    #[test]
+    fn test_cid_text_written_as_cids_when_the_font_is_cid_keyed() {
+        // In the bundled CJK subset glyph IDs and CIDs differ; U+3042 is
+        // CID 1461 (Adobe-Japan1), a content stream must name that CID.
+        let (hex, mappings) = encode_cid_text(CidFont::Cjk, "\u{3042}");
+        assert_eq!(hex, format!("{:04X}", 1461));
+        assert_eq!(mappings, vec![(1461, '\u{3042}')]);
+        assert_ne!(CidFont::Cjk.glyph_id('\u{3042}').0, 1461);
+    }
+
+    #[test]
+    fn test_accidentals_route_to_the_accidentals_font_of_the_same_weight() {
+        assert_eq!(cid_font_for('♭', false), Some(CidFont::AccidentalsRegular));
+        assert_eq!(cid_font_for('♮', true), Some(CidFont::AccidentalsBold));
+        assert_eq!(cid_font_for('♯', true), Some(CidFont::AccidentalsBold));
+        assert_eq!(cid_font_for('\u{3042}', true), Some(CidFont::Cjk));
+        assert_eq!(cid_font_for('b', true), None);
+        assert_eq!(cid_font_for('é', true), None);
+    }
+
+    #[test]
+    fn test_accidentals_fonts_cover_the_three_symbols() {
+        for font in [CidFont::AccidentalsRegular, CidFont::AccidentalsBold] {
+            for c in ['♭', '♮', '♯'] {
+                assert_ne!(font.glyph_id(c).0, 0, "{font:?} lacks {c}");
+                assert_ne!(font.cid(c), 0, "{font:?} has no CID for {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_chord_accidentals_are_drawn_without_pulling_in_the_cjk_font() {
+        let song = chordsketch_chordpro::parse("[Bb]Hello [F#m7b5]world").unwrap();
+        let bytes = render_song(&song);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("/BaseFont /NotoSansJP-Bold-Accidentals"),
+            "chord names are bold, so the bold accidentals font must be embedded"
+        );
+        assert!(
+            !text.contains("NotoSansCJK"),
+            "a song with only accidentals must not embed the CJK font"
+        );
+        assert!(
+            bytes.len() < 50_000,
+            "accidentals-only PDF is {} bytes",
+            bytes.len()
+        );
+        // ToUnicode maps the CIDs back to ♭ (U+266D) and ♯ (U+266F) so the
+        // chord names stay searchable and copyable.
+        assert!(text.contains("<266D>"), "ToUnicode must map to U+266D");
+        assert!(text.contains("<266F>"), "ToUnicode must map to U+266F");
+    }
+
+    #[test]
+    fn test_chord_accidentals_and_cjk_lyrics_share_a_document() {
+        let song = chordsketch_chordpro::parse("[Bb]\u{65E5}\u{672C}\u{8A9E} [Eb]lyrics").unwrap();
+        let bytes = render_song(&song);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/BaseFont /NotoSansCJK-Regular-Subset"));
+        assert!(text.contains("/BaseFont /NotoSansJP-Bold-Accidentals"));
+        let objects = text.matches(" 0 obj\n").count();
+        let xref_entries = text
+            .split("xref\n0 ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap();
+        assert_eq!(xref_entries, objects + 1, "xref must count every object");
     }
 
     /// Mixed ASCII and CJK in the same song must produce a valid PDF that

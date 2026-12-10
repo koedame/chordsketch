@@ -78,15 +78,22 @@ JP (https://github.com/notofonts/noto-cjk), embedded in `chordsketch-render-pdf`
 and so in every binary that renders a PDF. Characters outside Latin-1 (CJK,
 Greek, Cyrillic) are drawn with it.
 
+`crates/render-pdf/assets/NotoSansJP-Accidentals-Regular.otf` and
+`NotoSansJP-Accidentals-Bold.otf` are subsets of Noto Sans JP 2.004 from the
+same upstream, holding only the glyphs ♭ (U+266D), ♮ (U+266E) and ♯ (U+266F),
+which the PDF renderer draws in chord names. `scripts/build-pdf-accidentals-font.py`
+regenerates them; it also moves each glyph to a small side bearing and sets its
+advance to the outline width, which changes the metrics, not the outlines.
+
 Copyright 2014-2021 Adobe (http://www.adobe.com/).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 The license is copied in `crates/render-pdf/assets/OFL.txt` and is available
 with a FAQ at: https://openfontlicense.org
 
-The file is a subset of the upstream font, which makes it a Modified Version
-in the license's terms. It keeps the upstream family name, "Noto Sans CJK JP",
-and the upstream copyright notice. Neither the upstream license text
+The files are subsets of the upstream fonts, which makes them Modified
+Versions in the license's terms. They keep the upstream family names
+("Noto Sans CJK JP", "Noto Sans JP") and the upstream copyright notice. Neither the upstream license text
 (https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE) nor the notice
 in the font's own name table declares a Reserved Font Name, so the OFL's
 restriction on reusing one does not apply.

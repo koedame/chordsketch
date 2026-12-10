@@ -517,17 +517,17 @@ fn render_lyrics(
     let mut lyric_line = String::new();
 
     for segment in &lyrics_line.segments {
-        let transposed;
-        let chord_name = if transpose_offset != 0 {
-            if let Some(chord) = &segment.chord {
-                transposed = transpose_chord_with_style(chord, transpose_offset, prefer_flat);
-                transposed.display_name()
-            } else {
-                ""
-            }
-        } else {
-            segment.chord.as_ref().map_or("", |c| c.display_name())
+        // Typeset accidentals (`Bb` -> `B♭`) at the display boundary, after any
+        // transposition, so the chord line matches the `[Key: ...]` line and
+        // the diagram titles. Width is measured on the typeset string below.
+        let chord_name: String = match &segment.chord {
+            Some(chord) if transpose_offset != 0 => unicode_accidentals(
+                transpose_chord_with_style(chord, transpose_offset, prefer_flat).display_name(),
+            ),
+            Some(chord) => unicode_accidentals(chord.display_name()),
+            None => String::new(),
         };
+        let chord_name = chord_name.as_str();
         let text = &segment.text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
@@ -753,6 +753,23 @@ mod tests {
         let input = "[Am]Hello [G]world";
         let output = render(input);
         assert_eq!(output, "Am    G\nHello world\n");
+    }
+
+    #[test]
+    fn test_render_chords_with_accidentals_typeset_as_unicode_symbols() {
+        let output = render("[Bb]Hello [F#m7b5]world [C7(b9,#11)]x");
+        assert!(
+            output.starts_with("B♭    F♯m7♭5 C7(♭9,♯11)\n"),
+            "got: {output}"
+        );
+    }
+
+    #[test]
+    fn test_render_chords_with_accidentals_keep_lyrics_aligned() {
+        // `♭` and `♯` are one column wide, so the lyric segments start at the
+        // same columns as they would for the ASCII spelling.
+        let output = render("[Bb]Hello [Eb]world");
+        assert_eq!(output, "B♭    E♭\nHello world\n");
     }
 
     #[test]
@@ -1016,7 +1033,7 @@ mod tests {
             "minor key must transpose to `F♯ minor` at +2 (song-wide prefer_flat); got:\n{em_out}"
         );
         assert!(
-            em_out.contains("F#m"),
+            em_out.contains("F♯m\n"),
             "chord lines must agree with key marker root spelling; got:\n{em_out}"
         );
 
@@ -1113,8 +1130,8 @@ mod tests {
         );
         // Chord lines must use the same spelling.
         assert!(
-            up_one.contains("G#"),
-            "chord line G at +1 must spell `G#` consistent with the marker; got:\n{up_one}"
+            up_one.contains("G♯\nhi"),
+            "chord line G at +1 must spell `G♯` consistent with the marker; got:\n{up_one}"
         );
     }
 
@@ -1345,7 +1362,7 @@ mod transpose_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let output = render_song(&song);
         // Am-3=F#m, Em-3=C#m
-        assert_eq!(output, "F#m   C#m\nHello world\n");
+        assert_eq!(output, "F♯m   C♯m\nHello world\n");
     }
 
     #[test]
@@ -1355,7 +1372,7 @@ mod transpose_tests {
         let output = render_song(&song);
         // First line: G+2=A, Second line: G-1=F#
         assert!(output.contains("A\nFirst"));
-        assert!(output.contains("F#\nSecond"));
+        assert!(output.contains("F♯\nSecond"));
     }
 
     #[test]
@@ -1392,7 +1409,7 @@ mod transpose_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let output = render_song_with_transpose(&song, 1, &Config::defaults());
         // First: 2+1=3, C+3=D#. Second: -1+1=0, C+0=C
-        assert!(output.contains("D#\nFirst"));
+        assert!(output.contains("D♯\nFirst"));
         assert!(output.contains("C\nSecond"));
     }
 
@@ -1447,8 +1464,8 @@ mod transpose_tests {
         let result =
             render_song_with_warnings(&song, 0, &chordsketch_chordpro::config::Config::defaults());
         assert!(
-            result.output.contains("Bb"),
-            "{{capo: 2}} on {{key: C}} must render [C] as Bb, got: {}",
+            result.output.contains("B♭\nHi"),
+            "{{capo: 2}} on {{key: C}} must render [C] as B♭, got: {}",
             result.output
         );
     }
