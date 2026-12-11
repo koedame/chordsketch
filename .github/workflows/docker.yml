@@ -45,6 +45,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -58,7 +59,7 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
 
-      - name: Download and extract release binaries
+      - name: Download release binaries
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
@@ -68,6 +69,19 @@ jobs:
             -p "chordsketch-${TAG}-x86_64-unknown-linux-musl.tar.gz" \
             -p "chordsketch-${TAG}-aarch64-unknown-linux-musl.tar.gz"
 
+      # The binaries go into the image, so they are traced to the release
+      # build before they are used.
+      - name: Verify the binaries were built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: |
+            chordsketch-${{ inputs.tag }}-x86_64-unknown-linux-musl.tar.gz
+            chordsketch-${{ inputs.tag }}-aarch64-unknown-linux-musl.tar.gz
+
+      - name: Extract release binaries
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
           # Extract and rename for TARGETARCH convention
           tar xzf "chordsketch-${TAG}-x86_64-unknown-linux-musl.tar.gz"
           cp "chordsketch-${TAG}-x86_64-unknown-linux-musl/chordsketch" chordsketch-amd64

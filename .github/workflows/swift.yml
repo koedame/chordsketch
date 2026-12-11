@@ -26,7 +26,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/swift.yml"
       - ".github/actions/rust-cache/action.yml"
-  # Reusable: called by release.yml's fan-out after the GitHub Release
+  # Reusable: called by release.yml's fan-out after the draft GitHub Release
   # exists. A non-empty `tag` is what puts this workflow in release mode:
   # `publish` uploads the XCFramework that was built and pinned in
   # `Package.swift` *before* the tag.
@@ -41,7 +41,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Upload the XCFramework pinned in the tag's Package.swift to that release again (e.g., v0.1.0). Leave empty to build without publishing."
+        description: "Upload the XCFramework pinned in the tag's Package.swift to that release's draft again (e.g., v0.1.0). Leave empty to build without publishing."
         required: false
         type: string
       pin:
@@ -380,6 +380,13 @@ jobs:
       - name: Validate release tag
         # Format-validate the tag before `gh release upload` sees it. See #1797.
         uses: ./.github/actions/validate-release-tag
+        with:
+          tag: ${{ inputs.tag }}
+
+      # The zip goes to the draft Release before it is published; a
+      # published Release's assets are fixed.
+      - name: Require a draft Release
+        uses: ./.github/actions/require-draft-release
         with:
           tag: ${{ inputs.tag }}
 

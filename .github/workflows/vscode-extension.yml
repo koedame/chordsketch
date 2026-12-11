@@ -64,6 +64,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Reads the build provenance of the release archives `build-platform` bundles.
+  attestations: read
 
 defaults:
   run:
@@ -246,6 +248,12 @@ jobs:
           gh release download "$TAG" -R koedame/chordsketch \
             --pattern "$ARCHIVE" \
             --pattern "checksums.txt"
+          # The checksum only says the archive is the one listed beside it;
+          # the attestation says the release workflow built both.
+          gh attestation verify "$ARCHIVE" --repo koedame/chordsketch \
+            --signer-workflow koedame/chordsketch/.github/workflows/release.yml
+          gh attestation verify checksums.txt --repo koedame/chordsketch \
+            --signer-workflow koedame/chordsketch/.github/workflows/release.yml
           # Exact-filename match: extract the checksum line whose second
           # whitespace-separated field equals $ARCHIVE, rather than a regex
           # match where dots in ARCHIVE would match any char. Then pipe the

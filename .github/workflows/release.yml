@@ -194,6 +194,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Build provenance for the archives and checksums.txt below.
+      id-token: write
+      attestations: write
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     # The contract every downstream reusable workflow is called with.
     # `tag` is the v-prefixed release tag, already
@@ -242,6 +245,20 @@ jobs:
           find . -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec sha256sum {} \; | sed 's|  \./[^/]*/|  |' > ../checksums.txt
           cat ../checksums.txt
 
+      # Signed here, not in the `build` job: that job compiles third-party
+      # code, and this one only handles files. Every channel that repackages
+      # an archive or checksums.txt verifies this attestation first (the
+      # `verify-release-attestation` action).
+      - name: Attest the release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/*/*
+            checksums.txt
+
+      # The Release is created as a draft and published by the `publish`
+      # job once the napi tarballs and the XCFramework are on it. A published
+      # Release's assets are fixed, so nothing may add to it after that.
       - name: Create Release
         env:
           # `GITHUB_TOKEN` is sufficient here. Publishing used to need a
@@ -259,7 +276,7 @@ jobs:
             --notes "See [CHANGELOG.md](https://github.com/koedame/chordsketch/blob/main/CHANGELOG.md) for details." \
             artifacts/*/* \
             checksums.txt \
-            --draft=false
+            --draft
 
   # --------------------------------------------------------------- fan-out
   #
@@ -272,8 +289,11 @@ jobs:
   #      desktop-release.yml) can no longer reach any of these workflows.
   #      The broadcast had no tag filter and fanned every release into all
   #      of them.
-  #   2. Ordering. `needs: [release]` means the GitHub Release — and every
-  #      asset the callees download from it — exists before they start.
+  #   2. Ordering. The Release is created as a draft. `napi` and `swift`
+  #      add their assets to it; `publish` makes it public once both are
+  #      done; every channel that downloads from the Release (or
+  #      repackages its assets) waits for `publish`. A published Release's
+  #      assets are fixed, so there is no later step that adds one.
   #
   # Each callee's `permissions:` below is the union of what its own jobs
   # declare: a called workflow can only narrow the caller job's token, so
@@ -284,10 +304,11 @@ jobs:
 
   docker:
     name: Docker
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
       packages: write
+      attestations: read
     uses: ./.github/workflows/docker.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -299,21 +320,40 @@ jobs:
       promote-latest: ${{ github.event_name == 'push' }}
     secrets: inherit
 
+  # Adds the napi tarballs to the draft Release and attests them.
   napi:
     name: napi-rs
     needs: [release]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/napi.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
     secrets: inherit
 
+  # Makes the Release public. After this its assets are fixed: nothing
+  # below adds to it, and everything below downloads from it.
+  publish:
+    name: Publish Release
+    needs: [release, napi, swift]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
   vscode-extension:
     name: VS Code Extension
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
+      attestations: read
     uses: ./.github/workflows/vscode-extension.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -321,7 +361,7 @@ jobs:
 
   npm-wasm:
     name: Verify @chordsketch/wasm build
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
     uses: ./.github/workflows/npm-publish.yml
@@ -331,7 +371,7 @@ jobs:
 
   npm-tree-sitter:
     name: Verify tree-sitter-chordpro build
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
     uses: ./.github/workflows/npm-publish-tree-sitter.yml
@@ -339,6 +379,7 @@ jobs:
       version: ${{ needs.release.outputs.version }}
     secrets: inherit
 
+  # Adds the XCFramework to the draft Release.
   swift:
     name: Swift Package
     needs: [release]
@@ -354,9 +395,10 @@ jobs:
 
   post-release:
     name: Post-Release Package Updates
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
+      attestations: read
     uses: ./.github/workflows/post-release.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -423,7 +465,7 @@ jobs:
   # release keeps working until it is repaired.
   prune-old-releases:
     name: Prune old releases
-    needs: [release, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release, checksums]
+    needs: [release, publish, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release, checksums]
     if: ${{ always() && needs.release.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
       contents: write
