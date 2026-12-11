@@ -88,6 +88,19 @@ impl TextSpan {
 ///
 /// This performs a quick scan for `<` followed by a known tag name and `>`.
 /// It is used to decide whether full markup parsing is needed.
+///
+/// # Examples
+///
+/// ```
+/// use chordsketch_chordpro::inline_markup::has_inline_markup;
+///
+/// // A string containing a markup tag is detected.
+/// assert!(has_inline_markup("<b>bold</b>"));
+///
+/// // A string with no markup tag is not detected, even if it
+/// // contains a stray angle bracket.
+/// assert!(!has_inline_markup("x < y"));
+/// ```
 #[must_use]
 pub fn has_inline_markup(text: &str) -> bool {
     let mut remaining = text;
@@ -170,6 +183,19 @@ pub fn parse_inline_markup(text: &str) -> Vec<TextSpan> {
 ///
 /// This is used to populate the backward-compatible `text` field in
 /// `LyricsSegment` when markup is present.
+///
+/// # Examples
+///
+/// ```
+/// use chordsketch_chordpro::inline_markup::{TextSpan, spans_to_plain_text};
+///
+/// // Tags are stripped, leaving only the text content.
+/// let spans = vec![
+///     TextSpan::Plain("Hello ".to_string()),
+///     TextSpan::Bold(vec![TextSpan::Plain("world".to_string())]),
+/// ];
+/// assert_eq!(spans_to_plain_text(&spans), "Hello world");
+/// ```
 #[must_use]
 pub fn spans_to_plain_text(spans: &[TextSpan]) -> String {
     spans.iter().map(TextSpan::plain_text).collect()
