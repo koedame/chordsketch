@@ -616,10 +616,12 @@ request.
 ## Contributing
 
 ChordSketch does not accept outside contributions: the source is public so
-that you can read it, build it and fork it. Bug reports and questions are
-welcome as [issues](https://github.com/koedame/chordsketch/issues). See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the details and
-[SECURITY.md](SECURITY.md) for reporting a vulnerability.
+that you can read it, build it and fork it. Questions, ideas and charts you
+made with it are welcome in
+[Discussions](https://github.com/koedame/chordsketch/discussions), and bug
+reports as [issues](https://github.com/koedame/chordsketch/issues). Neither
+comes with a promise of an answer. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the details and [SECURITY.md](SECURITY.md) for reporting a vulnerability.
 
 ## Trademark
 
