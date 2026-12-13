@@ -26,7 +26,7 @@ chordsketch-render-ireal = { version = "0.10.0", path = "../render-ireal", featu
 # Caret ranges (`"3"`) would let a 3.5 release land via a casual `cargo
 # update` with potentially incompatible glue. Bump intentionally via
 # Dependabot or a tracked PR. See #1078.
-napi = { version = "=3.16.2", features = ["napi9"] }
+napi = { version = "=3.16.3", features = ["napi9"] }
 napi-derive = "=3.7.2"
 
 [build-dependencies]
