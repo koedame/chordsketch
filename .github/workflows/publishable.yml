@@ -524,6 +524,7 @@ jobs:
         with:
           phase: restore
           directory: packages/kotlin
+          flavor: publish
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Maven Central refuses unsigned artifacts, so the check requires a
@@ -550,6 +551,7 @@ jobs:
         with:
           phase: save
           directory: packages/kotlin
+          flavor: publish
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
   # The checks that need no compiler: each generates a manifest or a package
@@ -601,6 +603,7 @@ jobs:
         with:
           phase: restore
           directory: packages/jetbrains-plugin
+          flavor: publish
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and check the JetBrains plugin distribution
@@ -611,6 +614,7 @@ jobs:
         with:
           phase: save
           directory: packages/jetbrains-plugin
+          flavor: publish
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Homebrew's setup puts its own tools first on PATH, so it is the last

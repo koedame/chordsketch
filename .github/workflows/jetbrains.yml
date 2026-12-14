@@ -48,6 +48,7 @@ jobs:
         with:
           phase: restore
           directory: packages/jetbrains-plugin
+          flavor: build
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build plugin
@@ -66,4 +67,5 @@ jobs:
         with:
           phase: save
           directory: packages/jetbrains-plugin
+          flavor: build
           save-if: ${{ github.ref == 'refs/heads/main' }}

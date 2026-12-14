@@ -12,6 +12,14 @@ inputs:
   directory:
     description: "The Gradle project's directory, relative to the repository root. The key follows its build files."
     required: true
+  flavor:
+    description: >
+      Which workflow the entry belongs to (`test`, `publish`, ...). A key is
+      written once and never replaced, and two workflows that run different
+      Gradle tasks over one project resolve different dependencies: the first
+      to save under a shared key leaves the other with a cache that lacks what
+      it needs, and the other can never add it. Give each workflow its own.
+    required: true
   save-if:
     description: >
       Whether the `save` phase writes the cache. Required so every caller
@@ -28,9 +36,9 @@ runs:
       with:
         path: |
           ~/.gradle/caches/modules-2
-        key: gradle-${{ inputs.directory }}-${{ runner.os }}-${{ hashFiles(format('{0}/**/*.gradle.kts', inputs.directory), format('{0}/gradle.properties', inputs.directory), format('{0}/gradle/wrapper/gradle-wrapper.properties', inputs.directory)) }}
+        key: gradle-${{ inputs.directory }}-${{ inputs.flavor }}-${{ runner.os }}-${{ hashFiles(format('{0}/**/*.gradle.kts', inputs.directory), format('{0}/gradle.properties', inputs.directory), format('{0}/gradle/wrapper/gradle-wrapper.properties', inputs.directory)) }}
         restore-keys: |
-          gradle-${{ inputs.directory }}-${{ runner.os }}-
+          gradle-${{ inputs.directory }}-${{ inputs.flavor }}-${{ runner.os }}-
 
     # The IntelliJ Platform SDK (`idea`, ~780 MB) comes from download.jetbrains.com,
     # not from a repository that rate-limits, and would fill the pool; Gradle
@@ -47,4 +55,4 @@ runs:
       with:
         path: |
           ~/.gradle/caches/modules-2
-        key: gradle-${{ inputs.directory }}-${{ runner.os }}-${{ hashFiles(format('{0}/**/*.gradle.kts', inputs.directory), format('{0}/gradle.properties', inputs.directory), format('{0}/gradle/wrapper/gradle-wrapper.properties', inputs.directory)) }}
+        key: gradle-${{ inputs.directory }}-${{ inputs.flavor }}-${{ runner.os }}-${{ hashFiles(format('{0}/**/*.gradle.kts', inputs.directory), format('{0}/gradle.properties', inputs.directory), format('{0}/gradle/wrapper/gradle-wrapper.properties', inputs.directory)) }}
