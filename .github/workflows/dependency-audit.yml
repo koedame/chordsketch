@@ -349,10 +349,15 @@ jobs:
           python-version: "3.x"
 
       - name: Install pip-audit
-        # Deliberately unpinned, for the reason `cargo-audit` is: the
-        # advisory database is queried at run time and a scanner that lags
-        # its own upstream is the failure mode this workflow exists to avoid.
-        run: python3 -m pip install pip-audit==2.10.1
+        # Pinned in a requirements file so that Dependabot's pip ecosystem
+        # (`/.github/pip-audit` in `.github/dependabot.yml`) moves the pin
+        # to each new release. The pin keeps a new upload of the scanner
+        # from changing this workflow's verdict without a reviewed change
+        # here; it does not make the scanner lag, because the advisory
+        # data is queried from the vulnerability service at run time. The
+        # next step audits this file too, so a pip-audit release that
+        # itself carries an advisory fails the run.
+        run: python3 -m pip install --requirement .github/pip-audit/requirements.txt
 
       - name: Audit every requirements file
         # These files pin a handful of build-tool packages, and a pin can
