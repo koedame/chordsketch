@@ -2148,12 +2148,18 @@ def flatpak_lint_problems(kind: str, output: str, returncode: int, update_blocke
     return problems
 
 
+def read_flatpak_build_output(path: Path) -> str:
+    """The stamped `build.txt` as written. `Path.read_text` would turn a progress meter's carriage returns into newlines and split one stamped line into several."""
+    with open(path, newline="", errors="replace") as handle:
+        return handle.read()
+
+
 def flatpak_unstamped(output: str) -> str:
     """`build.txt` without the epoch second the build container put in front of every line."""
     return "\n".join(line.split(" ", 1)[-1] for line in output.split("\n"))
 
 
-def flatpak_slow_steps(output: str, threshold: int = 30) -> str:
+def flatpak_slow_steps(output: str, threshold: int = 10) -> str:
     """The lines of the stamped `build.txt` that were followed by a silence of `threshold` seconds or more, with the length of that silence.
 
     The build prints nothing to the job log while it runs; this says where its minutes went.
@@ -2240,9 +2246,9 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
         )
         container = runner(["docker", "run", "--rm", "--privileged", "-v", f"{REPO_ROOT}:{REPO_ROOT}:ro", "-v", f"{directory}:/work", FLATPAK_IMAGE, "bash", "-c", script], directory)
         if (directory / "build.txt").exists():
-            print(flatpak_slow_steps((directory / "build.txt").read_text()), flush=True)
+            print(flatpak_slow_steps(read_flatpak_build_output(directory / "build.txt")), flush=True)
         if container.returncode == 10:
-            return problems + [f"flatpak-builder failed:\n{tail(flatpak_unstamped((directory / 'build.txt').read_text()), 40)}"]
+            return problems + [f"flatpak-builder failed:\n{tail(flatpak_unstamped(read_flatpak_build_output(directory / 'build.txt')), 40)}"]
         if container.returncode == 11:
             return problems + [f"installing the built Flatpak failed:\n{tail((directory / 'install.txt').read_text())}"]
         if container.returncode != 0:
