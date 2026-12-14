@@ -80,8 +80,12 @@ updates:
   # generators run on. It is not a lockfile of the shipped app, but the weekly
   # dependency audit fails on any advisory against it, so its pins have to
   # follow upstream releases like the other ecosystems do.
+  # `.github/pip-audit/requirements.txt` pins the scanner that audit runs, so
+  # that pin follows upstream releases as well.
   - package-ecosystem: "pip"
-    directory: "/packaging/flatpak"
+    directories:
+      - "/packaging/flatpak"
+      - "/.github/pip-audit"
     schedule:
       interval: "weekly"
       day: "saturday"
