@@ -25,7 +25,7 @@ runs:
       # can only download the `wasm-pack` releases baked into the pinned
       # commit's manifest, and for anything newer it warns and falls back
       # to cargo-binstall on every CI cell that installs wasm-pack.
-      uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
       with:
         # The fallback is the canonical repo-wide version. Keep it
         # in sync with the release cadence of the upstream
