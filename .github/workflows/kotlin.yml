@@ -221,6 +221,7 @@ jobs:
         with:
           phase: restore
           directory: packages/kotlin
+          flavor: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test with Gradle
@@ -232,6 +233,7 @@ jobs:
         with:
           phase: save
           directory: packages/kotlin
+          flavor: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Upload generated Kotlin bindings
