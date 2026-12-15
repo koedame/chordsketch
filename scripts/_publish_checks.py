@@ -2150,7 +2150,7 @@ def flatpak_lint_problems(kind: str, output: str, returncode: int, update_blocke
 
 def read_flatpak_build_output(path: Path) -> str:
     """The stamped `build.txt` as written. `Path.read_text` would turn a progress meter's carriage returns into newlines and split one stamped line into several."""
-    with open(path, newline="", errors="replace") as handle:
+    with open(path, encoding="utf-8", newline="", errors="replace") as handle:
         return handle.read()
 
 
