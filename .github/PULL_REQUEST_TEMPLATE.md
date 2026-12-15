@@ -1,5 +1,6 @@
 <!-- ChordSketch does not accept outside pull requests (see CONTRIBUTING.md).
-     A PR from anyone other than the maintainers is not reviewed or merged. -->
+     A PR from anyone other than the maintainers is not reviewed or merged.
+     Questions and ideas belong in Discussions, not in a PR. -->
 
 <!-- Say what this PR changes, why it is needed, and how you checked it.
      The headings below are a starting point; a small change can answer all
