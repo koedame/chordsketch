@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/koedame/chordsketch/discussions/categories/q-a
+    about: Questions about using ChordSketch go to Discussions. An issue is for a bug report.
+  - name: Suggest an idea
+    url: https://github.com/koedame/chordsketch/discussions/categories/ideas
+    about: Ideas are read, with no promise of an answer. They are not taken as code or text.
+  - name: Show a chart you made
+    url: https://github.com/koedame/chordsketch/discussions/categories/show-and-tell
+    about: Charts of your own songs or of public-domain songs, not lyrics still under copyright.
+  - name: Report a vulnerability
+    url: https://github.com/koedame/chordsketch/security/advisories/new
+    about: Do not file a public issue or a discussion for a security report.
