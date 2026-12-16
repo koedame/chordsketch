@@ -72,6 +72,15 @@ updates:
       timezone: "Asia/Tokyo"
     cooldown:
       default-days: 7
+    # `chordsketch-preview-handler` holds `wry`, `windows` and `windows-core`
+    # at the versions Tauri's WebView2 runtime resolves, so the tree carries one
+    # copy of each (`scripts/check-webview-lockstep.py` fails a PR that splits
+    # them). A version update of these three alone can only fail that check;
+    # they move together with Tauri. Security updates ignore this list.
+    ignore:
+      - dependency-name: "wry"
+      - dependency-name: "windows"
+      - dependency-name: "windows-core"
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
