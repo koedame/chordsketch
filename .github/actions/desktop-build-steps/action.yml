@@ -125,6 +125,14 @@ runs:
     - name: Install wasm-pack
       uses: ./.github/actions/install-wasm-pack
 
+    - name: Install unzip (Windows)
+      # `install-action` has no prebuilt `tauri-cli` and falls back to
+      # `cargo-binstall`, whose release archive it unpacks with `unzip`.
+      # The Windows runners' Git Bash does not ship one.
+      if: runner.os == 'Windows'
+      shell: bash
+      run: choco install unzip --no-progress -y
+
     - name: Install Tauri CLI
       # `taiki-e/install-action` prebuilds the Tauri CLI so this
       # finishes in seconds, vs. ~2 min for `cargo install`. Pin
