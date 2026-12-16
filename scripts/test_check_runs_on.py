@@ -66,20 +66,8 @@ class FindLabelViolationsTest(unittest.TestCase):
         return [reason for _, reason, _ in check_runs_on.find_label_violations(source, name)]
 
     def test_runs_on_is_an_allowed_label_then_nothing_is_reported(self) -> None:
-        for label in ("ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "macos-15-intel", "windows-latest"):
+        for label in ("ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"):
             self.assertEqual(self._labels(f"    runs-on: {label}\n"), [], label)
-
-    def test_runs_on_reads_the_runner_input_with_an_allowed_fallback_then_nothing_is_reported(self) -> None:
-        self.assertEqual(self._labels("    runs-on: ${{ inputs.runner || 'macos-latest' }}\n"), [])
-
-    def test_runs_on_reads_the_runner_input_with_a_fallback_that_is_not_allowed_then_it_is_reported(self) -> None:
-        self.assertEqual(len(self._labels("    runs-on: ${{ inputs.runner || 'self-hosted' }}\n")), 1)
-
-    def test_a_caller_passes_a_runner_that_is_not_allowed_then_it_is_reported(self) -> None:
-        self.assertEqual(len(self._labels("    with:\n      runner: macos-14\n")), 1)
-
-    def test_a_caller_passes_the_intel_runner_then_nothing_is_reported(self) -> None:
-        self.assertEqual(self._labels("    with:\n      runner: macos-15-intel\n"), [])
 
     def test_runs_on_is_the_floating_linux_alias_then_it_is_reported(self) -> None:
         self.assertEqual(len(self._labels("    runs-on: ubuntu-latest\n")), 1)

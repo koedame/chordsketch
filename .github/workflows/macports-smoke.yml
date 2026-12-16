@@ -8,13 +8,6 @@ on:
   # requests touching the paths below, so a Portfile could fall out of
   # lint through a change elsewhere (a new dependency in Cargo.lock) unseen.
   workflow_call:
-    inputs:
-      runner:
-        description: >
-          The runner label. Unset, the job runs on `macos-latest`, which is
-          what `workflow_dispatch` always uses.
-        type: string
-        default: ""
   workflow_dispatch:
   #
   # Two-tier triggering by design:
@@ -44,7 +37,7 @@ defaults:
 jobs:
   smoke:
     name: port lint (PR) / port install (dispatch)
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: macos-latest
     # Wall-clock budget:
     # - PR path (lint only): ~5 min — install MacPorts, selfupdate,
     #   register tree, lint.
