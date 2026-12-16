@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-17
+
 ### Changed
 
 - **Text output: chord names above the lyrics use `♭` and `♯`.** The chord
@@ -30,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CID-keyed font expects CIDs, so PDF viewers showed unrelated
   characters in place of the lyrics and titles. The text is now written
   with the CIDs, and copying or searching the text of the PDF is unchanged.
+
+### Security
+
+- **`serde_json` is updated to 1.0.157**, which fixes RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659 reported against 1.0.154.
 
 ## [0.10.0] - 2026-12-08
 
