@@ -504,6 +504,27 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
 // Lyrics rendering (chord-over-lyrics alignment)
 // ---------------------------------------------------------------------------
 
+const TAB_STOP: usize = 8;
+
+fn expand_tabs(text: &str, start_col: usize) -> String {
+    if !text.contains('\t') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + TAB_STOP);
+    let mut col = start_col;
+    for ch in text.chars() {
+        if ch == '\t' {
+            let next = (col / TAB_STOP + 1) * TAB_STOP;
+            out.extend(std::iter::repeat_n(' ', next - col));
+            col = next;
+        } else {
+            out.push(ch);
+            col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        }
+    }
+    out
+}
+
 /// Render a lyrics line with chords aligned above the lyrics.
 ///
 /// If the line has chords, two lines are produced:
@@ -521,7 +542,7 @@ fn render_lyrics(
     output: &mut Vec<String>,
 ) {
     if !lyrics_line.has_chords() {
-        output.push(lyrics_line.text());
+        output.push(expand_tabs(&lyrics_line.text(), 0));
         return;
     }
 
@@ -541,7 +562,11 @@ fn render_lyrics(
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = &replace_terminal_control_chars(&segment.text);
+        let text = expand_tabs(
+            &replace_terminal_control_chars(&segment.text),
+            UnicodeWidthStr::width(lyric_line.as_str()),
+        );
+        let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
         let text_len = UnicodeWidthStr::width(text.as_str());
@@ -1979,6 +2004,33 @@ mod delegate_tests {
     }
 
     // --- Unicode display width alignment ---
+
+    #[test]
+    fn test_render_tab_in_lyrics_keeps_chord_above_following_lyrics() {
+        let output = render("[C]a\tb[D]x");
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines[1], "a       bx");
+        let chord_col = lines[0].find('D').unwrap();
+        let lyric_col = lines[1].find('x').unwrap();
+        assert_eq!(chord_col, lyric_col);
+        assert!(!output.contains('\t'));
+    }
+
+    #[test]
+    fn test_render_tab_after_chord_column_advances_to_next_tab_stop() {
+        let output = render("[C]abc\t[D]x");
+        assert_eq!(output, "C       D\nabc     x\n");
+    }
+
+    #[test]
+    fn test_render_tab_in_lyrics_without_chords_is_expanded() {
+        assert_eq!(render("ab\tcd"), "ab      cd\n");
+    }
+
+    #[test]
+    fn test_render_tab_stop_counts_wide_characters_as_two_columns() {
+        assert_eq!(render("日\tx"), "日      x\n");
+    }
 
     #[test]
     fn test_render_fullwidth_cjk_alignment() {
