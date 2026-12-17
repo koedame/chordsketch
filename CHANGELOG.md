@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CID-keyed font expects CIDs, so PDF viewers showed unrelated
   characters in place of the lyrics and titles. The text is now written
   with the CIDs, and copying or searching the text of the PDF is unchanged.
+- **Transposing chords written with `♭` and `♯`.** A root or bass note
+  followed by `♭` or `♯` (`[D♭]`, `[C♯m]`, `[E♭/G]`) is now read as a flat or
+  sharp, so it transposes like `Db`, `C#m` and `Eb/G`. Previously the symbol was
+  kept as an extension and the result was a malformed name such as `D#♭`.
+  Tensions like the `♭9` in `C7♭9` are unchanged.
 
 ## [0.10.0] - 2026-12-08
 
