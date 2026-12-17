@@ -9,6 +9,13 @@
 //!   other elements lose their tag (their children are still processed), and
 //!   elements that can run code or load resources are dropped together with
 //!   their content ([`SKIP_SUBTREE`]);
+//! - an allowlisted element other than `svg` is re-emitted only inside an
+//!   `svg` element, since outside one the HTML parser reads it as HTML (an
+//!   unclosed `<title>` there would turn the rest of the page into text);
+//! - an end tag is re-emitted only if it closes an element written before,
+//!   closing any written inside it first, and elements still open at the end
+//!   are closed, so the output cannot close or leave open the surrounding
+//!   document's elements;
 //! - an attribute is re-emitted only if its name is in [`ALLOWED_ATTRS`], its
 //!   character references decode cleanly, and its value passes the check for
 //!   its kind (fragment-only `href`, local-only `url(...)`, strict `style`);
@@ -275,6 +282,7 @@ const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
 /// See the module documentation for the policy.
 pub(crate) fn sanitize_svg_content(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
+    let mut open: Vec<OpenElement<'_>> = Vec::new();
     let mut pos = 0;
     while let Some((token, next)) = next_token(input, pos) {
         pos = next;
@@ -283,10 +291,9 @@ pub(crate) fn sanitize_svg_content(input: &str) -> String {
             Token::StrayLt => out.push_str("&lt;"),
             Token::Dropped => {}
             Token::Close(tag) => {
-                if is_allowed_element(&tag.name.to_ascii_lowercase()) {
-                    out.push_str("</");
-                    out.push_str(tag.name);
-                    out.push('>');
+                let lname = tag.name.to_ascii_lowercase();
+                if let Some(depth) = open.iter().rposition(|e| e.lname == lname) {
+                    close_elements(&mut open, depth, &mut out);
                 }
             }
             Token::Open(tag) => {
@@ -296,13 +303,38 @@ pub(crate) fn sanitize_svg_content(input: &str) -> String {
                     if !tag.self_closing {
                         pos = skip_subtree(input, pos, &lname, local);
                     }
-                } else if is_allowed_element(&lname) {
+                } else if is_allowed_element(&lname) && (lname == "svg" || !open.is_empty()) {
                     write_open_tag(&tag, &mut out);
+                    if !tag.self_closing {
+                        open.push(OpenElement {
+                            name: tag.name,
+                            lname,
+                        });
+                    }
                 }
             }
         }
     }
+    close_elements(&mut open, 0, &mut out);
     out
+}
+
+/// An allowlisted element whose start tag has been written and whose end
+/// tag has not.
+struct OpenElement<'a> {
+    name: &'a str,
+    lname: String,
+}
+
+/// Writes end tags for the open elements from the innermost down to
+/// `open[depth]`, so that every start tag written is matched and none of the
+/// input's markup is left open in the surrounding HTML document.
+fn close_elements(open: &mut Vec<OpenElement<'_>>, depth: usize, out: &mut String) {
+    for element in open.drain(depth..).rev() {
+        out.push_str("</");
+        out.push_str(element.name);
+        out.push('>');
+    }
 }
 
 fn is_allowed_element(lower_name: &str) -> bool {
@@ -717,6 +749,40 @@ mod tests {
         sanitize_svg_content(input)
     }
 
+    fn sanitize_inside_svg(inner: &str) -> String {
+        let out = sanitize(&format!("<svg>{inner}</svg>"));
+        out.strip_prefix("<svg>")
+            .and_then(|o| o.strip_suffix("</svg>"))
+            .unwrap_or_else(|| panic!("the svg root was not kept: {out}"))
+            .to_string()
+    }
+
+    #[test]
+    fn an_allowed_element_outside_an_svg_element_loses_its_tag() {
+        assert_eq!(sanitize("<title>t</title>after"), "tafter");
+        assert_eq!(
+            sanitize("<svg><rect/></svg><a class=\"x\">y</a>"),
+            "<svg><rect/></svg>y"
+        );
+    }
+
+    #[test]
+    fn an_end_tag_that_closes_nothing_written_is_dropped() {
+        assert_eq!(sanitize("</svg></div><svg></g></svg>"), "<svg></svg>");
+    }
+
+    #[test]
+    fn elements_left_open_are_closed_innermost_first() {
+        assert_eq!(
+            sanitize("<svg><g><title>t"),
+            "<svg><g><title>t</title></g></svg>"
+        );
+        assert_eq!(
+            sanitize("<svg><g><text>x</svg>y"),
+            "<svg><g><text>x</text></g></svg>y"
+        );
+    }
+
     /// `c` written as a decimal character reference.
     fn dec(c: char) -> String {
         format!("&#{};", c as u32)
@@ -739,7 +805,7 @@ mod tests {
     #[test]
     fn a_lone_less_than_in_text_is_escaped() {
         assert_eq!(
-            sanitize("<text>1 < 2 <3</text>"),
+            sanitize_inside_svg("<text>1 < 2 <3</text>"),
             "<text>1 &lt; 2 &lt;3</text>"
         );
     }
@@ -747,14 +813,15 @@ mod tests {
     #[test]
     fn single_quoted_and_unquoted_values_are_written_double_quoted() {
         assert_eq!(
-            sanitize("<rect x='1' y=2 width=\"3\"/>"),
+            sanitize_inside_svg("<rect x='1' y=2 width=\"3\"/>"),
             "<rect x=\"1\" y=\"2\" width=\"3\"/>"
         );
     }
 
     #[test]
     fn a_value_with_markup_characters_is_escaped_when_written() {
-        let out = sanitize("<text aria-label='a\"><img src=x onerror=alert(1)>'>t</text>");
+        let out =
+            sanitize_inside_svg("<text aria-label='a\"><img src=x onerror=alert(1)>'>t</text>");
         assert_eq!(
             out,
             "<text aria-label=\"a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;\">t</text>"
@@ -764,7 +831,7 @@ mod tests {
     #[test]
     fn a_greater_than_inside_a_quoted_value_does_not_end_the_tag() {
         assert_eq!(
-            sanitize("<rect aria-label=\"a>b\" onclick=\"x()\" width=\"1\"/>"),
+            sanitize_inside_svg("<rect aria-label=\"a>b\" onclick=\"x()\" width=\"1\"/>"),
             "<rect aria-label=\"a&gt;b\" width=\"1\"/>"
         );
     }
@@ -772,7 +839,7 @@ mod tests {
     #[test]
     fn a_tag_cut_off_by_the_end_of_the_input_is_dropped() {
         assert_eq!(
-            sanitize("<rect width=\"1\"/><circle r=\"2"),
+            sanitize_inside_svg("<rect width=\"1\"/><circle r=\"2"),
             "<rect width=\"1\"/>"
         );
     }
@@ -823,8 +890,14 @@ mod tests {
 
     #[test]
     fn an_unclosed_removed_element_swallows_the_rest_of_the_input() {
-        assert_eq!(sanitize("<svg><rect/><script>alert(1)"), "<svg><rect/>");
-        assert_eq!(sanitize("<svg><rect/><foreignObject><p>x"), "<svg><rect/>");
+        assert_eq!(
+            sanitize("<svg><rect/><script>alert(1)"),
+            "<svg><rect/></svg>"
+        );
+        assert_eq!(
+            sanitize("<svg><rect/><foreignObject><p>x"),
+            "<svg><rect/></svg>"
+        );
     }
 
     #[test]
@@ -861,7 +934,7 @@ mod tests {
         let out = sanitize(
             "<form action=\"https://x.example/\"><input name=\"u\"><button>Go</button></form><img src=\"https://x.example/p.gif\"><a href=\"https://x.example/\">link</a>",
         );
-        assert_eq!(out, "Go<a>link</a>");
+        assert_eq!(out, "Golink");
     }
 
     #[test]
@@ -917,7 +990,7 @@ mod tests {
     #[test]
     fn attributes_outside_the_allowlist_are_not_written() {
         assert_eq!(
-            sanitize(
+            sanitize_inside_svg(
                 "<rect src=\"https://x.example/\" action=\"x\" formaction=\"x\" ping=\"x\" to=\"x\" values=\"x\" data-a=\"b\" target=\"_top\" width=\"1\"/>"
             ),
             "<rect width=\"1\"/>"
@@ -946,7 +1019,7 @@ mod tests {
         ] {
             for attr in ["href", "xlink:href"] {
                 for tag in ["a", "use"] {
-                    let out = sanitize(&format!("<{tag} {attr}=\"{href}\"/>"));
+                    let out = sanitize_inside_svg(&format!("<{tag} {attr}=\"{href}\"/>"));
                     assert_eq!(out, format!("<{tag}/>"), "{tag} {attr}={href}");
                 }
             }
@@ -955,12 +1028,18 @@ mod tests {
 
     #[test]
     fn a_fragment_reference_is_written() {
-        assert_eq!(sanitize("<use href=\"#a\"/>"), "<use href=\"#a\"/>");
         assert_eq!(
-            sanitize("<use xlink:href=\"#a\"/>"),
+            sanitize_inside_svg("<use href=\"#a\"/>"),
+            "<use href=\"#a\"/>"
+        );
+        assert_eq!(
+            sanitize_inside_svg("<use xlink:href=\"#a\"/>"),
             "<use xlink:href=\"#a\"/>"
         );
-        assert_eq!(sanitize("<use href=\" #my\"/>"), "<use href=\"#my\"/>");
+        assert_eq!(
+            sanitize_inside_svg("<use href=\" #my\"/>"),
+            "<use href=\"#my\"/>"
+        );
     }
 
     #[test]
@@ -978,7 +1057,8 @@ mod tests {
             "&#X6a;avascript:window.__x=11".to_string(),
         ];
         for href in hidden {
-            let out = sanitize(&format!("<a id=\"p\" href=\"{href}\"><text>t</text></a>"));
+            let out =
+                sanitize_inside_svg(&format!("<a id=\"p\" href=\"{href}\"><text>t</text></a>"));
             assert_eq!(out, "<a id=\"p\"><text>t</text></a>", "{href}");
         }
     }
@@ -996,7 +1076,7 @@ mod tests {
             "a&amp b".to_string(),
         ];
         for value in broken {
-            let out = sanitize(&format!("<rect id=\"{value}\" width=\"1\"/>"));
+            let out = sanitize_inside_svg(&format!("<rect id=\"{value}\" width=\"1\"/>"));
             assert_eq!(out, "<rect width=\"1\"/>", "{value}");
         }
     }
@@ -1005,13 +1085,13 @@ mod tests {
     fn character_references_are_decoded_once() {
         let input = format!("<rect id=\"a&amp;lt;b &#38;#{}; &lt;\"/>", 's' as u32);
         let expected = format!("<rect id=\"a&amp;lt;b &amp;#{}; &lt;\"/>", 's' as u32);
-        assert_eq!(sanitize(&input), expected);
+        assert_eq!(sanitize_inside_svg(&input), expected);
     }
 
     #[test]
     fn a_lone_ampersand_in_a_value_is_kept() {
         assert_eq!(
-            sanitize("<rect aria-label=\"Q & A\"/>"),
+            sanitize_inside_svg("<rect aria-label=\"Q & A\"/>"),
             "<rect aria-label=\"Q &amp; A\"/>"
         );
     }
@@ -1027,7 +1107,7 @@ mod tests {
             "u\\72l(https://x.example/)",
         ] {
             for attr in ["fill", "stroke", "clip-path", "mask", "marker-end"] {
-                let out = sanitize(&format!("<path {attr}=\"{value}\"/>"));
+                let out = sanitize_inside_svg(&format!("<path {attr}=\"{value}\"/>"));
                 assert_eq!(out, "<path/>", "{attr}={value}");
             }
         }
@@ -1036,11 +1116,11 @@ mod tests {
     #[test]
     fn a_paint_value_pointing_into_the_document_is_written() {
         assert_eq!(
-            sanitize("<path fill=\"url(#g)\"/>"),
+            sanitize_inside_svg("<path fill=\"url(#g)\"/>"),
             "<path fill=\"url(#g)\"/>"
         );
         assert_eq!(
-            sanitize("<path fill=\"url( '#g' ) red\"/>"),
+            sanitize_inside_svg("<path fill=\"url( '#g' ) red\"/>"),
             "<path fill=\"url( '#g' ) red\"/>"
         );
     }
@@ -1050,9 +1130,9 @@ mod tests {
     #[test]
     fn a_style_with_allowed_properties_is_written() {
         let rect = "<rect style=\"fill: red; stroke: rgb(0, 0, 255); font-family: 'Times New Roman', serif\"/>";
-        assert_eq!(sanitize(rect), rect);
+        assert_eq!(sanitize_inside_svg(rect), rect);
         let gradient = "<rect style=\"fill:url(#g)\"/>";
-        assert_eq!(sanitize(gradient), gradient);
+        assert_eq!(sanitize_inside_svg(gradient), gradient);
     }
 
     #[test]
@@ -1072,7 +1152,7 @@ mod tests {
             "fill: red; display",
             "fill: var(--x)",
         ] {
-            let out = sanitize(&format!("<rect style=\"{style}\" width=\"10\"/>"));
+            let out = sanitize_inside_svg(&format!("<rect style=\"{style}\" width=\"10\"/>"));
             assert_eq!(out, "<rect width=\"10\"/>", "{style}");
         }
     }
