@@ -2029,7 +2029,7 @@ mod delegate_tests {
 
     #[test]
     fn test_render_tab_stop_counts_wide_characters_as_two_columns() {
-        assert_eq!(render("日\tx"), "日      x\n");
+        assert_eq!(render("\u{65e5}\tx"), "\u{65e5}      x\n");
     }
 
     #[test]
