@@ -304,7 +304,28 @@ pub(crate) fn sanitize_svg_content(input: &str) -> String {
                         pos = skip_subtree(input, pos, &lname, local);
                     }
                 } else if is_allowed_element(&lname) && (lname == "svg" || !open.is_empty()) {
-                    write_open_tag(&tag, &mut out);
+                    // `title` and `desc` are HTML integration points: the
+                    // HTML parser reads their children as HTML, where `/>`
+                    // does not close an element (`<title/>` would swallow the
+                    // rest of the page, `<a/>` would stay open). Write an
+                    // explicit end tag there.
+                    let in_integration_point = open
+                        .iter()
+                        .any(|e| matches!(e.lname.as_str(), "title" | "desc"));
+                    if tag.self_closing && in_integration_point {
+                        write_open_tag(
+                            &Tag {
+                                self_closing: false,
+                                ..tag
+                            },
+                            &mut out,
+                        );
+                        out.push_str("</");
+                        out.push_str(tag.name);
+                        out.push('>');
+                    } else {
+                        write_open_tag(&tag, &mut out);
+                    }
                     if !tag.self_closing {
                         open.push(OpenElement {
                             name: tag.name,
@@ -763,6 +784,16 @@ mod tests {
         assert_eq!(
             sanitize("<svg><rect/></svg><a class=\"x\">y</a>"),
             "<svg><rect/></svg>y"
+        );
+    }
+
+    #[test]
+    fn a_self_closing_element_inside_title_or_desc_gets_an_explicit_end_tag() {
+        // The HTML parser reads the children of `title` and `desc` as HTML,
+        // where `<title/>` opens a title that swallows the rest of the page.
+        assert_eq!(
+            sanitize("<svg><desc><title/><a/></desc></svg>"),
+            "<svg><desc><title></title><a></a></desc></svg>"
         );
     }
 
