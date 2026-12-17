@@ -185,13 +185,22 @@ fn try_format_directive(line: &str, options: &FormatOptions) -> Option<String> {
         result.push('-');
         result.push_str(sel);
     }
+    keep_trailing_backslash_literal(&mut result);
     if let Some(value) = value_opt {
-        let v = value.trim();
         result.push_str(": ");
-        result.push_str(v);
+        result.push_str(value.trim());
+        keep_trailing_backslash_literal(&mut result);
     }
     result.push('}');
     Some(result)
+}
+
+/// Appends a space when `directive` ends with `\`, so that the `:` or `}`
+/// written next is not read back as an escaped character.
+fn keep_trailing_backslash_literal(directive: &mut String) {
+    if directive.ends_with('\\') {
+        directive.push(' ');
+    }
 }
 
 /// Returns `true` if `line` is a section-closing directive.
@@ -313,6 +322,20 @@ mod tests {
     #[test]
     fn directive_spacing_added_after_colon() {
         assert_eq!(format("{title:My Song}\n", &opts()), "{title: My Song}\n");
+    }
+
+    #[test]
+    fn when_a_value_ends_with_a_backslash_the_formatted_directive_still_parses() {
+        let formatted = format("{title: a\\  }\n", &opts());
+        assert_eq!(formatted, "{title: a\\ }\n");
+        let song = crate::parse(&formatted).expect("formatted output parses");
+        assert_eq!(song.metadata.title.as_deref(), Some("a\\"));
+        assert_eq!(format(&formatted, &opts()), formatted);
+    }
+
+    #[test]
+    fn when_a_directive_name_ends_with_a_backslash_the_closing_brace_is_not_escaped() {
+        assert_eq!(format("{c\\  }\n", &opts()), "{c\\ }\n");
     }
 
     #[test]
