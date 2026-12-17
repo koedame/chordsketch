@@ -46,6 +46,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multiple of 8, so every chord after a tab sat left of its lyrics. Tabs in
   lyrics are now expanded to spaces at 8-column tab stops before the width is
   measured, so each chord stays above the lyrics it belongs to.
+- **HTML output: markup in an `{start_of_svg}` section could escape the
+  section.** An unclosed `<title>` outside an `<svg>` element hid the rest
+  of the page, and a leading `</svg>` let elements such as `<a>` become
+  part of the page. Only an `<svg>` element and what is inside it is
+  written now, every end tag closes an element written before, and
+  elements left open are closed at the end of the section.
+- **A file that starts with a UTF-8 byte order mark lost its first
+  directive.** Files saved by editors such as Windows Notepad begin with
+  U+FEFF, which made the first line a lyrics line. It is now skipped.
+- **Inline markup with many unclosed `<span ` tags took time quadratic in
+  its length** (about a minute for 200 000 of them).
+- **`chordsketch fmt` could make a directive unreadable.** A name or value
+  ending in `\` lost the space after it, so the backslash escaped the
+  closing brace. It also replaced a symbolic link with a regular file and
+  left the linked file unformatted; the file the link points to is now
+  formatted.
+- **`chordsketch` rendered nothing for piped input.** `chordsketch
+  /dev/stdin` and `chordsketch <(...)` read the input once to detect the
+  format and then found it empty. Only regular files are inspected now.
+- **`chordsketch --from ireal` truncated the `-o` file when every input
+  failed.** The file is left as it was, as the ChordPro path already did.
+- **Errors in the second and later songs of a `{new_song}` file reported
+  the wrong line**, counted from the start of the song instead of the
+  file.
+- **PDF output: an interlaced PNG was embedded scrambled.** It is now left
+  out, like the other PNG forms the renderer cannot read.
+- **MusicXML import: a `<fifths>` value near the `i32` limit overflowed.**
 
 ## [0.10.0] - 2026-12-08
 
