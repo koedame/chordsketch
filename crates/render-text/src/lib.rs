@@ -2418,8 +2418,8 @@ mod delegate_tests {
     }
 
     #[test]
-    fn test_render_lyrics_with_tab_and_newline_keeps_them() {
-        assert_eq!(render("a\tb\nc"), "a\tb\nc\n");
+    fn test_render_lyrics_with_tab_and_newline_expands_tab_and_keeps_newline() {
+        assert_eq!(render("a\tb\nc"), "a       b\nc\n");
     }
 
     #[test]
