@@ -541,10 +541,54 @@ fn char_width(c: char) -> f32 {
     0.52 // WinAnsiEncoding non-ASCII (Latin-1 Supplement, WinAnsi 0x80–0x9F)
 }
 
-/// Compute text width in points for a string at the given font size.
+#[must_use]
+fn char_width_bold(c: char) -> f32 {
+    #[rustfmt::skip]
+    const WIDTHS: [f32; 95] = [
+        0.278, 0.333, 0.474, 0.556, 0.556, 0.889, 0.722, 0.238,
+        0.333, 0.333, 0.389, 0.584, 0.278, 0.333, 0.278, 0.278,
+        0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556,
+        0.333, 0.333, 0.584, 0.584, 0.584, 0.611, 0.975,
+        0.722, 0.722, 0.722, 0.722, 0.667, 0.611, 0.778, 0.722, 0.278, 0.556,
+        0.722, 0.611, 0.833, 0.722, 0.778, 0.667, 0.778, 0.722, 0.667, 0.611,
+        0.722, 0.667, 0.944, 0.667, 0.667, 0.611,
+        0.333, 0.278, 0.333, 0.584, 0.556, 0.333,
+        0.556, 0.611, 0.556, 0.611, 0.556, 0.333, 0.611, 0.611, 0.278, 0.278,
+        0.556, 0.278, 0.889, 0.611, 0.611, 0.611, 0.611, 0.389, 0.556, 0.333,
+        0.611, 0.556, 0.778, 0.556, 0.556, 0.500,
+        0.389, 0.280, 0.389, 0.584,
+    ];
+    let code = c as u32;
+    if (32..=126).contains(&code) {
+        return WIDTHS[(code - 32) as usize];
+    }
+    if let Some(font) = cid_font_for(c, true) {
+        return font.advance(c) / 1000.0;
+    }
+    0.52
+}
+
+fn char_width_for(c: char, bold: bool) -> f32 {
+    if bold {
+        char_width_bold(c)
+    } else {
+        char_width(c)
+    }
+}
+
+#[must_use]
+fn text_width_bold(s: &str, font_size: f32, bold: bool) -> f32 {
+    s.chars().map(|c| char_width_for(c, bold) * font_size).sum()
+}
+
+#[must_use]
+fn text_width_in(s: &str, font_size: f32, font: Font) -> f32 {
+    text_width_bold(s, font_size, font.is_bold())
+}
+
 #[must_use]
 fn text_width(s: &str, font_size: f32) -> f32 {
-    s.chars().map(|c| char_width(c) * font_size).sum()
+    text_width_bold(s, font_size, false)
 }
 
 /// Table of Contents entry font size.
@@ -1271,9 +1315,9 @@ fn render_lyrics(
             doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
         }
         let text_w = text_width(&seg.text, lyrics_size);
-        let chord_w = chord_display
-            .as_ref()
-            .map_or(0.0, |name| text_width(name, chord_size) + 2.0);
+        let chord_w = chord_display.as_ref().map_or(0.0, |name| {
+            text_width_in(name, chord_size, Font::HelveticaBold) + 2.0
+        });
         x += text_w.max(chord_w);
     }
 
@@ -1348,7 +1392,7 @@ fn render_span_list(
                     (false, false) => Font::Helvetica,
                 };
                 doc.text_at_raw(text, font, font_size, x, y);
-                x += text_width(text, font_size);
+                x += text_width_in(text, font_size, font);
             }
             TextSpan::Bold(children) => {
                 x = render_span_list(children, doc, x, y, font_size, true, italic);
@@ -1829,7 +1873,7 @@ impl PdfTitleLayout {
             return;
         }
         let gap = 1.0;
-        let x0 = base_x + text_width(&self.base, self.base_font) + gap;
+        let x0 = base_x + text_width_in(&self.base, self.base_font, Font::HelveticaBold) + gap;
         // Tension column — bottom row baseline aligned with the base baseline,
         // higher degrees stacked upward (PDF y increases upward).
         let col_w = self
@@ -1837,7 +1881,7 @@ impl PdfTitleLayout {
             .iter()
             .map(|t| text_width(t, self.tension_font))
             .fold(0.0_f32, f32::max);
-        let paren_w = text_width("(", self.paren_font);
+        let paren_w = text_width_in("(", self.paren_font, Font::HelveticaBold);
         let col_x = x0 + paren_w + gap;
         for (i, t) in self.tensions.iter().enumerate() {
             let baseline = baseline_y + i as f32 * self.line_h;
@@ -3287,7 +3331,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
         }
@@ -3346,7 +3390,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
         }
@@ -3409,7 +3453,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
             ops_batch.push("0 0 0 rg".to_string()); // reset to black
@@ -5355,6 +5399,61 @@ mod inline_markup_tests {
         let content = String::from_utf8_lossy(&bytes);
         assert!(content.contains("Am"));
         assert!(content.contains("bold"));
+    }
+
+    fn td_x_of(content: &str, literal: &str) -> f32 {
+        let tj = format!("({literal}) Tj");
+        let lines: Vec<&str> = content.lines().collect();
+        let idx = lines
+            .iter()
+            .position(|l| *l == tj)
+            .unwrap_or_else(|| panic!("no `{tj}` in content stream"));
+        let td = lines[idx - 1];
+        assert!(
+            td.ends_with(" Td"),
+            "expected a Td before `{tj}`, got `{td}`"
+        );
+        td.split_whitespace().next().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn test_bold_span_advances_by_helvetica_bold_width() {
+        let song = chordsketch_chordpro::parse("<b>Wonderful</b> day").unwrap();
+        let bytes = render_song(&song);
+        let content = String::from_utf8_lossy(&bytes);
+        let left = td_x_of(&content, "Wonderful");
+        let afm: [f32; 9] = [
+            944.0, 611.0, 611.0, 611.0, 556.0, 389.0, 333.0, 611.0, 278.0,
+        ];
+        let expected = left + afm.iter().sum::<f32>() * LYRICS_SIZE / 1000.0;
+        let actual = td_x_of(&content, " day");
+        assert!(
+            (actual - expected).abs() <= 0.011,
+            "text after a bold span starts at {actual}, expected {expected} (Helvetica-Bold widths)"
+        );
+    }
+
+    #[test]
+    fn test_bold_char_width_differs_from_regular() {
+        assert!((char_width_bold('W') - 0.944).abs() < 1e-6);
+        assert!((char_width_bold('a') - 0.556).abs() < 1e-6);
+        assert!((char_width_bold('i') - 0.278).abs() < 1e-6);
+        assert!(char_width_bold('A') > char_width('A'));
+    }
+
+    #[test]
+    fn test_chord_name_width_uses_bold_metrics() {
+        let song = chordsketch_chordpro::parse("[Gsus4]a[D]b").unwrap();
+        let bytes = render_song(&song);
+        let content = String::from_utf8_lossy(&bytes);
+        let first = td_x_of(&content, "Gsus4");
+        let next = td_x_of(&content, "D");
+        let afm: [f32; 5] = [778.0, 556.0, 611.0, 556.0, 556.0];
+        let expected = first + afm.iter().sum::<f32>() * CHORD_SIZE / 1000.0 + 2.0;
+        assert!(
+            (next - expected).abs() <= 0.011,
+            "next chord starts at {next}, expected {expected} (Helvetica-Bold widths)"
+        );
     }
 
     #[test]
