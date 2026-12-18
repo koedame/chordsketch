@@ -117,11 +117,28 @@ impl Backend {
 /// unit-tested independently of the LSP transport.
 #[must_use]
 pub fn diagnostics_for(text: &str, encoding: PositionEncoding) -> Vec<Diagnostic> {
-    parse_multi_lenient(text)
+    parse_multi_lenient(&normalize_bare_cr(text))
         .all_errors()
         .into_iter()
         .map(|e| parse_error_to_diagnostic(e, text, encoding))
         .collect()
+}
+
+fn normalize_bare_cr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() != Some(&'\n') {
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn document_line(text: &str, line: u32) -> String {
+    crate::encoding::nth_line(text, line as usize).to_owned()
 }
 
 #[tower_lsp::async_trait]
@@ -223,7 +240,7 @@ impl LanguageServer for Backend {
             let Some(text) = docs.get(uri) else {
                 return Ok(None);
             };
-            text.lines().nth(pos.line as usize).unwrap_or("").to_owned()
+            document_line(text, pos.line)
         };
 
         // `pos.character` is in the negotiated encoding's units; convert it
@@ -257,7 +274,7 @@ impl LanguageServer for Backend {
             let Some(text) = docs.get(uri) else {
                 return Ok(None);
             };
-            text.lines().nth(pos.line as usize).unwrap_or("").to_owned()
+            document_line(text, pos.line)
         };
 
         // `pos.character` is in the negotiated encoding's units; convert to a
@@ -412,6 +429,43 @@ mod tests {
         // Parser positions are 1-based; LSP Range is 0-based.
         // The chord starts on line 2 (1-based) → line 1 (0-based).
         assert_eq!(diags[0].range.start.line, 1);
+    }
+
+    #[test]
+    fn diagnostics_for_cr_only_unclosed_chord_points_at_third_line() {
+        let text = "{title: A}\r{key: G}\r[C Hello";
+        let diags = diagnostics_for(text, PositionEncoding::Utf16);
+        assert!(
+            !diags.is_empty(),
+            "expected a diagnostic for unclosed chord"
+        );
+        assert_eq!(diags[0].range.start.line, 2);
+    }
+
+    #[test]
+    fn document_line_cr_only_returns_same_line_as_diagnostics() {
+        let text = "{title: A}\r{key: G}\r[C Hello";
+        assert_eq!(document_line(text, 2), "[C Hello");
+        assert_eq!(document_line(text, 0), "{title: A}");
+    }
+
+    #[test]
+    fn document_line_crlf_and_lf_unchanged() {
+        let text = "a\r\nb\nc";
+        assert_eq!(document_line(text, 0), "a");
+        assert_eq!(document_line(text, 1), "b");
+        assert_eq!(document_line(text, 2), "c");
+    }
+
+    #[test]
+    fn diagnostics_for_crlf_positions_unchanged() {
+        let text = "{title: A}\r\n{key: G}\r\n[C Hello";
+        let diags = diagnostics_for(text, PositionEncoding::Utf16);
+        assert!(
+            !diags.is_empty(),
+            "expected a diagnostic for unclosed chord"
+        );
+        assert_eq!(diags[0].range.start.line, 2);
     }
 
     #[test]

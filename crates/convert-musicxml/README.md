@@ -54,6 +54,16 @@ assert_eq!(reimported.metadata.title.as_deref(), Some("My Song"));
 - Staff notation (pitches, durations, articulations) is discarded on import
 - Chord diagrams, PDF layout settings, and inline markup are not exported
 
+## Input limits
+
+`from_musicxml` rejects a document with an error, rather than truncating it, when it exceeds any of:
+
+| Limit | Value | Why |
+|-------|-------|-----|
+| Input size | 50 MiB | Bounds the work done on adversarial input |
+| Element count | 2,000,000 | Every element becomes an in-memory node (about 150 bytes), so a 50 MiB file of `<a/>` would otherwise need about 2 GB. Real scores average 15–25 bytes per element, so the limit covers scores of 30–40 MiB, and caps the tree at roughly 300 MB |
+| Nesting depth | 200 | Prevents stack overflow; real files are under 20 levels deep |
+
 ## Links
 
 - [ChordSketch repository](https://github.com/koedame/chordsketch)

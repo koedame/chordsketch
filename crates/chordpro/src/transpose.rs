@@ -1581,4 +1581,22 @@ mod tests {
         assert_eq!(chord_seg.chord.as_ref().unwrap().name, "Bm");
         assert_eq!(chord_seg.source_column, Some(6));
     }
+
+    #[test]
+    fn transpose_unicode_flat_root_up_1_gives_d() {
+        let out = transpose_chord(&Chord::new("D\u{266D}"), 1);
+        assert_eq!(out.name, "D");
+    }
+
+    #[test]
+    fn transpose_unicode_sharp_minor_up_1_gives_dm() {
+        let out = transpose_chord(&Chord::new("C\u{266F}m"), 1);
+        assert_eq!(out.name, "Dm");
+    }
+
+    #[test]
+    fn transpose_unicode_flat_slash_chord_up_1_gives_e_over_g_sharp() {
+        let out = transpose_chord(&Chord::new("E\u{266D}/G"), 1);
+        assert_eq!(out.name, "E/G#");
+    }
 }

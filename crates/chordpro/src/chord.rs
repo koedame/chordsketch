@@ -980,9 +980,13 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
 
     // --- Root accidental ---
     let root_accidental = match chars.peek() {
-        Some('#') => {
+        Some('#' | '\u{266F}') => {
             chars.next();
             Some(Accidental::Sharp)
+        }
+        Some('\u{266D}') => {
+            chars.next();
+            Some(Accidental::Flat)
         }
         Some('b') => {
             // Distinguish 'b' as flat from 'b' starting a quality/extension.
@@ -1042,8 +1046,8 @@ pub(crate) fn parse_note_with_accidental(s: &str) -> Option<(Note, Option<Accide
     let mut chars = s.chars();
     let note = Note::from_char(chars.next()?)?;
     let accidental = match chars.next() {
-        Some('#') => Some(Accidental::Sharp),
-        Some('b') => Some(Accidental::Flat),
+        Some('#' | '\u{266F}') => Some(Accidental::Sharp),
+        Some('b' | '\u{266D}') => Some(Accidental::Flat),
         Some(_) => return None, // unexpected character after note
         None => None,
     };
@@ -2805,5 +2809,26 @@ mod tests {
         let s13 = suggest_canonical_chord("Cmmaj13").unwrap();
         assert_eq!(s13.canonical, "CmMaj7(9,11,13)");
         assert_eq!(s13.alternative.as_deref(), Some("CmMaj7(13)"));
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_flat_root_as_accidental() {
+        let d = pd("D\u{266D}");
+        assert_eq!(d.root, Note::D);
+        assert_eq!(d.root_accidental, Some(Accidental::Flat));
+        assert_eq!(d.extension, None);
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_sharp_bass_as_accidental() {
+        let d = pd("C/G\u{266F}");
+        assert_eq!(d.bass_note, Some((Note::G, Some(Accidental::Sharp))));
+    }
+
+    #[test]
+    fn parse_chord_keeps_unicode_flat_tension_in_extension() {
+        let d = pd("C7\u{266D}9");
+        assert_eq!(d.root_accidental, None);
+        assert_eq!(d.extension.as_deref(), Some("7\u{266D}9"));
     }
 }

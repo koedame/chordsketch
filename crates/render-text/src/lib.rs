@@ -389,9 +389,21 @@ fn render_song_impl(
         return String::new();
     }
 
-    let mut result = output.join("\n");
+    let mut result = replace_terminal_control_chars(&output.join("\n"));
     result.push('\n');
     result
+}
+
+fn replace_terminal_control_chars(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\t' && c != '\n' {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Render multiple [`Song`]s to plain text, separated by a blank line.
@@ -466,7 +478,7 @@ pub fn render(input: &str) -> String {
             "Parse error at line {} column {}: {}\n",
             e.line(),
             e.column(),
-            e.message
+            replace_terminal_control_chars(&e.message)
         ),
     }
 }
@@ -527,8 +539,9 @@ fn render_lyrics(
             Some(chord) => unicode_accidentals(chord.display_name()),
             None => String::new(),
         };
+        let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = &segment.text;
+        let text = &replace_terminal_control_chars(&segment.text);
 
         let chord_len = UnicodeWidthStr::width(chord_name);
         let text_len = UnicodeWidthStr::width(text.as_str());
@@ -2305,5 +2318,80 @@ mod delegate_tests {
         // "cafe\u{0301} " = 5 display columns (4 + 0 + 1), "Em" = 2 → pad chord by 3
         // Matches composed form: "[Em]café [D]résumé" → "Em   D"
         assert_eq!(output, "Em   D\ncafe\u{0301} world\n");
+    }
+
+    fn assert_no_terminal_controls(output: &str) {
+        let leaked: Vec<char> = output
+            .chars()
+            .filter(|c| c.is_control() && *c != '\t' && *c != '\n')
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "control characters leaked: {leaked:?} in {output:?}"
+        );
+    }
+
+    #[test]
+    fn test_render_title_with_osc_title_sequence_replaces_escape_and_bel() {
+        let output = render("{title: T\u{1b}]0;pwn\u{7}}");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "T\u{FFFD}]0;pwn\u{FFFD}\n");
+    }
+
+    #[test]
+    fn test_render_comment_with_osc52_clipboard_write_replaces_escape_and_bel() {
+        let output = render("{comment: \u{1b}]52;c;AAAA\u{7}x}");
+        assert_no_terminal_controls(&output);
+        assert!(output.contains("\u{FFFD}]52;c;AAAA\u{FFFD}x"), "{output:?}");
+    }
+
+    #[test]
+    fn test_render_lyrics_with_reset_escape_and_c1_csi_replaces_both() {
+        let output = render("before\u{1b}c middle\u{9b}2J after");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "before\u{FFFD}c middle\u{FFFD}2J after\n");
+    }
+
+    #[test]
+    fn test_render_chords_over_lyrics_with_controls_keeps_columns_aligned() {
+        let output = render("[C]a\u{1b}b[D]x");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "C  D\na\u{FFFD}bx\n");
+    }
+
+    #[test]
+    fn test_render_chord_name_with_control_replaces_it() {
+        let output = render("[C\u{1b}c]word");
+        assert_no_terminal_controls(&output);
+    }
+
+    #[test]
+    fn test_render_lyrics_with_tab_and_newline_keeps_them() {
+        assert_eq!(render("a\tb\nc"), "a\tb\nc\n");
+    }
+
+    #[test]
+    fn test_render_songs_with_controls_in_each_song_replaces_them() {
+        let songs = vec![
+            chordsketch_chordpro::parse("{title: A\u{7}}").unwrap(),
+            chordsketch_chordpro::parse("{title: B\u{9b}}").unwrap(),
+        ];
+        let output = render_songs(&songs);
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "A\u{FFFD}\n\nB\u{FFFD}\n");
+    }
+
+    #[test]
+    fn test_render_all_c0_c1_and_del_except_tab_and_newline_are_replaced() {
+        let controls: String = ('\u{0}'..='\u{1f}')
+            .chain('\u{7f}'..='\u{9f}')
+            .filter(|c| *c != '\t' && *c != '\n')
+            .collect();
+        let output = render(&format!("x{controls}y"));
+        assert_no_terminal_controls(&output);
+        assert_eq!(
+            output.chars().filter(|c| *c == '\u{FFFD}').count(),
+            controls.chars().count()
+        );
     }
 }
