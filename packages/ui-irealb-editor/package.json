@@ -26,7 +26,7 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@chordsketch/wasm": "^0.10.0"
+    "@chordsketch/wasm": "^0.11.0"
   },
   "peerDependenciesMeta": {
     "@chordsketch/wasm": {

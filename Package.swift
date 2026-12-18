@@ -17,8 +17,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "chordsketchFFI",
-            url: "https://github.com/koedame/chordsketch/releases/download/v0.10.0/chordsketch-xcframework.zip",
-            checksum: "d8abf19a64b60af16d02b75db0c99bdb1bbd532a95d68f49728832b48f71ca76"
+            url: "https://github.com/koedame/chordsketch/releases/download/v0.11.0/chordsketch-xcframework.zip",
+            checksum: "ff13d12c7541afe401d8fa9be8a952ff03b5a184608c57b763f062ee1715e22d"
         ),
         .target(
             name: "ChordSketch",
