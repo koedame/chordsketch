@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   splitter that ignores a bare CR, so they pointed at different lines than
   the diagnostics. All three now count lines the same way; columns are
   unchanged.
+- **Text output: chords drifted away from lyrics that contain a tab.** A
+  tab was measured as zero columns, but a terminal advances it to the next
+  multiple of 8, so every chord after a tab sat left of its lyrics. Tabs in
+  lyrics are now expanded to spaces at 8-column tab stops before the width is
+  measured, so each chord stays above the lyrics it belongs to.
 
 ### Security
 
