@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sharp, so it transposes like `Db`, `C#m` and `Eb/G`. Previously the symbol was
   kept as an extension and the result was a malformed name such as `D#♭`.
   Tensions like the `♭9` in `C7♭9` are unchanged.
+- **Text output: chords drifted away from lyrics that contain a tab.** A
+  tab was measured as zero columns, but a terminal advances it to the next
+  multiple of 8, so every chord after a tab sat left of its lyrics. Tabs in
+  lyrics are now expanded to spaces at 8-column tab stops before the width is
+  measured, so each chord stays above the lyrics it belongs to.
 
 ## [0.10.0] - 2026-12-08
 
