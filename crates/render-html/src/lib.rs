@@ -4866,7 +4866,7 @@ mod delegate_tests {
     fn test_sanitize_svg_strips_namespaced_script() {
         // A namespace prefix must not hide an element from the check:
         // elements are matched on their local name.
-        let svg = "<svg:script>alert(1)</svg:script><circle r=\"5\"/>";
+        let svg = "<svg><svg:script>alert(1)</svg:script><circle r=\"5\"/></svg>";
         let sanitized = sanitize_svg_content(svg);
         assert!(
             !sanitized.to_ascii_lowercase().contains("script"),

@@ -1642,3 +1642,55 @@ fn pdf_does_not_embed_an_image_reached_through_a_parent_directory() {
     std::fs::create_dir(&inner).unwrap();
     assert!(!pdf_embeds_an_image(&inner, "{image: src=../secret.jpg}\n"));
 }
+
+#[cfg(unix)]
+#[test]
+fn when_chordpro_is_piped_through_dev_stdin_it_is_rendered() {
+    Command::cargo_bin("chordsketch")
+        .unwrap()
+        .arg("/dev/stdin")
+        .write_stdin("{title: Piped}\n[C]hello\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("hello"));
+}
+
+#[test]
+fn when_every_ireal_input_fails_the_output_file_is_left_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    std::fs::write(&out, "KEEP").unwrap();
+    Command::cargo_bin("chordsketch")
+        .unwrap()
+        .args(["--from", "ireal", "irealb://garbage", "-o"])
+        .arg(&out)
+        .assert()
+        .code(65);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "KEEP");
+}
+
+#[cfg(unix)]
+#[test]
+fn when_fmt_is_given_a_symlink_the_target_is_formatted_and_the_link_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.cho");
+    let link = dir.path().join("link.cho");
+    std::fs::write(&real, "{soc}\n").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    Command::cargo_bin("chordsketch")
+        .unwrap()
+        .arg("fmt")
+        .arg(&link)
+        .assert()
+        .success();
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&real).unwrap(),
+        "{start_of_chorus}\n"
+    );
+}

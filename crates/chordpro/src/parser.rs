@@ -1234,14 +1234,32 @@ fn is_new_song_line(trimmed: &str) -> bool {
     name == "new_song" || name == "ns"
 }
 
+/// The text of one song in a multi-song input.
+#[derive(Debug, PartialEq)]
+struct SongSegment<'a> {
+    text: &'a str,
+    /// The 1-based line of the input on which `text` starts, counted the way
+    /// [`Lexer`] counts lines.
+    first_line: usize,
+}
+
+impl SongSegment<'_> {
+    fn tokenize(&self) -> Vec<Token> {
+        Lexer::new(self.text)
+            .starting_at_line(self.first_line)
+            .tokenize()
+    }
+}
+
 /// Splits input text at `{new_song}` / `{ns}` directive boundaries.
 ///
-/// Returns a vector of string slices, where each element is the text of one
-/// song. If the input contains no `{new_song}` directives, returns a
-/// single-element vector containing the entire input.
-fn split_at_new_song(input: &str) -> Vec<&str> {
+/// Returns one segment per song. If the input contains no `{new_song}`
+/// directives, returns a single segment containing the entire input.
+fn split_at_new_song(input: &str) -> Vec<SongSegment<'_>> {
     let mut segments = Vec::new();
     let mut seg_start = 0;
+    let mut seg_first_line = 1;
+    let mut line_number = 1;
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut pos = 0;
@@ -1266,16 +1284,26 @@ fn split_at_new_song(input: &str) -> Vec<&str> {
             pos
         };
         pos = after_newline;
+        if input[line_end..after_newline].ends_with('\n') {
+            line_number += 1;
+        }
 
         let line = &input[line_start..line_end];
         let trimmed = line.trim();
         if is_new_song_line(trimmed) {
-            segments.push(&input[seg_start..line_start]);
+            segments.push(SongSegment {
+                text: &input[seg_start..line_start],
+                first_line: seg_first_line,
+            });
             seg_start = after_newline;
+            seg_first_line = line_number;
         }
     }
 
-    segments.push(&input[seg_start..]);
+    segments.push(SongSegment {
+        text: &input[seg_start..],
+        first_line: seg_first_line,
+    });
     segments
 }
 
@@ -1339,8 +1367,7 @@ pub fn parse_multi_with_options(
     let mut songs = Vec::with_capacity(segments.len());
 
     for segment in segments {
-        let tokens = Lexer::new(segment).tokenize();
-        let song = Parser::new(tokens).parse()?;
+        let song = Parser::new(segment.tokenize()).parse()?;
         songs.push(song);
     }
 
@@ -1397,10 +1424,7 @@ pub fn parse_multi_lenient_with_options(input: &str, options: &ParseOptions) -> 
     let segments = split_at_new_song(input);
     let results: Vec<ParseResult> = segments
         .into_iter()
-        .map(|segment| {
-            let tokens = Lexer::new(segment).tokenize();
-            Parser::new(tokens).parse_lenient_limited(options.max_errors)
-        })
+        .map(|segment| Parser::new(segment.tokenize()).parse_lenient_limited(options.max_errors))
         .collect();
 
     MultiParseResult { results }
@@ -4180,8 +4204,8 @@ mod delegate_tests {
         let input = "{title: A}\r{new_song}\r{title: B}";
         let segments = split_at_new_song(input);
         assert_eq!(segments.len(), 2);
-        assert!(segments[0].contains("title: A"));
-        assert!(segments[1].contains("title: B"));
+        assert!(segments[0].text.contains("title: A"));
+        assert!(segments[1].text.contains("title: B"));
     }
 
     #[test]
@@ -4599,20 +4623,42 @@ mod survivor_tests {
         assert!(is_new_song_line("{ New_Song : tag }"));
     }
 
+    fn segment_texts(input: &str) -> Vec<&str> {
+        split_at_new_song(input).iter().map(|s| s.text).collect()
+    }
+
     #[test]
     fn split_at_new_song_keeps_crlf_line_endings_with_their_line() {
-        assert_eq!(split_at_new_song("a\r\n{ns}\r\nb"), vec!["a\r\n", "b"]);
+        assert_eq!(segment_texts("a\r\n{ns}\r\nb"), vec!["a\r\n", "b"]);
     }
 
     #[test]
     fn split_at_new_song_handles_bare_cr_line_endings() {
-        assert_eq!(split_at_new_song("a\r{ns}\rb"), vec!["a\r", "b"]);
+        assert_eq!(segment_texts("a\r{ns}\rb"), vec!["a\r", "b"]);
     }
 
     #[test]
     fn split_at_new_song_handles_a_trailing_bare_cr() {
-        assert_eq!(split_at_new_song("a\r"), vec!["a\r"]);
-        assert_eq!(split_at_new_song("a\r{ns}\r"), vec!["a\r", ""]);
+        assert_eq!(segment_texts("a\r"), vec!["a\r"]);
+        assert_eq!(segment_texts("a\r{ns}\r"), vec!["a\r", ""]);
+    }
+
+    #[test]
+    fn when_a_later_song_has_an_error_its_line_is_counted_from_the_start_of_the_input() {
+        let input = "{title: A}\n[C]a\n{ns}\n{title: B}\n\n{title: bad";
+        let error = parse_multi(input).unwrap_err();
+        assert_eq!(error.span.start.line, 6);
+        let lenient = parse_multi_lenient(input);
+        assert_eq!(lenient.results[1].errors[0].span.start.line, 6);
+    }
+
+    #[test]
+    fn split_at_new_song_counts_lines_as_the_lexer_does() {
+        let lines: Vec<usize> = split_at_new_song("a\r\n{ns}\nb\r{ns}\rc")
+            .iter()
+            .map(|s| s.first_line)
+            .collect();
+        assert_eq!(lines, vec![1, 3, 3]);
     }
 
     // -- Metadata directives -------------------------------------------------
