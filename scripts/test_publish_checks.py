@@ -1223,6 +1223,13 @@ class FlathubTest(unittest.TestCase):
         self.assertEqual(report[0], "flatpak-builder: 122 s from its first line to its last")
         self.assertEqual([row.strip() for row in report[1:]], ["120 s after: Compiling a"])
 
+    def test_a_build_file_with_a_redrawn_progress_meter_is_read_as_one_stamped_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build.txt"
+            path.write_bytes(b"1796872600 Downloading\n1796872601   0  1M\r 50  1M\r100  1M\n1796872602 Compiling a\n1796872722 Committing stage build\n")
+            report = checks.flatpak_slow_steps(checks.read_flatpak_build_output(path)).split("\n")
+        self.assertEqual([row.strip() for row in report[1:]], ["120 s after: Compiling a"])
+
     def test_a_build_without_stamped_lines_says_it_printed_nothing(self):
         self.assertEqual(checks.flatpak_slow_steps(""), "flatpak-builder printed nothing")
 
