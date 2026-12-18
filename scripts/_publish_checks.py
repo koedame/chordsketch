@@ -43,6 +43,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -1235,6 +1236,9 @@ KOTLIN_DIR = "packages/kotlin"
 MAVEN_GROUP, MAVEN_ARTIFACT = "me.koeda", "chordsketch"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
 MAVEN_DEPENDENCY_MAX = 50 * MIB
+MAVEN_FETCH_ATTEMPTS = GRADLE_ATTEMPTS
+MAVEN_FETCH_WAIT = GRADLE_RETRY_WAIT
+MAVEN_FETCH_RETRY_AFTER_MAX = 120
 # JNA loads bundled libraries from `<os>-<arch>/` on the classpath
 # (https://java-native-access.github.io/jna/5.17.0/javadoc/com/sun/jna/NativeLibrary.html).
 JAR_NATIVE_LIBRARIES = (
@@ -1295,6 +1299,37 @@ def pom_runtime_dependencies(pom: bytes) -> list[tuple[str, str, str]]:
     return found  # type: ignore[return-value]
 
 
+def fetch_maven_file(
+    url: str,
+    limit: int,
+    attempts: int = MAVEN_FETCH_ATTEMPTS,
+    wait: float = MAVEN_FETCH_WAIT,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bytes:
+    """Download at most `limit + 1` bytes of `url`, asking again after a wait when Maven Central refuses for now.
+
+    A 429, a 5xx answer, a timeout and a dropped connection are asked for again, each wait longer
+    than the one before and never shorter than the `Retry-After` the answer names. Maven Central's limit
+    on a runner's shared address lasts minutes, so the waits add up to the 5 minutes Gradle is given. Any other answer
+    (a 404 above all: the file is not there) is raised at once, as is the last failure.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read(limit + 1)
+        except OSError as exc:
+            refused_for_now = not isinstance(exc, urllib.error.HTTPError) or exc.code == 429 or exc.code >= 500
+            if not refused_for_now or attempt == attempts:
+                raise
+            pause = wait * attempt
+            retry_after = exc.headers.get("Retry-After", "") if isinstance(exc, urllib.error.HTTPError) and exc.headers else ""
+            if retry_after.isdigit():
+                pause = max(pause, min(int(retry_after), MAVEN_FETCH_RETRY_AFTER_MAX))
+            print(f"Maven Central did not serve {url} ({exc}; attempt {attempt} of {attempts}); trying again in {pause:g}s", flush=True)
+            sleep(pause)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 def maven_repository_problems(repository: Path, version: str, runner: Runner = run) -> list[str]:
     """Check what `publishToMavenLocal` wrote, the artifact set the Central Portal receives."""
     directory = repository / MAVEN_GROUP.replace(".", "/") / MAVEN_ARTIFACT / version
@@ -1328,14 +1363,13 @@ def maven_repository_problems(repository: Path, version: str, runner: Runner = r
             target = Path(scratch) / f"{artifact}-{dependency_version}.jar"
             url = f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{dependency_version}/{artifact}-{dependency_version}.jar"
             try:
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    # A runtime dependency jar is a few hundred KiB; cap the
-                    # read well above that instead of buffering an
-                    # unbounded response in memory.
-                    data = response.read(MAVEN_DEPENDENCY_MAX + 1)
-                    if len(data) > MAVEN_DEPENDENCY_MAX:
-                        return problems + [f"{group}:{artifact}:{dependency_version} is over {MAVEN_DEPENDENCY_MAX // MIB} MiB, more than a runtime dependency should be"]
-                    target.write_bytes(data)
+                # A runtime dependency jar is a few hundred KiB; cap the
+                # read well above that instead of buffering an
+                # unbounded response in memory.
+                data = fetch_maven_file(url, MAVEN_DEPENDENCY_MAX)
+                if len(data) > MAVEN_DEPENDENCY_MAX:
+                    return problems + [f"{group}:{artifact}:{dependency_version} is over {MAVEN_DEPENDENCY_MAX // MIB} MiB, more than a runtime dependency should be"]
+                target.write_bytes(data)
             except OSError as exc:
                 return problems + [f"{base}.pom depends on {group}:{artifact}:{dependency_version}, which Maven Central does not serve ({exc})"]
             classpath.append(str(target))
