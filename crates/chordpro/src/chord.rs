@@ -1005,7 +1005,7 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
     let rest: String = chars.collect();
 
     // --- Split off bass note (slash chord) ---
-    let (quality_ext_str, bass_str) = if let Some(slash_pos) = rest.find('/') {
+    let (quality_ext_str, bass_str) = if let Some(slash_pos) = find_bass_slash(&rest) {
         let (before, after) = rest.split_at(slash_pos);
         // `after` starts with '/', skip it.
         (before, Some(&after[1..]))
@@ -1036,6 +1036,22 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
         quality,
         extension,
         bass_note,
+    })
+}
+
+/// Returns the byte index of the `/` that separates a chord body from its bass
+/// note, or `None` when there is no bass note.
+///
+/// A `/` that sits between two ASCII digits belongs to the extension (`6/9`,
+/// `7/9`), not to the bass note, so it is skipped. The bass separator is the
+/// first `/` that does not match that pattern.
+fn find_bass_slash(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    bytes.iter().enumerate().find_map(|(i, &b)| {
+        let in_extension = i > 0
+            && bytes[i - 1].is_ascii_digit()
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+        (b == b'/' && !in_extension).then_some(i)
     })
 }
 
@@ -1192,7 +1208,7 @@ fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {
     // Root letter is one ASCII byte; the accidental (`#` / `b`) is one more.
     let root_prefix_len = 1 + usize::from(detail.root_accidental.is_some());
     let (root_prefix, rest) = name.split_at(root_prefix_len);
-    let (body, bass_suffix) = match rest.find('/') {
+    let (body, bass_suffix) = match find_bass_slash(rest) {
         Some(slash) => (&rest[..slash], &rest[slash..]),
         None => (rest, ""),
     };
@@ -2830,5 +2846,40 @@ mod tests {
         let d = pd("C7\u{266D}9");
         assert_eq!(d.root_accidental, None);
         assert_eq!(d.extension.as_deref(), Some("7\u{266D}9"));
+    }
+
+    #[test]
+    fn parse_chord_six_slash_nine_reads_as_extension() {
+        let d = pd("C6/9");
+        assert_eq!(d.quality, ChordQuality::Major);
+        assert_eq!(d.extension.as_deref(), Some("6/9"));
+        assert_eq!(d.bass_note, None);
+    }
+
+    #[test]
+    fn parse_chord_minor_six_slash_nine_reads_as_extension() {
+        let d = pd("Cm6/9");
+        assert_eq!(d.quality, ChordQuality::Minor);
+        assert_eq!(d.extension.as_deref(), Some("6/9"));
+        assert_eq!(d.bass_note, None);
+    }
+
+    #[test]
+    fn parse_chord_six_slash_nine_with_bass_keeps_bass() {
+        let d = pd("C6/9/E");
+        assert_eq!(d.extension.as_deref(), Some("6/9"));
+        assert_eq!(d.bass_note, Some((Note::E, None)));
+    }
+
+    #[test]
+    fn parse_chord_letter_after_slash_stays_bass() {
+        let d = pd("G/B");
+        assert_eq!(d.extension, None);
+        assert_eq!(d.bass_note, Some((Note::B, None)));
+    }
+
+    #[test]
+    fn parse_chord_slash_before_digit_without_leading_digit_stays_invalid() {
+        assert_eq!(parse_chord("C/9"), None);
     }
 }
