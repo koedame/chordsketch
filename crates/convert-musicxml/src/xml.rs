@@ -99,20 +99,7 @@ const MAX_DEPTH: usize = 200;
 /// is well below `i32::MAX` (≈ 2 GiB).
 pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
-/// Maximum number of XML elements accepted in one document (2 000 000).
-///
-/// [`MAX_INPUT_BYTES`] bounds the input, but not what the parser builds from
-/// it: every element becomes an [`Element`] (a few owned allocations, roughly
-/// 150 bytes), so a 50 MiB document made of `<a/>` — 4 bytes per element —
-/// would expand to over 12 million elements and about 2 GB of memory, 40 times
-/// the input. That is enough to abort a WebAssembly build or a small machine.
-///
-/// Real MusicXML averages 15–25 bytes per element (a `<note>` with its pitch,
-/// duration and type is about eight elements in 150 bytes), so 2 million
-/// elements covers real scores of 30–40 MiB, far beyond the 10 MiB a score
-/// normally takes, while capping the tree at roughly 300 MB. Documents over
-/// the limit are rejected with an error instead of being truncated.
-pub const MAX_ELEMENTS: usize = 2_000_000;
+pub const MAX_NODES: usize = 2_000_000;
 
 /// Parse an XML string into an element tree.
 ///
@@ -124,13 +111,11 @@ pub const MAX_ELEMENTS: usize = 2_000_000;
 /// - The input exceeds [`MAX_INPUT_BYTES`] (50 MiB)
 /// - The XML is malformed
 /// - The element nesting depth exceeds [`MAX_DEPTH`]
-/// - The document has more than [`MAX_ELEMENTS`] elements
 pub(crate) fn parse(xml: &str) -> Result<Element, String> {
-    parse_with_max_elements(xml, MAX_ELEMENTS)
+    parse_with_max_nodes(xml, MAX_NODES)
 }
 
-/// [`parse`] with an explicit element-count limit (lets tests use a small one).
-fn parse_with_max_elements(xml: &str, max_elements: usize) -> Result<Element, String> {
+fn parse_with_max_nodes(xml: &str, max_nodes: usize) -> Result<Element, String> {
     if xml.len() > MAX_INPUT_BYTES {
         return Err(format!(
             "MusicXML input too large: {} bytes (limit is {} bytes)",
@@ -141,8 +126,8 @@ fn parse_with_max_elements(xml: &str, max_elements: usize) -> Result<Element, St
     let mut p = Parser {
         src: xml.as_bytes(),
         pos: 0,
-        elements: 0,
-        max_elements,
+        nodes: 0,
+        max_nodes,
     };
     p.skip_bom();
     p.skip_prolog()?;
@@ -153,14 +138,23 @@ fn parse_with_max_elements(xml: &str, max_elements: usize) -> Result<Element, St
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
-    /// Number of elements started so far.
-    elements: usize,
-    /// Upper bound for `elements`; see [`MAX_ELEMENTS`].
-    max_elements: usize,
+    nodes: usize,
+    max_nodes: usize,
 }
 
 impl<'a> Parser<'a> {
     // --- helpers -----------------------------------------------------------
+
+    fn count_node(&mut self) -> Result<(), String> {
+        self.nodes += 1;
+        if self.nodes > self.max_nodes {
+            return Err(format!(
+                "XML node count limit of {} (elements and attributes) exceeded",
+                self.max_nodes
+            ));
+        }
+        Ok(())
+    }
 
     fn remaining(&self) -> usize {
         self.src.len().saturating_sub(self.pos)
@@ -307,21 +301,13 @@ impl<'a> Parser<'a> {
     /// Parse an element: `<name attrs> children </name>` or `<name attrs/>`.
     ///
     /// `depth` is the current nesting level (0 for the root element).
-    /// Returns an error if `depth` reaches [`MAX_DEPTH`] or the element count
-    /// exceeds `max_elements`.
     fn parse_element(&mut self, depth: usize) -> Result<Element, String> {
         if depth >= MAX_DEPTH {
             return Err(format!("XML nesting depth limit of {} exceeded", MAX_DEPTH));
         }
         self.skip_whitespace_and_comments()?;
         if self.peek() == Some(b'<') {
-            self.elements += 1;
-            if self.elements > self.max_elements {
-                return Err(format!(
-                    "XML element count limit of {} exceeded",
-                    self.max_elements
-                ));
-            }
+            self.count_node()?;
         }
 
         // Consume `<`
@@ -404,6 +390,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 continue;
             }
+            self.count_node()?;
             let raw_aname = self.slice_str(aname_start, self.pos).to_string();
             let aname = local_name(&raw_aname).to_string();
 
@@ -942,42 +929,61 @@ mod tests {
         );
     }
 
-    /// `<r>` followed by `n` self-closing children (`n + 1` elements).
     fn flat_doc(n: usize) -> String {
         format!("<r>{}</r>", "<a/>".repeat(n))
     }
 
     #[test]
-    fn parse_element_count_over_limit_is_rejected() {
-        let err = parse_with_max_elements(&flat_doc(10), 10).unwrap_err();
+    fn parse_node_count_over_limit_is_rejected() {
+        let err = parse_with_max_nodes(&flat_doc(10), 10).unwrap_err();
         assert!(
-            err.contains("element count limit of 10"),
-            "error should name the element count limit: {err}"
+            err.contains("node count limit of 10"),
+            "error should name the node count limit: {err}"
         );
     }
 
     #[test]
-    fn parse_element_count_at_limit_is_accepted() {
-        // 1 root + 9 children = 10 elements.
-        let root = parse_with_max_elements(&flat_doc(9), 10).unwrap();
+    fn parse_node_count_at_limit_is_accepted() {
+        let root = parse_with_max_nodes(&flat_doc(9), 10).unwrap();
         assert_eq!(root.children.len(), 9);
     }
 
     #[test]
-    fn parse_element_count_counts_nested_and_non_self_closing_elements() {
-        let doc = "<r><a><b>x</b></a><c/></r>"; // r, a, b, c
-        assert!(parse_with_max_elements(doc, 4).is_ok());
-        assert!(parse_with_max_elements(doc, 3).is_err());
+    fn parse_node_count_counts_nested_and_non_self_closing_elements() {
+        let doc = "<r><a><b>x</b></a><c/></r>";
+        assert!(parse_with_max_nodes(doc, 4).is_ok());
+        assert!(parse_with_max_nodes(doc, 3).is_err());
     }
 
     #[test]
-    fn parse_default_limit_rejects_wide_document_over_max_elements() {
-        // 4 bytes per element: 8 MB, far below MAX_INPUT_BYTES, but one
-        // element more than MAX_ELEMENTS.
-        let err = parse(&flat_doc(MAX_ELEMENTS)).unwrap_err();
+    fn parse_node_count_counts_attributes_with_and_without_values() {
+        let doc = r#"<r a="1" b><c d='2'/></r>"#;
+        let root = parse_with_max_nodes(doc, 5).unwrap();
+        assert_eq!(root.attrs.len(), 2);
+        assert_eq!(
+            root.children[0].attrs.get("d").map(String::as_str),
+            Some("2")
+        );
+        let err = parse_with_max_nodes(doc, 4).unwrap_err();
+        assert!(err.contains("node count limit of 4"), "{err}");
+    }
+
+    #[test]
+    fn parse_default_limit_rejects_wide_document_over_max_nodes() {
+        let err = parse(&flat_doc(MAX_NODES)).unwrap_err();
         assert!(
-            err.contains("element count limit"),
-            "error should name the element count limit: {err}"
+            err.contains("node count limit"),
+            "error should name the node count limit: {err}"
+        );
+    }
+
+    #[test]
+    fn parse_default_limit_rejects_one_element_with_more_attributes_than_max_nodes() {
+        let attrs: String = (0..MAX_NODES).map(|i| format!(" a{i:x}")).collect();
+        let err = parse(&format!("<r{attrs}/>")).unwrap_err();
+        assert!(
+            err.contains("node count limit"),
+            "error should name the node count limit: {err}"
         );
     }
 
@@ -994,8 +1000,8 @@ mod tests {
         let mut p = Parser {
             src,
             pos: 0,
-            elements: 0,
-            max_elements: MAX_ELEMENTS,
+            nodes: 0,
+            max_nodes: MAX_NODES,
         };
         let err = p.expect(b"<?xml").unwrap_err();
         assert!(
