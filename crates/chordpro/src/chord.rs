@@ -1179,18 +1179,15 @@ pub struct ChordSuggestion {
 }
 
 /// Splits a parseable chord `name` into `(root_prefix, body, bass_suffix)` where
-/// `root_prefix` is the root letter plus optional accidental (always ASCII),
 /// `body` is the quality + extension before any slash, and `bass_suffix` is the
 /// `/bass` tail (including the slash) or `""`.
-///
-/// Returns `None` when `name` is not a parseable chord. The root and accidental
-/// are guaranteed ASCII (one byte each) by [`parse_chord`], so the byte slice
-/// for `root_prefix` never splits a multi-byte char even when `body` carries a
-/// glyph such as `Δ`.
 fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {
     let detail = parse_chord(name)?;
-    // Root letter is one ASCII byte; the accidental (`#` / `b`) is one more.
-    let root_prefix_len = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_chars = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_len = name
+        .char_indices()
+        .nth(root_prefix_chars)
+        .map_or(name.len(), |(i, _)| i);
     let (root_prefix, rest) = name.split_at(root_prefix_len);
     let (body, bass_suffix) = match rest.find('/') {
         Some(slash) => (&rest[..slash], &rest[slash..]),
@@ -2737,6 +2734,31 @@ mod tests {
         assert_eq!(canonical_of("Bb13").as_deref(), Some("Bb7(9,11,13)"));
         assert_eq!(canonical_of("F#m13").as_deref(), Some("F#m7(9,11,13)"));
         assert_eq!(canonical_of("C13/E").as_deref(), Some("C7(9,11,13)/E"));
+    }
+
+    #[test]
+    fn ambiguous_forms_with_unicode_accidental_root_keep_the_symbol() {
+        assert_eq!(
+            canonical_of("B\u{266D}13").as_deref(),
+            Some("B\u{266D}7(9,11,13)")
+        );
+        assert_eq!(
+            canonical_of("F\u{266F}m9/C\u{266F}").as_deref(),
+            Some("F\u{266F}m7(9)/C\u{266F}")
+        );
+    }
+
+    #[test]
+    fn suggest_canonical_chord_for_unicode_accidental_roots_without_extension_is_none() {
+        for name in [
+            "B\u{266D}",
+            "C\u{266F}",
+            "E\u{266D}m",
+            "A\u{266D}/C",
+            "D\u{266F}7",
+        ] {
+            assert_eq!(suggest_canonical_chord(name), None, "{name:?}");
+        }
     }
 
     #[test]
