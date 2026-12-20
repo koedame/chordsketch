@@ -1179,6 +1179,8 @@ pub struct ChordSuggestion {
 }
 
 /// Splits a parseable chord `name` into `(root_prefix, body, bass_suffix)` where
+/// `root_prefix` is the root letter plus optional accidental (measured in
+/// chars, since the accidental may be a multi-byte glyph such as `♭`/`♯`),
 /// `body` is the quality + extension before any slash, and `bass_suffix` is the
 /// `/bass` tail (including the slash) or `""`.
 fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {

@@ -99,6 +99,15 @@ const MAX_DEPTH: usize = 200;
 /// is well below `i32::MAX` (≈ 2 GiB).
 pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
+/// Maximum number of XML nodes (elements plus attributes) accepted in one
+/// document (2 000 000).
+///
+/// [`MAX_INPUT_BYTES`] bounds the input, but not what the parser builds from
+/// it: every element and every attribute becomes owned allocations (roughly
+/// 150 bytes per element), so a 50 MiB document of `<a/>` would expand to
+/// about 2 GB. Real MusicXML averages 15–25 bytes per element, so 2 million
+/// nodes covers real scores of 30–40 MiB. Documents over the limit are
+/// rejected with an error instead of being truncated.
 pub const MAX_NODES: usize = 2_000_000;
 
 /// Parse an XML string into an element tree.
