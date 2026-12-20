@@ -548,6 +548,7 @@ fn render_lyrics(
 
     let mut chord_line = String::new();
     let mut lyric_line = String::new();
+    let mut lyric_width = 0;
 
     for segment in &lyrics_line.segments {
         // Typeset accidentals (`Bb` -> `B♭`) at the display boundary, after any
@@ -562,10 +563,7 @@ fn render_lyrics(
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = expand_tabs(
-            &replace_terminal_control_chars(&segment.text),
-            UnicodeWidthStr::width(lyric_line.as_str()),
-        );
+        let text = expand_tabs(&replace_terminal_control_chars(&segment.text), lyric_width);
         let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
@@ -576,6 +574,7 @@ fn render_lyrics(
 
         // Write the text on the lyric line.
         lyric_line.push_str(text);
+        lyric_width += text_len;
 
         // Ensure alignment: both lines must advance to at least the same column.
         // If the chord is longer than the text, pad the lyric line.
@@ -585,6 +584,7 @@ fn render_lyrics(
         if chord_len > 0 && chord_len >= text_len {
             let padding = chord_len - text_len + 1;
             lyric_line.extend(std::iter::repeat_n(' ', padding));
+            lyric_width += padding;
             chord_line.push(' ');
         } else if chord_len > 0 && text_len > chord_len {
             let padding = text_len - chord_len;
@@ -2030,6 +2030,46 @@ mod delegate_tests {
     #[test]
     fn test_render_tab_stop_counts_wide_characters_as_two_columns() {
         assert_eq!(render("\u{65e5}\tx"), "\u{65e5}      x\n");
+    }
+
+    #[test]
+    fn test_render_tab_after_several_chord_segments_uses_the_running_column() {
+        assert_eq!(render("[C]a[D]bc[Em7]d\te"), "C D Em7\na bcd   e\n");
+    }
+
+    #[test]
+    fn test_render_one_line_with_many_chord_segments_finishes_quickly() {
+        let input = "[C]a".repeat(100_000);
+        let start = std::time::Instant::now();
+        let output = render(&input);
+        assert_eq!(output.lines().count(), 2);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn test_render_with_warnings_unicode_accidental_chords_render_with_symbols() {
+        let songs =
+            vec![chordsketch_chordpro::parse("[B\u{266D}]a [C\u{266F}m]b [E\u{266D}13]c").unwrap()];
+        let result = render_songs_with_warnings(&songs, 0, &Config::defaults());
+        assert!(
+            result
+                .output
+                .starts_with("B\u{266D} C\u{266F}m E\u{266D}13\n"),
+            "{:?}",
+            result.output
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.contains("E\u{266D}7(9,11,13)")),
+            "{:?}",
+            result.warnings
+        );
     }
 
     #[test]
