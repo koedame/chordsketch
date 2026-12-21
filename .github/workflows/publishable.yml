@@ -300,7 +300,7 @@ jobs:
           toolchain: stable
 
       - name: Install cross
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cross
 
@@ -474,7 +474,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
 
-      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         if: ${{ !cancelled() }}
         with:
           ruby-version: "3.3"
@@ -619,7 +619,7 @@ jobs:
 
       # Homebrew's setup puts its own tools first on PATH, so it is the last
       # step: every check above ran with the runner's.
-      - uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # master
+      - uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2 # master
         if: ${{ !cancelled() }}
 
       - name: Generate, audit and style-check the Homebrew formula and cask
