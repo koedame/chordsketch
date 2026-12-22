@@ -409,6 +409,7 @@ jobs:
             scripts/test_check_pr_metadata.py \
             scripts/test_check_renderer_parity.py \
             scripts/test_pr_automation_same_repo.py \
+            scripts/test_summarize_claude_run.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \
             scripts/test_macports_regen_cargo_crates.py \

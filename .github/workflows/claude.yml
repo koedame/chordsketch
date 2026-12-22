@@ -53,6 +53,12 @@ jobs:
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: bash .github/scripts/require-same-repo-pr.sh "$PR"
 
+      # The recorder below is copied out of the checkout before Claude runs,
+      # so that a branch Claude edits or a branch that predates the recorder
+      # cannot change or remove it.
+      - name: Keep the recorder of Claude's tool calls
+        run: cp scripts/summarize-claude-run.py "$RUNNER_TEMP/summarize-claude-run.py"
+
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         id: claude
         with:
@@ -75,8 +81,38 @@ jobs:
           # not follow the action's default: `claude_args` is appended after
           # the action's own arguments and the last `--permission-mode` wins.
           # In this mode a tool call that no `--allowedTools` rule covers is
-          # denied, so the list below stays a strict list.
-          claude_args: "--permission-mode acceptEdits --allowedTools Edit,Write,Read,Bash"
+          # denied, so the list below stays a strict list. Bash is limited to
+          # what a review or a fix needs: reading and changing the branch with
+          # git, reading pull requests, issues and runs with gh, and building
+          # and testing with cargo, python3 and npm. The action's own rules for
+          # a pull request whose author has no write access still deny
+          # cargo, python3 and npm on top of this list.
+          claude_args: |
+            --permission-mode acceptEdits
+            --allowedTools "Edit,Write,Read,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git ls-files:*),Bash(git rev-parse:*),Bash(git branch:*),Bash(git fetch:*),Bash(git checkout:*),Bash(git switch:*),Bash(git restore:*),Bash(git rebase:*),Bash(git merge:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git commit:*),Bash(git push:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr checks:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*),Bash(cargo:*),Bash(python3:*),Bash(npm:*)"
           settings: '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}'
           prompt: |
             Write everything in English (code, comments, commit messages, PR text).
+
+      # The job log shows none of the commands Claude runs, and it is kept
+      # for a short time. This record lists every tool call of the run (the
+      # command for Bash, the path for a file tool) and whether it went
+      # through, was denied or failed. It holds no tool output, and anything
+      # shaped like a credential is replaced, because the artifacts of a
+      # public repository can be downloaded by anyone signed in to GitHub.
+      # The step gets no secret.
+      - name: Record what Claude ran
+        id: record
+        if: ${{ always() && steps.claude.outputs.execution_file != '' }}
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: python3 "$RUNNER_TEMP/summarize-claude-run.py" "$EXECUTION_FILE" "$RUNNER_TEMP/claude-run-record.txt"
+
+      - name: Keep the record of what Claude ran
+        if: ${{ always() && steps.record.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-run-record-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/claude-run-record.txt
+          retention-days: 90
+          if-no-files-found: ignore
