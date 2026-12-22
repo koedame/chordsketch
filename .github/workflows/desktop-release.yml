@@ -12,9 +12,9 @@ name: Desktop Release
 # (`tags: ['v*']`) does NOT match `desktop-v*` — fnmatch requires
 # the tag name to start with `v`.
 #
-# Signing: this workflow ships **unsigned** bundles today. When
-# #2075 lands (Apple Developer ID + Windows Authenticode
-# certificates in the `desktop-signing` environment secrets), the shared build steps
+# Signing: this workflow ships **unsigned** bundles today. Once the
+# Apple Developer ID + Windows Authenticode certificates are in the
+# `desktop-signing` environment secrets, the shared build steps
 # import the Apple certificate into a keychain before the build
 # and Tauri's build step picks up the signing env vars, so the
 # same cargo tauri build invocation below starts producing
@@ -138,7 +138,7 @@ jobs:
         # only for the release pipeline (#2076 rationale in the
         # composite's doc). Signing secrets are threaded through
         # the composite's pass-through inputs; absent values ship
-        # unsigned installers (pre-#2075 state).
+        # unsigned installers (the current state).
         uses: ./.github/actions/desktop-build-steps
         with:
           target: ${{ matrix.platform.target }}

@@ -4,7 +4,7 @@ name: Desktop Build
 # (x86_64 + aarch64), Windows (x86_64), and Linux (x86_64). This is
 # the build matrix referenced by follow-up desktop distribution
 # issues:
-#   - #2075 signing / notarization layers on top of these bundles
+#   - signing / notarization layers on top of these bundles
 #   - #2078 GitHub Releases uploads consume these artefacts
 #   - #2076 auto-update relies on the signed macOS / Windows builds
 #   - #2079 Homebrew Cask formula consumes the macOS dmgs
@@ -106,7 +106,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Fail-closed default — any future secret-bearing step (signing
-# once #2075 lands) must opt in explicitly via job-level
+# once it is set up) must opt in explicitly via job-level
 # `permissions:`. See issue #1839.
 permissions:
   contents: read

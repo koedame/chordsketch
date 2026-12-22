@@ -96,5 +96,4 @@ the larger Linux audience that installs ChordSketch only as a CLI
 Tauri desktop bundle.
 
 The snap / AUR / .deb packages can include these three files
-in their post-install hooks. Tracking issues for those package-side
-integrations live under #1603 (distribution channel coverage).
+in their post-install hooks.
