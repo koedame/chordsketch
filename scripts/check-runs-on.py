@@ -58,6 +58,11 @@ INPUT_RUNNER_EXPRESSION = re.compile(
     r"^\$\{\{\s*inputs\.runner\s*\|\|\s*'(?:macos-latest|ubuntu-24\.04)'\s*\}\}$"
 )
 
+_LABEL = "(?:" + "|".join(re.escape(label) for label in sorted(ALLOWED_LABELS)) + ")"
+EVENT_RUNNER_EXPRESSION = re.compile(
+    rf"^\$\{{\{{\s*github\.event_name\s*==\s*'[a-z_]+'\s*&&\s*'{_LABEL}'\s*\|\|\s*'{_LABEL}'\s*\}}\}}$"
+)
+
 PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
 PR_SCOPED_CANCEL = "${{ github.event_name == 'pull_request' }}"
 # A merge-queue group is named after its PR and base commit, so the same group
@@ -104,6 +109,7 @@ def find_label_violations(source: str, name: str) -> list[tuple[int, str, str]]:
                 or label in LABEL_EXCEPTIONS.get((name, key), ())
                 or MATRIX_EXPRESSION.match(label)
                 or INPUT_RUNNER_EXPRESSION.match(label)
+                or EVENT_RUNNER_EXPRESSION.match(label)
             ):
                 continue
             violations.append(

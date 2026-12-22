@@ -75,6 +75,14 @@ class FindLabelViolationsTest(unittest.TestCase):
     def test_runs_on_reads_the_runner_input_with_a_fallback_that_is_not_allowed_then_it_is_reported(self) -> None:
         self.assertEqual(len(self._labels("    runs-on: ${{ inputs.runner || 'self-hosted' }}\n")), 1)
 
+    def test_a_runner_is_chosen_by_event_between_allowed_labels_then_nothing_is_reported(self) -> None:
+        self.assertEqual(self._labels("            runner: ${{ github.event_name == 'push' && 'macos-latest' || 'macos-15-intel' }}\n"), [])
+
+    def test_a_runner_is_chosen_by_event_and_a_label_is_not_allowed_then_it_is_reported(self) -> None:
+        for a, b in (("self-hosted", "macos-latest"), ("macos-latest", "macos-14")):
+            src = f"            runner: ${{{{ github.event_name == 'push' && '{a}' || '{b}' }}}}\n"
+            self.assertEqual(len(self._labels(src)), 1, src)
+
     def test_a_caller_passes_a_runner_that_is_not_allowed_then_it_is_reported(self) -> None:
         self.assertEqual(len(self._labels("    with:\n      runner: macos-14\n")), 1)
 
