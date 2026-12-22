@@ -34,9 +34,11 @@ SELF_HOSTED = re.compile(r"self-hosted", re.IGNORECASE)
 
 
 # Runner labels a job may name. Linux is pinned to one image; macOS and Windows
-# use the hosted alias, which is the only form GitHub offers for them.
+# use the hosted alias, which is the only form GitHub offers for them, except
+# `macos-15-intel`: the Intel pool is a separate pool from the arm64 one
+# `macos-latest` draws on, for a check that does not depend on the architecture.
 ALLOWED_LABELS = frozenset(
-    {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"}
+    {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "macos-15-intel", "windows-latest"}
 )
 # Labels allowed only in one workflow (and only for the named key). The
 # desktop bundles link the build host's webkit2gtk, so the runner label is the
@@ -50,6 +52,10 @@ LABEL_EXCEPTIONS = {
 }
 MATRIX_EXPRESSION = re.compile(
     r"^\$\{\{\s*matrix\.[\w.]+(?:\s*\|\|\s*matrix\.[\w.]+)*\s*\}\}$"
+)
+
+INPUT_RUNNER_EXPRESSION = re.compile(
+    r"^\$\{\{\s*inputs\.runner\s*\|\|\s*'(?:macos-latest|ubuntu-24\.04)'\s*\}\}$"
 )
 
 PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
@@ -97,6 +103,7 @@ def find_label_violations(source: str, name: str) -> list[tuple[int, str, str]]:
                 label in ALLOWED_LABELS
                 or label in LABEL_EXCEPTIONS.get((name, key), ())
                 or MATRIX_EXPRESSION.match(label)
+                or INPUT_RUNNER_EXPRESSION.match(label)
             ):
                 continue
             violations.append(
