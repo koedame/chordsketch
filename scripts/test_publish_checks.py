@@ -1648,6 +1648,43 @@ class FetchMavenFileTest(unittest.TestCase):
         self.assertEqual(len(result), 101)  # type: ignore[arg-type]
 
 
+class MavenDependencyTest(unittest.TestCase):
+    """Gradle has just resolved the same files from Maven Central; asking again only invites a refusal."""
+
+    COORDINATES = ("org.jetbrains.kotlin", "kotlin-stdlib", "1.9.25")
+
+    def dependency(self, cached: dict[str, bytes], limit: int = 100) -> tuple[bytes, list[str]]:
+        asked: list[str] = []
+
+        def fetch(url: str, limit: int) -> bytes:
+            asked.append(url)
+            return b"downloaded"
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(checks.os.environ, {"GRADLE_USER_HOME": home}), mock.patch.object(checks, "fetch_maven_file", fetch):
+            for path, data in cached.items():
+                target = Path(home) / "caches/modules-2/files-2.1" / path
+                target.parent.mkdir(parents=True)
+                target.write_bytes(data)
+            return checks.maven_dependency(*self.COORDINATES, limit), asked
+
+    def test_when_gradle_resolved_the_jar_maven_central_is_not_asked(self) -> None:
+        cached = {"org.jetbrains.kotlin/kotlin-stdlib/1.9.25/abc/kotlin-stdlib-1.9.25.jar": b"resolved"}
+        self.assertEqual(self.dependency(cached), (b"resolved", []))
+
+    def test_when_gradle_resolved_only_another_version_or_file_maven_central_is_asked(self) -> None:
+        cached = {
+            "org.jetbrains.kotlin/kotlin-stdlib/1.9.24/abc/kotlin-stdlib-1.9.24.jar": b"older",
+            "org.jetbrains.kotlin/kotlin-stdlib/1.9.25/def/kotlin-stdlib-1.9.25.pom": b"pom",
+        }
+        data, asked = self.dependency(cached)
+        self.assertEqual((data, asked), (b"downloaded", ["https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.25/kotlin-stdlib-1.9.25.jar"]))
+
+    def test_when_the_resolved_jar_is_larger_than_the_limit_one_byte_more_than_the_limit_is_returned(self) -> None:
+        cached = {"org.jetbrains.kotlin/kotlin-stdlib/1.9.25/abc/kotlin-stdlib-1.9.25.jar": b"x" * 500}
+        data, _ = self.dependency(cached)
+        self.assertEqual(len(data), 101)
+
+
 class JetbrainsNameProblemsTest(unittest.TestCase):
     """The Marketplace approval guidelines bound <name> tighter than plugin.xml's own schema."""
 

@@ -1330,6 +1330,19 @@ def fetch_maven_file(
     raise AssertionError("unreachable: the last attempt returns or raises")
 
 
+def maven_dependency(group: str, artifact: str, version: str, limit: int) -> bytes:
+    """Return at most `limit + 1` bytes of a dependency's jar: the copy Gradle resolved, or else Maven Central's.
+
+    The Kotlin library resolves from Maven Central alone, so a jar in Gradle's module cache came from there.
+    """
+    name = f"{artifact}-{version}.jar"
+    home = Path(os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle")
+    for jar in sorted((home / "caches/modules-2/files-2.1" / group / artifact / version).glob(f"*/{name}")):
+        with jar.open("rb") as resolved:
+            return resolved.read(limit + 1)
+    return fetch_maven_file(f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{version}/{name}", limit)
+
+
 def maven_repository_problems(repository: Path, version: str, runner: Runner = run) -> list[str]:
     """Check what `publishToMavenLocal` wrote, the artifact set the Central Portal receives."""
     directory = repository / MAVEN_GROUP.replace(".", "/") / MAVEN_ARTIFACT / version
@@ -1361,12 +1374,11 @@ def maven_repository_problems(repository: Path, version: str, runner: Runner = r
         classpath = [str(directory / f"{base}.jar")]
         for group, artifact, dependency_version in pom_runtime_dependencies(pom):
             target = Path(scratch) / f"{artifact}-{dependency_version}.jar"
-            url = f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{dependency_version}/{artifact}-{dependency_version}.jar"
             try:
                 # A runtime dependency jar is a few hundred KiB; cap the
                 # read well above that instead of buffering an
                 # unbounded response in memory.
-                data = fetch_maven_file(url, MAVEN_DEPENDENCY_MAX)
+                data = maven_dependency(group, artifact, dependency_version, MAVEN_DEPENDENCY_MAX)
                 if len(data) > MAVEN_DEPENDENCY_MAX:
                     return problems + [f"{group}:{artifact}:{dependency_version} is over {MAVEN_DEPENDENCY_MAX // MIB} MiB, more than a runtime dependency should be"]
                 target.write_bytes(data)
