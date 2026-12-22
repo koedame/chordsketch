@@ -2552,6 +2552,11 @@ fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32, u8)> {
 /// PNG file signature (8 bytes).
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
+/// The IHDR interlace method for a non-interlaced image. Adam7 (1) stores
+/// the pixels in seven passes, which the `/FlateDecode` predictor cannot
+/// read as rows.
+const PNG_NO_INTERLACE: u8 = 0;
+
 /// Parsed PNG image data ready for PDF embedding.
 struct PngInfo {
     /// Image width in pixels.
@@ -2605,6 +2610,10 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
     let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
     let bit_depth = data[24];
     let color_type = data[25];
+    let interlace_method = data[28];
+    if interlace_method != PNG_NO_INTERLACE {
+        return None;
+    }
 
     // Collect IDAT chunks and optionally PLTE.
     let mut idat_chunks: Vec<u8> = Vec::new();
@@ -2617,15 +2626,13 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
             u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         let ctype = &data[pos + 4..pos + 8];
 
-        // Guard against malformed chunk lengths.
-        if pos + 12 + chunk_len > data.len() + 4 {
-            break;
-        }
         let chunk_data_start = pos + 8;
-        let chunk_data_end = chunk_data_start + chunk_len;
-        if chunk_data_end > data.len() {
+        let Some(chunk_data_end) = chunk_data_start
+            .checked_add(chunk_len)
+            .filter(|&end| end <= data.len())
+        else {
             break;
-        }
+        };
 
         if ctype == b"IDAT" {
             idat_chunks.extend_from_slice(&data[chunk_data_start..chunk_data_end]);
@@ -2638,7 +2645,7 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
         }
 
         // 4 (length) + 4 (type) + chunk_len + 4 (CRC)
-        pos += 12 + chunk_len;
+        pos = chunk_data_end + 4;
     }
 
     if idat_chunks.is_empty() {
@@ -7806,6 +7813,23 @@ mod png_tests {
     fn test_parse_png_invalid_signature() {
         assert!(parse_png(b"not a png").is_none());
         assert!(parse_png(&[]).is_none());
+    }
+
+    #[test]
+    fn when_a_png_is_interlaced_it_is_not_embedded() {
+        let pixels = vec![0, 128, 255];
+        let mut png = build_png(3, 1, 8, 0, &pixels);
+        assert!(parse_png(&png).is_some());
+        png[28] = 1;
+        assert!(parse_png(&png).is_none());
+    }
+
+    #[test]
+    fn when_a_png_chunk_length_runs_past_the_end_the_chunk_is_ignored() {
+        let mut png = build_png(3, 1, 8, 0, &[0, 128, 255]);
+        let iend = png.len() - 12;
+        png[iend..iend + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(parse_png(&png).is_some());
     }
 
     #[test]
