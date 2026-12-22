@@ -76,11 +76,14 @@ updates:
     # at the versions Tauri's WebView2 runtime resolves, so the tree carries one
     # copy of each (`scripts/check-webview-lockstep.py` fails a PR that splits
     # them). A version update of these three alone can only fail that check;
-    # they move together with Tauri. Security updates ignore this list.
+    # they move together with Tauri. `resvg` stays on the `usvg` line that the
+    # latest `svg2pdf` requires (see `crates/render-ireal/Cargo.toml`), so it
+    # moves together with `svg2pdf`. Security updates ignore this list.
     ignore:
       - dependency-name: "wry"
       - dependency-name: "windows"
       - dependency-name: "windows-core"
+      - dependency-name: "resvg"
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
