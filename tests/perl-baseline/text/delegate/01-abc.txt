@@ -8,7 +8,6 @@ Notes and rests in time
 -- End of verse
 
 -- Start of abc
-+ image: <none> align=left
 -- End of abc
 
 -- Start of chorus
@@ -19,5 +18,4 @@ Play the melody through
 -- End of chorus
 
 -- Start of abc
-+ image: <none> align=left
 -- End of abc

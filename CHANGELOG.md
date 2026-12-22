@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Checked against ChordPro R6.111.1.** The list of recognised directives and
+  the saved reference output are now measured against ChordPro R6.111.1
+  (previously R6.101.0). No directive that ChordSketch reads was added or
+  removed upstream. `docs/known-deviations.md` lists the differences.
+
+### Fixed
+
+- **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
+  The second and later columns started at the top of the page, next to the
+  title, and the text after `{columns: 1}` was drawn over the first column.
+  Every column now starts where `{columns}` appears, and the text after a
+  column layout continues below its longest column.
+
 ## [0.11.0] - 2026-12-23
 
 ### Changed

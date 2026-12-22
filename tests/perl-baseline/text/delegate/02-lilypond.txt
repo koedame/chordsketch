@@ -8,7 +8,6 @@ Engraved notation on the page
 -- End of verse
 
 -- Start of ly
-+ image: <none> align=left
 -- End of ly
 
 -- Start of chorus

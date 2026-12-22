@@ -8,7 +8,6 @@ Scalable and crisp
 -- End of verse
 
 -- Start of svg
-+ image: <none>
 -- End of svg
 
 -- Start of chorus

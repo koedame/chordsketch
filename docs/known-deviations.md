@@ -1,7 +1,7 @@
 # Known Deviations from Perl ChordPro
 
-**Compared against**: Perl ChordPro core v6.101.0 (`App::Music::ChordPro`,
-release R6.101.0, the version recorded in `.github/upstream-version`).
+**Compared against**: Perl ChordPro core v6.111.1 (`App::Music::ChordPro`,
+release R6.111.1, the version recorded in `.github/upstream-version`).
 
 ChordSketch aims to read the same ChordPro files as the Perl implementation.
 It is **not** a drop-in replacement: it does not reproduce the Perl output
@@ -11,7 +11,7 @@ have been checked.
 
 ## What was compared
 
-Perl ChordPro R6.101.0 was run over the 55 files in `tests/corpus/` (see
+Perl ChordPro R6.111.1 was run over the 55 files in `tests/corpus/` (see
 `tests/corpus/README.md`). The `text` output is compared on every `cargo test`;
 the HTML output is not.
 
@@ -26,7 +26,7 @@ and compares them.
 <!-- perl-compare:summary:start -->
 | Format | Identical after normalisation | Different (listed below) | Perl failed to render |
 |--------|-------------------------------|--------------------------|-----------------------|
-| `text` | 38 | 7 | 10 |
+| `text` | 37 | 8 | 10 |
 <!-- perl-compare:summary:end -->
 
 A file whose output still differs after normalisation must be listed in
@@ -44,10 +44,11 @@ The files that still differ:
 <!-- perl-compare:accepted:start -->
 | File | Why the output differs |
 |------|------------------------|
-| `delegate/01-abc.cho` | Perl has no ABC tooling installed and prints an empty image placeholder (`+ image: <none>`); ChordSketch prints a note that the block is omitted from text output |
-| `delegate/02-lilypond.cho` | Perl has no LilyPond tooling installed and prints an empty image placeholder (`+ image: <none>`); ChordSketch prints a note that the block is omitted from text output |
-| `delegate/03-svg.cho` | Perl prints an empty image placeholder (`+ image: <none>`) for the SVG block; ChordSketch prints a note that the block is omitted from text output |
-| `delegate/05-multiple-delegates.cho` | Same as the ABC, LilyPond and SVG files above: placeholder against omission note for each delegate block |
+| `delegate/01-abc.cho` | Perl prints nothing between the start and end of the ABC block; ChordSketch prints a note that the block is omitted from text output |
+| `delegate/02-lilypond.cho` | Perl prints nothing between the start and end of the LilyPond block; ChordSketch prints a note that the block is omitted from text output |
+| `delegate/03-svg.cho` | Perl prints nothing between the start and end of the SVG block; ChordSketch prints a note that the block is omitted from text output |
+| `delegate/04-textblock.cho` | Perl's text output leaves out the body of the textblock (R6.101.0 still printed it); ChordSketch prints it |
+| `delegate/05-multiple-delegates.cho` | Same as the ABC, LilyPond, SVG and textblock files above, for each block in the file |
 | `directives/01-metadata.cho` | `{capo: 2}` lowers every chord by 2 semitones in ChordSketch; Perl prints the chords as written |
 | `multi-song/03-songs-with-metadata.cho` | `{capo: 3}` lowers every chord of the second song by 3 semitones in ChordSketch; Perl prints the chords as written. Two of the lowered chords are also spelled `Gbm` and `Db` where F# minor would use sharps |
 | `multi-song/04-song-with-transpose.cho` | After `{transpose: 3}` ChordSketch spells the chords for the flat-side key (`Eb`, `Ab`, `Bb`); Perl spells them with sharps (`D#`, `G#`, `A#`) |
@@ -99,14 +100,14 @@ either fixed or accepted with a reason.
 The HTML and PDF output use their own stylesheet and layout and are not
 intended to match Perl's markup or page layout. PDF output is not compared at
 all. When the HTML output was last compared by hand
-(`scripts/compare-with-perl.sh html`), no file was identical, 52 differed and
-Perl failed on 3.
+(`scripts/compare-with-perl.sh html`), no file was identical, 53 differed and
+Perl failed on 2.
 
 What CI also checks is the directive coverage described in the next section.
 
 ## Directive coverage
 
-Every documented directive in the R6.101.0 directive table, its abbreviations, the
+Every documented directive in the R6.111.1 directive table, its abbreviations, the
 metadata keys of its default configuration, and its
 `chord`/`chorus`/`footer`/`grid`/`label`/`tab`/`text`/`title`/`toc` ×
 `font`/`size`/`colour` properties is parsed by ChordSketch, with six
@@ -248,9 +249,13 @@ same.
 ### Delegate Blocks
 
 For `{start_of_abc}`, `{start_of_ly}` and `{start_of_svg}` the text output
-cannot show the rendered result. Perl, with no ABC or LilyPond tooling
-installed, prints an empty image placeholder (`+ image: <none>`). ChordSketch
-prints a note that the block is omitted and can be viewed in the HTML output.
+cannot show the rendered result. Perl prints the start and end markers with
+nothing between them. ChordSketch prints a note that the block is omitted and
+can be viewed in the HTML output.
+
+For `{start_of_textblock}` Perl's text output also prints only the markers, so
+the text of the block is lost (R6.101.0 still printed it). ChordSketch prints
+the text.
 
 ## What the differences leave intact
 
@@ -261,7 +266,7 @@ that Perl renders match, except for the files listed there. The test
 
 ## Perl Errors on Test Corpus
 
-With R6.101.0 and the `Text` backend, Perl ChordPro fails on these corpus
+With R6.111.1 and the `Text` backend, Perl ChordPro fails on these corpus
 files (it exits with an error or prints nothing). ChordSketch renders all of
 them. The list is generated from `tests/perl-baseline/perl-failed.txt`.
 
@@ -285,9 +290,9 @@ reference in its text backend). The `formatting/` files and
 an undefined font family in its layout code. That may depend on the fonts of
 the machine used for the saved output, and was not investigated.
 
-With the `HTML` backend, Perl fails on `delegate/01-abc.cho`,
-`delegate/02-lilypond.cho` and `delegate/05-multiple-delegates.cho`.
+With the `HTML` backend, Perl fails on `delegate/02-lilypond.cho` and
+`delegate/05-multiple-delegates.cho`.
 
-The Perl runs above were made with Perl 5.36 on a machine without ABC or
-LilyPond tooling, without the optional `JavaScript::QuickJS` module and
-without fonts. A different environment may change which files Perl fails on.
+The Perl runs above were made with Perl 5.40 on a machine without LilyPond
+tooling and with a minimal set of fonts. ABC is rendered by the tooling that
+ChordPro bundles. A different environment may change which files Perl fails on.

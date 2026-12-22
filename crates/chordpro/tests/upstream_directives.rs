@@ -1,6 +1,6 @@
 //! Directive coverage against the Perl ChordPro reference implementation.
 //!
-//! The lists below are a snapshot of what ChordPro R6.101.0 (the release
+//! The lists below are a snapshot of what ChordPro R6.111.1 (the release
 //! recorded in `.github/upstream-version`) recognises: its directive table,
 //! its abbreviation table, the `metadata.keys` of its default configuration,
 //! and the `<item>font` / `<item>size` / `<item>colour` family. They back the
@@ -110,7 +110,7 @@ const PROPERTY_ITEMS: &[&str] = &[
     "chord", "chorus", "footer", "grid", "label", "tab", "text", "title", "toc",
 ];
 
-/// Directives ChordPro R6.101.0 still accepts but documents as obsolete or
+/// Directives ChordPro R6.111.1 still accepts but documents as obsolete or
 /// deprecated (`Directives-grid_legacy`, `Directives-titles_legacy`,
 /// `Directives-pagetype_legacy`). ChordSketch does not implement them; the
 /// list is mirrored in `docs/known-deviations.md`.
