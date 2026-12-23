@@ -2,5 +2,5 @@ Cmaj7 G
 I     see
 Am                       D
 A very long text segment end
-F#m   Bb G7sus4
+F♯m   B♭ G7sus4
 Short x  done

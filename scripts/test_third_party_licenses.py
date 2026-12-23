@@ -494,7 +494,7 @@ class DesignSystemFontCopyrightTest(unittest.TestCase):
 
 
 class FontNoticeTest(unittest.TestCase):
-    def test_the_only_font_file_in_the_tree_is_the_one_the_notice_generator_reproduces_the_license_of(self):
+    def test_the_only_font_files_in_the_tree_are_the_ones_the_notice_generator_reproduces_the_license_of(self):
         listed = subprocess.run(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             cwd=REPO, check=True, stdout=subprocess.PIPE, text=True,
@@ -505,7 +505,12 @@ class FontNoticeTest(unittest.TestCase):
             and not p.startswith(DESIGN_SYSTEM_FONTS)
         }
         self.assertEqual(
-            fonts, {"crates/render-pdf/assets/NotoSansCJK-subset.otf"},
+            fonts,
+            {
+                "crates/render-pdf/assets/NotoSansCJK-subset.otf",
+                "crates/render-pdf/assets/NotoSansJP-Accidentals-Bold.otf",
+                "crates/render-pdf/assets/NotoSansJP-Accidentals-Regular.otf",
+            },
             "a font file was added or removed: update BUNDLED in third-party-licenses.py (with its OFL) and NOTICE",
         )
 

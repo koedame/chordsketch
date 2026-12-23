@@ -108,7 +108,7 @@ jobs:
           # events already resolve GITHUB_SHA to the tagged commit,
           # so this `ref:` is a no-op on that path and a correctness
           # fix for manual re-runs (#2226).
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -352,6 +352,7 @@ jobs:
             --generate-notes
             --verify-tag
             --latest=false
+            --draft
           )
           # Prerelease suffix is anything after the `MAJOR.MINOR.PATCH`
           # triplet; the tag format regex (validate job above) already
@@ -360,6 +361,9 @@ jobs:
             args+=(--prerelease)
           fi
           gh release create "${args[@]}" release/*
+          # Every asset is on the draft; publishing fixes them. Nothing
+          # later in this workflow adds to the Release.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
 
   update-cask:
     name: Update Homebrew Cask
@@ -380,7 +384,7 @@ jobs:
           # Same source-commit-drift class fixed in the `build` job
           # (#2226); a future placeholder rename in the template would
           # otherwise produce a silently-broken cask on re-dispatch.
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -520,7 +524,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Same source-commit-drift reasoning as `update-cask` above.
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -641,7 +645,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       # Only a commit that is on main is released. A deployment branch policy
@@ -962,18 +966,6 @@ jobs:
           git commit --allow-empty \
             -m "Publish updater manifest for ${TAG}"
           git push origin desktop-updater-manifest
-
-      - name: Also upload latest.json to the release (convenience)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          # Duplicate the manifest as a release asset so maintainers
-          # inspecting a specific release can see the exact
-          # signature payloads without branch-checkout. The branch
-          # is the source of truth for the live updater endpoint.
-          gh release upload "$TAG" sigs/latest.json --clobber
 
   # Last in the graph: once the release, the Homebrew tap, Flathub and the
   # updater manifest all point at the new release, delete the older desktop

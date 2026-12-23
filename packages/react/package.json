@@ -1,6 +1,6 @@
 {
   "name": "@chordsketch/react",
-  "version": "0.9.1",
+  "version": "0.11.0",
   "description": "React components for embedding ChordPro and iReal Pro editors + previews, powered by @chordsketch/wasm",
   "license": "MIT AND OFL-1.1",
   "type": "module",
@@ -55,7 +55,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE-OFL.txt"
+    "LICENSE-OFL.txt",
+    "LICENSE-LUCIDE.txt"
   ],
   "scripts": {
     "build": "tsup && node -e \"require('fs').copyFileSync('src/styles.css','dist/styles.css')\"",
@@ -65,7 +66,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@chordsketch/wasm-export": "^0.9.1",
+    "@chordsketch/wasm-export": "^0.11.0",
     "react": ">=18",
     "react-dom": ">=18"
   },
@@ -75,7 +76,7 @@
     }
   },
   "dependencies": {
-    "@chordsketch/wasm": "^0.9.1",
+    "@chordsketch/wasm": "^0.11.0",
     "@codemirror/autocomplete": "^6.18.0",
     "@codemirror/commands": "^6.10.3",
     "@codemirror/language": "^6.12.3",
@@ -90,7 +91,7 @@
     "@types/node": "^25.9.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "jsdom": "^25.0.1",
+    "happy-dom": "^21.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tsup": "^9.0.0",

@@ -84,7 +84,8 @@ jobs:
           # events already resolve GITHUB_SHA to the tagged commit,
           # so this `ref:` is a no-op on that path and a correctness
           # fix for manual re-runs (#2226).
-          ref: ${{ inputs.tag || github.ref }}
+          # Qualified as `refs/tags/<tag>` so it can only name a tag.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Install Rust toolchain
         run: |
@@ -93,7 +94,7 @@ jobs:
 
       - name: Install cross
         if: matrix.cross
-        run: cargo install cross --locked
+        run: cargo install cross --version 0.2.5 --locked
 
       # NOTE: no Swatinem/rust-cache here:
       # this workflow fires on version-tag pushes (~every 10 days) and GitHub
@@ -193,6 +194,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Build provenance for the archives and checksums.txt below.
+      id-token: write
+      attestations: write
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     # The contract every downstream reusable workflow is called with.
     # `tag` is the v-prefixed release tag, already
@@ -241,6 +245,20 @@ jobs:
           find . -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec sha256sum {} \; | sed 's|  \./[^/]*/|  |' > ../checksums.txt
           cat ../checksums.txt
 
+      # Signed here, not in the `build` job: that job compiles third-party
+      # code, and this one only handles files. Every channel that repackages
+      # an archive or checksums.txt verifies this attestation first (the
+      # `verify-release-attestation` action).
+      - name: Attest the release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/*/*
+            checksums.txt
+
+      # The Release is created as a draft and published by the `publish`
+      # job once the napi tarballs and the XCFramework are on it. A published
+      # Release's assets are fixed, so nothing may add to it after that.
       - name: Create Release
         env:
           # `GITHUB_TOKEN` is sufficient here. Publishing used to need a
@@ -258,7 +276,7 @@ jobs:
             --notes "See [CHANGELOG.md](https://github.com/koedame/chordsketch/blob/main/CHANGELOG.md) for details." \
             artifacts/*/* \
             checksums.txt \
-            --draft=false
+            --draft
 
   # --------------------------------------------------------------- fan-out
   #
@@ -271,8 +289,11 @@ jobs:
   #      desktop-release.yml) can no longer reach any of these workflows.
   #      The broadcast had no tag filter and fanned every release into all
   #      of them.
-  #   2. Ordering. `needs: [release]` means the GitHub Release — and every
-  #      asset the callees download from it — exists before they start.
+  #   2. Ordering. The Release is created as a draft. `napi` and `swift`
+  #      add their assets to it; `publish` makes it public once both are
+  #      done; every channel that downloads from the Release (or
+  #      repackages its assets) waits for `publish`. A published Release's
+  #      assets are fixed, so there is no later step that adds one.
   #
   # Each callee's `permissions:` below is the union of what its own jobs
   # declare: a called workflow can only narrow the caller job's token, so
@@ -283,10 +304,11 @@ jobs:
 
   docker:
     name: Docker
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
       packages: write
+      attestations: read
     uses: ./.github/workflows/docker.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -298,21 +320,40 @@ jobs:
       promote-latest: ${{ github.event_name == 'push' }}
     secrets: inherit
 
+  # Adds the napi tarballs to the draft Release and attests them.
   napi:
     name: napi-rs
     needs: [release]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/napi.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
     secrets: inherit
 
+  # Makes the Release public. After this its assets are fixed: nothing
+  # below adds to it, and everything below downloads from it.
+  publish:
+    name: Publish Release
+    needs: [release, napi, swift]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
   vscode-extension:
     name: VS Code Extension
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
+      attestations: read
     uses: ./.github/workflows/vscode-extension.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -320,7 +361,7 @@ jobs:
 
   npm-wasm:
     name: Verify @chordsketch/wasm build
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
     uses: ./.github/workflows/npm-publish.yml
@@ -330,7 +371,7 @@ jobs:
 
   npm-tree-sitter:
     name: Verify tree-sitter-chordpro build
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
     uses: ./.github/workflows/npm-publish-tree-sitter.yml
@@ -338,6 +379,7 @@ jobs:
       version: ${{ needs.release.outputs.version }}
     secrets: inherit
 
+  # Adds the XCFramework to the draft Release.
   swift:
     name: Swift Package
     needs: [release]
@@ -353,13 +395,69 @@ jobs:
 
   post-release:
     name: Post-Release Package Updates
-    needs: [release]
+    needs: [release, publish]
     permissions:
       contents: read
+      attestations: read
     uses: ./.github/workflows/post-release.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
     secrets: inherit
+
+  # Every asset the release ends up with — the CLI archives built above plus
+  # the npm tarballs (`napi`) and the XCFramework (`swift`), which are
+  # uploaded by their own channels after the release exists — gets one line
+  # in `checksums.txt` and one build-provenance attestation. The file is
+  # regenerated from the release's assets rather than appended to, so it
+  # cannot drift from what is actually downloadable. It runs after every
+  # job that downloads `checksums.txt` (re-uploading it deletes the old copy
+  # first) and before pruning.
+  checksums:
+    name: Checksums and attestations
+    needs: [release, napi, swift, vscode-extension, post-release]
+    if: ${{ always() && needs.release.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download every release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir assets
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir assets
+          rm -f assets/checksums.txt
+
+      - name: Regenerate checksums.txt over all of them
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          # Exact `<sha256>  <name>` lines, the format `sha256sum -c` reads.
+          # Exclude the old checksums.txt (removed above) so it never lists itself.
+          sha256sum -- * > ../checksums.txt
+          cat ../checksums.txt
+          # The files this release is known to ship must all be there; a
+          # missing channel would otherwise be a silently shorter list.
+          grep -q 'chordsketch-xcframework\.zip$' ../checksums.txt
+          grep -q 'chordsketch-node-[0-9].*\.tgz$' ../checksums.txt
+          grep -q 'chordsketch-node-win32-x64-msvc-.*\.tgz$' ../checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/*
+            checksums.txt
+
+      - name: Replace checksums.txt on the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" checksums.txt --clobber -R "$GITHUB_REPOSITORY"
 
   # Last in the graph: once the release and every channel that serves its
   # assets are up to date, delete the older releases. Skipped
@@ -367,7 +465,7 @@ jobs:
   # release keeps working until it is repaired.
   prune-old-releases:
     name: Prune old releases
-    needs: [release, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release]
+    needs: [release, publish, docker, napi, vscode-extension, npm-wasm, npm-tree-sitter, swift, post-release, checksums]
     if: ${{ always() && needs.release.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
       contents: write

@@ -146,7 +146,10 @@ def changed_files(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
 
 def diff_lines(repo: Path, base: str, head: str, path: str) -> tuple[list[str], list[str]]:
     """Return (removed, added) lines of one file, without the diff markers."""
-    text = _git(repo, "diff", "-U0", *_DIFF_FLAGS, f"{base}...{head}", "--", path)
+    # `--text` makes git print hunks even for a file it would call binary (a NUL
+    # byte near the top, or a `-diff` attribute), so that file cannot hide its
+    # removed assertions behind an empty diff.
+    text = _git(repo, "diff", "--text", "-U0", *_DIFF_FLAGS, f"{base}...{head}", "--", path)
     removed: list[str] = []
     added: list[str] = []
     in_hunk = False

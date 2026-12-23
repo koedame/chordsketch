@@ -123,7 +123,7 @@ Install the `/chordpro` skill, which drives the CLI from natural language:
 
 ```
 /plugin marketplace add koedame/chordsketch
-/plugin install chordsketch@chordsketch
+/plugin install koedame@chordsketch
 ```
 
 See [packages/claude-code-plugin](packages/claude-code-plugin) for what it
@@ -298,6 +298,10 @@ git clone https://github.com/koedame/chordsketch.git
 cd chordsketch
 cargo install --path crates/cli
 ```
+
+### Verifying a download
+
+Every file attached to a release is listed in `checksums.txt` and carries a build-provenance attestation. After downloading a file and `checksums.txt` into the same directory, check it with `sha256sum --ignore-missing -c checksums.txt` (GNU coreutils; on macOS compare `shasum -a 256 <file>` with its line in `checksums.txt`), or check where it was built with `gh attestation verify <file> --repo koedame/chordsketch`.
 
 ## Desktop application
 
@@ -612,10 +616,12 @@ request.
 ## Contributing
 
 ChordSketch does not accept outside contributions: the source is public so
-that you can read it, build it and fork it. Bug reports and questions are
-welcome as [issues](https://github.com/koedame/chordsketch/issues). See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the details and
-[SECURITY.md](SECURITY.md) for reporting a vulnerability.
+that you can read it, build it and fork it. Questions, ideas and charts you
+made with it are welcome in
+[Discussions](https://github.com/koedame/chordsketch/discussions), and bug
+reports as [issues](https://github.com/koedame/chordsketch/issues). Neither
+comes with a promise of an answer. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the details and [SECURITY.md](SECURITY.md) for reporting a vulnerability.
 
 ## Trademark
 

@@ -45,7 +45,10 @@ converged on the version; dispatch `publish-registries.yml` in `publish`
 mode and wait for it; dispatch `release-verify.yml` and wait for it.
 
 It needs only `git`, `gh` with push access and Python: nothing is built or
-published on this machine.
+published on this machine. The release tags are the one thing `gh` login
+cannot push: the repository lets only the release deploy key create them, so
+set `CHORDSKETCH_RELEASE_DEPLOY_KEY` to the path of its private key. The
+preflight checks it can push before anything else is published.
 
 Re-running with the same version is always safe. Every step checks the
 registry before acting, so an interrupted release resumes where it
@@ -60,7 +63,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -85,6 +90,11 @@ import swift_package  # noqa: E402
 from _release_channels import Channel, load_channels  # noqa: E402
 
 REPO = "koedame/chordsketch"
+# The `v*` and `desktop-v*` tags can be created only by the repository's
+# release deploy key, so a token that can push branches cannot move what
+# the release workflows build and publish. This is the path of its private key.
+DEPLOY_KEY_ENV = "CHORDSKETCH_RELEASE_DEPLOY_KEY"
+TAG_REMOTE = f"git@github.com:{REPO}.git"
 USER_AGENT = "chordsketch-release (+https://github.com/koedame/chordsketch)"
 HTTP_TIMEOUT = 15
 POLL_SECONDS = 30
@@ -477,6 +487,7 @@ def preflight(state: Survey, plan: Plan, login: str) -> Findings:
     section("GitHub")
     push = run(["gh", "api", f"repos/{REPO}", "--jq", ".permissions.push"], check=False).stdout.strip()
     findings.check(push == "true", f"the gh login `{login}` cannot push to {REPO}")
+    preflight_tag_push(state, plan, findings)
 
     # Both are dispatched before anything waits, so they run side by side.
     runs: dict[str, int] = {}
@@ -613,9 +624,48 @@ def missing_napi_assets(state: Survey, tag: str) -> list[str] | None:
 # ---------------------------------------------------------------- release steps
 
 
+def tag_push_env(key: Path) -> dict[str, str]:
+    """The environment that makes `git push` authenticate with the deploy key alone."""
+    ssh = f"ssh -i {shlex.quote(str(key))} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    return {**os.environ, "GIT_SSH_COMMAND": ssh}
+
+
+def deploy_key_problem() -> tuple[Path | None, str]:
+    """The release deploy key, or why there is none."""
+    value = os.environ.get(DEPLOY_KEY_ENV, "")
+    if not value:
+        return None, f"{DEPLOY_KEY_ENV} is not set: the release tags can be pushed only with the release deploy key, so point it at the key's private file"
+    key = Path(value).expanduser()
+    if not key.is_file():
+        return None, f"{DEPLOY_KEY_ENV} points at {key}, which is not a file"
+    return key, ""
+
+
+def tag_refs(state: Survey, tags: tuple[str, ...]) -> list[str]:
+    return [f"{state.commit}:refs/tags/{tag}" for tag in tags]
+
+
+def preflight_tag_push(state: Survey, plan: Plan, findings: Findings) -> None:
+    """With tags still to push, the deploy key must be able to push them."""
+    if not plan.tags_to_push:
+        return
+    key, problem = deploy_key_problem()
+    if key is None:
+        findings.problems.append(problem)
+        return
+    dry = run(["git", "push", "--dry-run", TAG_REMOTE, *tag_refs(state, plan.tags_to_push)], check=False, env=tag_push_env(key))
+    findings.check(
+        dry.returncode == 0,
+        f"the release deploy key ({key}) cannot push {', '.join(plan.tags_to_push)} to {REPO}: {(dry.stderr or dry.stdout).strip()}",
+    )
+
+
 def push_tags(state: Survey, tags: tuple[str, ...]) -> None:
     section(f"Pushing {', '.join(tags)}")
-    run(["git", "push", "origin", *[f"{state.commit}:refs/tags/{tag}" for tag in tags]], capture=False)
+    key, problem = deploy_key_problem()
+    if key is None:
+        raise ReleaseError(problem)
+    run(["git", "push", TAG_REMOTE, *tag_refs(state, tags)], capture=False, env=tag_push_env(key))
 
 
 def wait_for_tag_runs(state: Survey) -> None:
@@ -674,6 +724,8 @@ def gate_registry_publish(state: Survey, plan: Plan) -> None:
             "not publishing to crates.io or npm while CI-published channels are behind:\n  - "
             + "\n  - ".join(problems)
             + "\nRe-run the failed channel's workflow for the tag (`gh workflow run <workflow> -f tag=<tag>`), then re-run this script; it resumes here."
+            + "\nIf the Release is still a draft, a napi or Swift upload did not finish: re-run the failed jobs of the Release run"
+            + f" (`gh run rerun <run id> --failed`, ids at https://github.com/{REPO}/actions/workflows/release.yml); the last of them publishes it."
         )
     print("    every CI-published channel serves the version", flush=True)
 

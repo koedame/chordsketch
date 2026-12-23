@@ -3,7 +3,8 @@
 
     python3 scripts/publish-registries.py plan
     python3 scripts/publish-registries.py crates --crates '["chordsketch"]'
-    python3 scripts/publish-registries.py npm --packages '["@chordsketch/wasm"]' --all-packages '[...]' --mode check --tag v0.7.0 --out DIR
+    python3 scripts/publish-registries.py npm-check --packages '["@chordsketch/wasm"]' --mode check --tag v0.7.0 --out DIR
+    python3 scripts/publish-registries.py npm --packages '["@chordsketch/wasm"]' --all-packages '[...]' --mode check --out DIR
 
 Run only by `.github/workflows/publish-registries.yml`. The jobs
 there authenticate with the registries through GitHub's OIDC token, so this
@@ -20,13 +21,19 @@ Subcommands:
           over the pending crates, including one `cargo publish --dry-run`
           over all of them, so the real publish that follows is not the
           first build and fits in the 30 minutes its token lives.
-  npm     Build, pack and check every pending npm package — the napi
+  npm-check
+          Build, pack and check every pending npm package — the napi
           resolver and platform packages from the tarballs on the tag's
-          GitHub Release. Then, with `--mode check`, exchange the job's OIDC
-          token for every package the release publishes (`--all-packages`), published
-          or not, which fails for a package whose trusted publisher does not
-          name this workflow and environment; with `--mode publish`, publish
-          the checked tarballs and wait until the registry serves them.
+          GitHub Release, after verifying that `napi.yml` built them. This
+          installs and runs the packed code, so it runs in a job with no
+          OIDC token, and leaves the checked tarballs in `--out`.
+  npm     In the job that holds the OIDC token, run none of that code: with
+          `--mode check`, exchange the token for every package the release
+          publishes (`--all-packages`), published or not, which fails for a
+          package whose trusted publisher does not name this workflow and
+          environment; with `--mode publish`, publish the tarballs
+          `npm-check` left (verifying the napi ones again) and wait until
+          the registry serves them.
 
 Only pending packages are built and dry-run: npm 11's `publish --dry-run`
 refuses a version that is already published.
@@ -61,6 +68,11 @@ import _publish_checks as checks  # noqa: E402
 from _release_channels import load_channels  # noqa: E402
 
 REPO = "koedame/chordsketch"
+# The workflow that builds the napi tarballs and signs their build provenance.
+# A reusable workflow signs as itself, so this is napi.yml, not release.yml.
+NAPI_SIGNER = f"{REPO}/.github/workflows/napi.yml"
+# Written by `npm-check` beside the tarballs it checked: what `npm` may publish.
+STAGED_LIST = "staged.txt"
 USER_AGENT = "chordsketch-publish-registries (+https://github.com/koedame/chordsketch)"
 HTTP_TIMEOUT = 30
 NPM_REGISTRY = "https://registry.npmjs.org"
@@ -331,6 +343,20 @@ def cmd_crates(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- npm
 
 
+def attestation_problems(files: list[Path]) -> list[str]:
+    """Files whose build provenance does not show `napi.yml` built them.
+
+    The tarballs come from a GitHub Release; the attestation is what ties
+    them to the workflow run that built them.
+    """
+    problems = []
+    for file in files:
+        verified = run(["gh", "attestation", "verify", str(file), "--repo", REPO, "--signer-workflow", NAPI_SIGNER])
+        if verified.returncode != 0:
+            problems.append(f"{file.name} has no build provenance from napi.yml; it is not published")
+    return problems
+
+
 def napi_release_tarballs(packages: list[str], tag: str, out: Path, mode: str) -> list[str]:
     """Download the pending napi tarballs `napi.yml` put on the Release, and check them."""
     if not tag:
@@ -351,6 +377,10 @@ def napi_release_tarballs(packages: list[str], tag: str, out: Path, mode: str) -
     missing = [name for name in names if not (out / name).is_file()]
     if missing:
         return [f"the {tag} Release lacks napi tarballs: {', '.join(missing)}"]
+    # Before the checks below install and run what is inside them.
+    untraced = attestation_problems([out / name for name in names])
+    if untraced:
+        return untraced
     return checks.napi_problems(
         out, npm_version(REPO_ROOT, checks.NAPI_PACKAGE), checks.repo_npm_versions(REPO_ROOT), packages=napi
     )
@@ -409,17 +439,40 @@ def publish_npm_packages(packages: list[str], out: Path) -> list[str]:
     return wait_until_served(published, npm_served)
 
 
-def cmd_npm(args: argparse.Namespace) -> int:
+def cmd_npm_check(args: argparse.Namespace) -> int:
+    """Check the pending packages in a job that holds no registry credential."""
     packages = npm_publish_order(json.loads(args.packages))
     args.out.mkdir(parents=True, exist_ok=True)
     problems = check_npm_packages(packages, args.tag, args.out, args.mode)
     if problems:
         return report(problems)
+    staged = sorted(path.name for path in args.out.glob("*.tgz"))
+    (args.out / STAGED_LIST).write_text("".join(f"{name}\n" for name in staged))
+    return 0
 
+
+def staged_problems(packages: list[str], out: Path) -> list[str]:
+    """Pending packages whose checked tarball `npm-check` did not leave in `out`."""
+    listed = (out / STAGED_LIST).read_text().split() if (out / STAGED_LIST).is_file() else []
+    wanted = [checks.npm_tarball_name(p, npm_version(REPO_ROOT, p)) for p in packages]
+    return [f"{name} was not checked and staged by npm-check" for name in wanted if name not in listed or not (out / name).is_file()]
+
+
+def cmd_npm(args: argparse.Namespace) -> int:
+    """Exchange tokens or publish. Runs none of the packages' code."""
+    packages = npm_publish_order(json.loads(args.packages))
     if args.mode == "check":
         print("\n==> trusted publisher of every package", flush=True)
         id_token = github_id_token("npm:registry.npmjs.org")
         return report([problem for p in json.loads(args.all_packages) if (problem := npm_exchange_problem(p, id_token))])
+    problems = staged_problems(packages, args.out)
+    if not problems:
+        # The artifact crossed a job boundary; what npm receives is still
+        # what napi.yml built.
+        napi = [args.out / checks.npm_tarball_name(p, npm_version(REPO_ROOT, p)) for p in packages if checks.is_napi(p)]
+        problems = attestation_problems(napi)
+    if problems:
+        return report(problems)
     return report(publish_npm_packages(packages, args.out))
 
 
@@ -432,14 +485,18 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("plan", help="decide what the release still needs")
     crates_parser = sub.add_parser("crates", help="check the pending crates before publishing them")
     crates_parser.add_argument("--crates", required=True, help="JSON list, from `plan`")
-    npm_parser = sub.add_parser("npm", help="check, then token-check or publish, the pending npm packages")
+    check_parser = sub.add_parser("npm-check", help="build, pack and check the pending npm packages; holds no credential")
+    check_parser.add_argument("--packages", required=True, help="the pending packages, a JSON list from `plan`")
+    check_parser.add_argument("--mode", choices=("check", "publish"), required=True)
+    check_parser.add_argument("--tag", default="", help="the release tag whose GitHub Release carries the napi tarballs")
+    check_parser.add_argument("--out", type=Path, required=True, help="directory to pack into")
+    npm_parser = sub.add_parser("npm", help="token-check, or publish what npm-check left, for the npm packages")
     npm_parser.add_argument("--packages", required=True, help="the pending packages, a JSON list from `plan`")
     npm_parser.add_argument("--all-packages", default="[]", help="every npm package of the release, a JSON list from `plan`; `--mode check` exchanges a token for each")
     npm_parser.add_argument("--mode", choices=("check", "publish"), required=True)
-    npm_parser.add_argument("--tag", default="", help="the release tag whose GitHub Release carries the napi tarballs")
-    npm_parser.add_argument("--out", type=Path, required=True, help="directory to pack into")
+    npm_parser.add_argument("--out", type=Path, required=True, help="directory npm-check left the tarballs in")
     args = parser.parse_args(argv)
-    return {"plan": cmd_plan, "crates": cmd_crates, "npm": cmd_npm}[args.command](args)
+    return {"plan": cmd_plan, "crates": cmd_crates, "npm-check": cmd_npm_check, "npm": cmd_npm}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,13 @@ const delegateName = (prefix) =>
 module.exports = grammar({
   name: "chordpro",
 
-  // Carriage returns are ignored (handle \r\n gracefully)
+  // A carriage return is skipped like whitespace, so a `\r\n` line ending
+  // produces the same tree as `\n`. This only works because no token below
+  // accepts `\r` as content (`lyrics` and `chord_name` exclude it); a token
+  // that did would swallow the `\r` of a CRLF line ending, and the tree would
+  // gain a stray node (`lyrics` holding just `\r`) that an LF file never has.
+  // `block_content` is the exception: it is verbatim text, so it keeps the
+  // `\r` of each of its lines, the same way it keeps the `\n`.
   extras: (_) => [/\r/],
 
   // The comment token is handled by an external scanner so that `#` is
@@ -109,11 +115,11 @@ module.exports = grammar({
     // Chord annotation: [Am], [G/B], etc.
     chord: ($) => seq("[", $.chord_name, "]"),
 
-    chord_name: (_) => /[^\[\]\n]+/,
+    chord_name: (_) => /[^\[\]\r\n]+/,
 
     // Lyric text: any text that is not a chord, directive, or syntax delimiter.
     // `#` is allowed mid-line (e.g. `C#`, `F# note`) because the external
     // scanner only matches comments at column 0.
-    lyrics: (_) => /[^\[\n{}]+/,
+    lyrics: (_) => /[^\[\r\n{}]+/,
   },
 });

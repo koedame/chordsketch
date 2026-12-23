@@ -1,0 +1,116 @@
+name: Mark older versions
+
+# Reusable: called last by publish-registries.yml, once the release's crates
+# and npm packages are published. Marks every older version of the same
+# packages so a fresh install never picks one: crates.io versions are
+# yanked, npm versions are deprecated. ChordSketch is pre-1.0, and an old
+# version can carry a vulnerability a newcomer would then install.
+#
+# Both marks are reversible (`cargo yank --undo`; `npm deprecate <spec> ""`)
+# and leave every existing lockfile working.
+#
+# What it does and does not touch is in `scripts/yank-old-versions.py`.
+# RubyGems, PyPI, container images, the editor marketplaces and Maven
+# Central are not marked here: a yank there cannot be undone, or has no API.
+#
+# Credentials are two environment secrets, each usable by this workflow
+# only from main, and each able to do less than a publish token:
+#
+#   crates-io-yank / CARGO_YANK_TOKEN    crates.io token, scope `yank` only
+#   npm-deprecate  / NPM_DEPRECATE_TOKEN npm token that can deprecate and
+#                                        move dist-tags but cannot publish
+#
+# Both tokens expire. The marking is a clean-up after a release, so an
+# expired or revoked token must not turn a published release red: each job
+# below has `continue-on-error`, the run stays green, and the failed job
+# carries an `::error::` annotation and a step summary saying which secret
+# to renew. Re-dispatch this workflow with the release tag once it is.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release just published (e.g., v0.10.0). Every older version of its packages is marked."
+        required: true
+        type: string
+      dry-run:
+        description: "Print what would be marked and mark nothing."
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to keep (e.g., v0.10.0). Every older version of its packages is marked."
+        required: true
+        type: string
+      dry-run:
+        description: "Print what would be marked and mark nothing."
+        required: false
+        type: boolean
+        default: true
+
+# Two runs for the same release mark the same versions; harmless but noisy.
+# Never cancel one mid-flight.
+concurrency:
+  group: yank-old-versions-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  crates-io:
+    name: Yank older crates.io versions
+    runs-on: ubuntu-24.04
+    environment: crates-io-yank
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Yank
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_YANK_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::not a release tag: $TAG"
+            exit 1
+          fi
+          args=(--version "${TAG#v}")
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/yank-old-versions.py crates "${args[@]}"
+
+  npm:
+    name: Deprecate older npm versions
+    runs-on: ubuntu-24.04
+    environment: npm-deprecate
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Deprecate
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::not a release tag: $TAG"
+            exit 1
+          fi
+          args=(--version "${TAG#v}")
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/yank-old-versions.py npm "${args[@]}"

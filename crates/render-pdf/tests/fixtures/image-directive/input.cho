@@ -1,0 +1,7 @@
+{title: Image Test}
+{image: src=tests/fixtures/image-directive/pixel.png}
+{image: src=tests/fixtures/image-directive/pixel.png width=200 height=100}
+{image: src=tests/fixtures/image-directive/pixel.png scale=0.5 title="Album Cover"}
+{image: src=tests/fixtures/image-directive/pixel.png anchor=column}
+{image: src=tests/fixtures/image-directive/pixel.png anchor=paper}
+{image: src=missing.jpg}

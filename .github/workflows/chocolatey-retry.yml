@@ -37,6 +37,8 @@ on:
 
 permissions:
   contents: read
+  # Reads the build provenance of checksums.txt.
+  attestations: read
 
 jobs:
   push-chocolatey:
@@ -70,6 +72,11 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           gh release download "$TAG" -p checksums.txt
+
+      - name: Verify checksums.txt was built by the release workflow
+        uses: ./.github/actions/verify-release-attestation
+        with:
+          files: checksums.txt
 
       - name: Generate package
         # Shared with post-release.yml's `update-chocolatey` job, like

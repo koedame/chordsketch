@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pure logic / source-text checks: no DOM is touched, so skip the DOM environment.
 import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { CompletionContext } from '@codemirror/autocomplete';

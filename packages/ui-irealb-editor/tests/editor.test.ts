@@ -436,32 +436,24 @@ describe('createIrealbEditor — per-field mutation coverage', () => {
     // allow-list). We verify the throw rather than a silent C-natural
     // fallback so the bug surfaces.
     //
-    // jsdom does not propagate listener exceptions back through
-    // dispatchEvent — they go to `window.onerror`. We capture via
-    // an `error` event listener so the assertion sees the throw
-    // even though dispatchEvent itself does not re-raise.
+    // happy-dom re-raises a listener exception out of `dispatchEvent`,
+    // so the throw is asserted directly on the dispatch call.
     const wasm = makeStubWasm();
     const editor = createIrealbEditor({ initialValue: SAMPLE_URL, wasm });
     const keyRoot = selectSelect(editor, 'select');
 
-    const captured: Error[] = [];
-    const onError = (ev: ErrorEvent): void => {
-      ev.preventDefault();
-      if (ev.error instanceof Error) captured.push(ev.error);
-    };
-    window.addEventListener('error', onError);
-
+    // Programmatically force an out-of-band value — `<select>`
+    // will accept this even though no <option> matches.
+    keyRoot.value = 'Z-bogus';
+    let thrown: unknown;
     try {
-      // Programmatically force an out-of-band value — `<select>`
-      // will accept this even though no <option> matches.
-      keyRoot.value = 'Z-bogus';
       keyRoot.dispatchEvent(new Event('change', { bubbles: true }));
-    } finally {
-      window.removeEventListener('error', onError);
+    } catch (err) {
+      thrown = err;
     }
 
-    expect(captured.length).toBeGreaterThan(0);
-    expect(captured[0]?.message).toMatch(/decodeKeyRootValue/);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toMatch(/decodeKeyRootValue/);
 
     editor.destroy();
   });

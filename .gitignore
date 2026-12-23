@@ -42,6 +42,7 @@ apps/desktop/dist/
 apps/desktop/public/*.wasm
 apps/desktop/src/highlights-query.generated.ts
 packages/tree-sitter-chordpro/tree-sitter-chordpro.wasm
+packages/tree-sitter-chordpro/chordpro.so
 
 # napi-rs prebuilt binaries and lock files (local build/publish artifacts)
 crates/napi/**/*.node

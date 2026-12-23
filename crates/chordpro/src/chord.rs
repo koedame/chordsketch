@@ -980,9 +980,13 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
 
     // --- Root accidental ---
     let root_accidental = match chars.peek() {
-        Some('#') => {
+        Some('#' | '\u{266F}') => {
             chars.next();
             Some(Accidental::Sharp)
+        }
+        Some('\u{266D}') => {
+            chars.next();
+            Some(Accidental::Flat)
         }
         Some('b') => {
             // Distinguish 'b' as flat from 'b' starting a quality/extension.
@@ -1042,8 +1046,8 @@ pub(crate) fn parse_note_with_accidental(s: &str) -> Option<(Note, Option<Accide
     let mut chars = s.chars();
     let note = Note::from_char(chars.next()?)?;
     let accidental = match chars.next() {
-        Some('#') => Some(Accidental::Sharp),
-        Some('b') => Some(Accidental::Flat),
+        Some('#' | '\u{266F}') => Some(Accidental::Sharp),
+        Some('b' | '\u{266D}') => Some(Accidental::Flat),
         Some(_) => return None, // unexpected character after note
         None => None,
     };
@@ -1175,18 +1179,17 @@ pub struct ChordSuggestion {
 }
 
 /// Splits a parseable chord `name` into `(root_prefix, body, bass_suffix)` where
-/// `root_prefix` is the root letter plus optional accidental (always ASCII),
+/// `root_prefix` is the root letter plus optional accidental (measured in
+/// chars, since the accidental may be a multi-byte glyph such as `♭`/`♯`),
 /// `body` is the quality + extension before any slash, and `bass_suffix` is the
 /// `/bass` tail (including the slash) or `""`.
-///
-/// Returns `None` when `name` is not a parseable chord. The root and accidental
-/// are guaranteed ASCII (one byte each) by [`parse_chord`], so the byte slice
-/// for `root_prefix` never splits a multi-byte char even when `body` carries a
-/// glyph such as `Δ`.
 fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {
     let detail = parse_chord(name)?;
-    // Root letter is one ASCII byte; the accidental (`#` / `b`) is one more.
-    let root_prefix_len = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_chars = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_len = name
+        .char_indices()
+        .nth(root_prefix_chars)
+        .map_or(name.len(), |(i, _)| i);
     let (root_prefix, rest) = name.split_at(root_prefix_len);
     let (body, bass_suffix) = match rest.find('/') {
         Some(slash) => (&rest[..slash], &rest[slash..]),
@@ -2397,6 +2400,134 @@ mod tests {
         }
     }
 
+    #[test]
+    fn key_scale_pitches_sharp_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("F#"),
+            Some(vec![54, 56, 58, 59, 61, 63, 65, 66])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_major_key_follows_whole_whole_half_steps() {
+        assert_eq!(
+            key_scale_pitches("Bb"),
+            Some(vec![58, 60, 62, 63, 65, 67, 69, 70])
+        );
+    }
+
+    #[test]
+    fn key_scale_pitches_highest_root_b_major_ends_on_octave_71() {
+        let scale = key_scale_pitches("B").unwrap();
+        assert_eq!(scale[0], 59);
+        assert_eq!(scale[7], 71);
+        assert_eq!(scale, vec![59, 61, 63, 64, 66, 68, 70, 71]);
+    }
+
+    #[test]
+    fn key_scale_pitches_flat_minor_key_is_natural_minor() {
+        assert_eq!(
+            key_scale_pitches("Ebm"),
+            Some(vec![51, 53, 54, 56, 58, 59, 61, 63])
+        );
+    }
+
+    #[test]
+    fn key_tonic_triad_sharp_major_and_flat_minor_use_correct_thirds() {
+        assert_eq!(key_tonic_triad("F#"), Some(vec![54, 58, 61]));
+        assert_eq!(key_tonic_triad("Ebm"), Some(vec![51, 54, 58]));
+    }
+
+    #[test]
+    fn key_scale_pitches_and_tonic_triad_empty_or_unknown_letter_return_none() {
+        for bad in ["", "H"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When a chord extension is given as a key, both `key_scale_pitches` and
+    /// `key_tonic_triad` return `None` (a key is never reduced to a triad).
+    #[test]
+    fn key_functions_return_none_for_chord_extensions() {
+        for bad in ["Cmaj7", "C7", "Cm7", "Csus4"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When an empty or malformed key name is given, both `key_scale_pitches`
+    /// and `key_tonic_triad` return `None`.
+    #[test]
+    fn key_functions_return_none_for_empty_or_malformed_names() {
+        for bad in ["", "   ", "H", "C##", "Cb#"] {
+            assert_eq!(key_scale_pitches(bad), None, "{bad:?} scale must be None");
+            assert_eq!(key_tonic_triad(bad), None, "{bad:?} triad must be None");
+        }
+    }
+
+    /// When a key has surrounding whitespace, both `key_scale_pitches` and
+    /// `key_tonic_triad` return the same pitches as the trimmed key.
+    #[test]
+    fn key_functions_ignore_surrounding_whitespace() {
+        assert!(key_scale_pitches("C").is_some());
+        assert_eq!(key_scale_pitches(" C "), key_scale_pitches("C"));
+        assert_eq!(key_tonic_triad(" C "), key_tonic_triad("C"));
+    }
+
+    /// When enharmonic major keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_major_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic minor keys are given, `key_scale_pitches` returns the same pitches.
+    #[test]
+    fn enharmonic_minor_keys_return_same_scale_pitches() {
+        for (sharp, flat) in [("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_scale_pitches(sharp);
+            let b = key_scale_pitches(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same scale");
+        }
+    }
+
+    /// When enharmonic keys are given, `key_tonic_triad` returns the same pitches.
+    #[test]
+    fn enharmonic_keys_return_same_tonic_triad() {
+        for (sharp, flat) in [("C#", "Db"), ("F#", "Gb"), ("G#m", "Abm"), ("D#m", "Ebm")] {
+            let a = key_tonic_triad(sharp);
+            let b = key_tonic_triad(flat);
+            assert!(a.is_some(), "{sharp} must parse as a key");
+            assert_eq!(a, b, "{sharp} and {flat} must give the same triad");
+        }
+    }
+
+    /// For every major and minor key over the twelve tonics, all returned pitches stay within the MIDI range 0..=127.
+    #[test]
+    fn all_keys_return_pitches_within_midi_range() {
+        let tonics = [
+            "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+        ];
+        for tonic in tonics {
+            for key in [tonic.to_string(), format!("{tonic}m")] {
+                let scale =
+                    key_scale_pitches(&key).unwrap_or_else(|| panic!("{key} must give a scale"));
+                let triad =
+                    key_tonic_triad(&key).unwrap_or_else(|| panic!("{key} must give a triad"));
+                assert!(
+                    scale.iter().chain(triad.iter()).all(|&p| p <= 127),
+                    "{key} pitches must be within the MIDI range 0..=127"
+                );
+            }
+        }
+    }
+
     // -- Ambiguous-notation suggestion --------------------------
 
     fn canonical_of(name: &str) -> Option<String> {
@@ -2608,6 +2739,31 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_forms_with_unicode_accidental_root_keep_the_symbol() {
+        assert_eq!(
+            canonical_of("B\u{266D}13").as_deref(),
+            Some("B\u{266D}7(9,11,13)")
+        );
+        assert_eq!(
+            canonical_of("F\u{266F}m9/C\u{266F}").as_deref(),
+            Some("F\u{266F}m7(9)/C\u{266F}")
+        );
+    }
+
+    #[test]
+    fn suggest_canonical_chord_for_unicode_accidental_roots_without_extension_is_none() {
+        for name in [
+            "B\u{266D}",
+            "C\u{266F}",
+            "E\u{266D}m",
+            "A\u{266D}/C",
+            "D\u{266F}7",
+        ] {
+            assert_eq!(suggest_canonical_chord(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
     fn suggested_canonical_form_preserves_tones() {
         // The whole point of the `canonical` field: re-parsing it yields the
         // same pitch classes as the ambiguous input. A clarification, never a
@@ -2677,5 +2833,26 @@ mod tests {
         let s13 = suggest_canonical_chord("Cmmaj13").unwrap();
         assert_eq!(s13.canonical, "CmMaj7(9,11,13)");
         assert_eq!(s13.alternative.as_deref(), Some("CmMaj7(13)"));
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_flat_root_as_accidental() {
+        let d = pd("D\u{266D}");
+        assert_eq!(d.root, Note::D);
+        assert_eq!(d.root_accidental, Some(Accidental::Flat));
+        assert_eq!(d.extension, None);
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_sharp_bass_as_accidental() {
+        let d = pd("C/G\u{266F}");
+        assert_eq!(d.bass_note, Some((Note::G, Some(Accidental::Sharp))));
+    }
+
+    #[test]
+    fn parse_chord_keeps_unicode_flat_tension_in_extension() {
+        let d = pd("C7\u{266D}9");
+        assert_eq!(d.root_accidental, None);
+        assert_eq!(d.extension.as_deref(), Some("7\u{266D}9"));
     }
 }

@@ -84,7 +84,7 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           # Deliberately unpinned: the advisory database is fetched at run
           # time anyway, and a security scanner that lags its own upstream
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -349,10 +349,15 @@ jobs:
           python-version: "3.x"
 
       - name: Install pip-audit
-        # Deliberately unpinned, for the reason `cargo-audit` is: the
-        # advisory database is queried at run time and a scanner that lags
-        # its own upstream is the failure mode this workflow exists to avoid.
-        run: python3 -m pip install pip-audit
+        # Pinned in a requirements file so that Dependabot's pip ecosystem
+        # (`/.github/pip-audit` in `.github/dependabot.yml`) moves the pin
+        # to each new release. The pin keeps a new upload of the scanner
+        # from changing this workflow's verdict without a reviewed change
+        # here; it does not make the scanner lag, because the advisory
+        # data is queried from the vulnerability service at run time. The
+        # next step audits this file too, so a pip-audit release that
+        # itself carries an advisory fails the run.
+        run: python3 -m pip install --requirement .github/pip-audit/requirements.txt
 
       - name: Audit every requirements file
         # These files pin a handful of build-tool packages, and a pin can
@@ -391,7 +396,7 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cargo-deny
 

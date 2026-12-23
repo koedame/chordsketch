@@ -46,6 +46,13 @@ fileprivate extension ForeignBytes {
             data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
         )
     }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
 }
 
 // Converter for `&[u8]` / `[ByRef] bytes` arguments.
@@ -84,6 +91,21 @@ fileprivate enum FfiConverterByRefBytes: FfiConverter {
 
     static func write(_ value: Data, into buf: inout [UInt8]) {
         fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
     }
 }
 
@@ -647,7 +669,7 @@ public func FfiConverterTypeChordDefine_lift(_ buf: RustBuffer) throws -> ChordD
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeChordDefine_lower(_ value: ChordDefine) -> RustBuffer {
+@Sendable public func FfiConverterTypeChordDefine_lower(_ value: ChordDefine) -> RustBuffer {
     return FfiConverterTypeChordDefine.lower(value)
 }
 
@@ -726,7 +748,7 @@ public func FfiConverterTypeConversionWithWarnings_lift(_ buf: RustBuffer) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConversionWithWarnings_lower(_ value: ConversionWithWarnings) -> RustBuffer {
+@Sendable public func FfiConverterTypeConversionWithWarnings_lower(_ value: ConversionWithWarnings) -> RustBuffer {
     return FfiConverterTypeConversionWithWarnings.lower(value)
 }
 
@@ -797,7 +819,7 @@ public func FfiConverterTypePdfRenderWithWarnings_lift(_ buf: RustBuffer) throws
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePdfRenderWithWarnings_lower(_ value: PdfRenderWithWarnings) -> RustBuffer {
+@Sendable public func FfiConverterTypePdfRenderWithWarnings_lower(_ value: PdfRenderWithWarnings) -> RustBuffer {
     return FfiConverterTypePdfRenderWithWarnings.lower(value)
 }
 
@@ -894,7 +916,7 @@ public func FfiConverterTypeStaffNote_lift(_ buf: RustBuffer) throws -> StaffNot
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeStaffNote_lower(_ value: StaffNote) -> RustBuffer {
+@Sendable public func FfiConverterTypeStaffNote_lower(_ value: StaffNote) -> RustBuffer {
     return FfiConverterTypeStaffNote.lower(value)
 }
 
@@ -960,7 +982,7 @@ public func FfiConverterTypeTextRenderWithWarnings_lift(_ buf: RustBuffer) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTextRenderWithWarnings_lower(_ value: TextRenderWithWarnings) -> RustBuffer {
+@Sendable public func FfiConverterTypeTextRenderWithWarnings_lower(_ value: TextRenderWithWarnings) -> RustBuffer {
     return FfiConverterTypeTextRenderWithWarnings.lower(value)
 }
 
@@ -1043,7 +1065,7 @@ public func FfiConverterTypeValidationError_lift(_ buf: RustBuffer) throws -> Va
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeValidationError_lower(_ value: ValidationError) -> RustBuffer {
+@Sendable public func FfiConverterTypeValidationError_lower(_ value: ValidationError) -> RustBuffer {
     return FfiConverterTypeValidationError.lower(value)
 }
 
@@ -1145,7 +1167,7 @@ public func FfiConverterTypeChordSketchError_lift(_ buf: RustBuffer) throws -> C
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeChordSketchError_lower(_ value: ChordSketchError) -> RustBuffer {
+@Sendable public func FfiConverterTypeChordSketchError_lower(_ value: ChordSketchError) -> RustBuffer {
     return FfiConverterTypeChordSketchError.lower(value)
 }
 
@@ -1899,91 +1921,91 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_chordsketch_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg() != 10230) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg() != 47588) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines() != 51126) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines() != 19196) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines_orientation() != 26183) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines_orientation() != 60794) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_orientation() != 58122) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_orientation() != 32537) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_pitches() != 61756) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_pitches() != 3435) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_staff_notes() != 21004) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_staff_notes() != 3587) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_convert_chordpro_to_irealb() != 6737) {
+    if (uniffi_chordsketch_ffi_checksum_func_convert_chordpro_to_irealb() != 918) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_convert_irealb_to_chordpro_text() != 44836) {
+    if (uniffi_chordsketch_ffi_checksum_func_convert_irealb_to_chordpro_text() != 45502) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_diagram_pitches() != 42594) {
+    if (uniffi_chordsketch_ffi_checksum_func_diagram_pitches() != 6677) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_key_scale_pitches() != 31174) {
+    if (uniffi_chordsketch_ffi_checksum_func_key_scale_pitches() != 31105) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_key_tonic_triad() != 53510) {
+    if (uniffi_chordsketch_ffi_checksum_func_key_tonic_triad() != 36888) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html() != 14717) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html() != 13745) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body() != 4358) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body() != 37745) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body_with_warnings() != 21411) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body_with_warnings() != 51613) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_with_warnings() != 4339) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_with_warnings() != 41106) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf() != 14533) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf() != 62268) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf_with_warnings() != 32896) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf_with_warnings() != 26463) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text() != 52565) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text() != 26132) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text_with_warnings() != 32765) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text_with_warnings() != 34731) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_irealb() != 9812) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_irealb() != 29761) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_render_html_css() != 48656) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_html_css_with_config_json() != 11415) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_html_css_with_config_json() != 14072) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_pdf() != 31257) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_pdf() != 58668) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_png() != 58887) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_png() != 33612) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_svg() != 13113) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_ireal_svg() != 35308) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_serialize_irealb() != 4600) {
+    if (uniffi_chordsketch_ffi_checksum_func_serialize_irealb() != 51389) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_validate() != 3675) {
+    if (uniffi_chordsketch_ffi_checksum_func_validate() != 27055) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_version() != 64540) {

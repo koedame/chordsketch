@@ -19,6 +19,10 @@ first to notice:
      fails naming the ones it never serves.
   6. A check with nothing pending builds nothing: npm 11 refuses a dry run
      over a published version, which a check between releases hit.
+  7. The napi tarballs are traced to napi.yml's build provenance before
+     anything installs or runs them, and again before they are published.
+  8. The job that holds the OIDC token runs none of the packages' code: the
+     checks that install and run it are in a job with no `id-token`.
 
 Stdlib `unittest` only. Nothing here touches the network.
 """
@@ -30,6 +34,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -123,6 +128,123 @@ class WorkflowTest(unittest.TestCase):
         script = SCRIPTS_DIR / "publish-registries.py"
         self.assertTrue(script.read_text().startswith("#!/usr/bin/env python3\n"))
         self.assertTrue(os.access(script, os.X_OK), f"{script} is not executable")
+
+
+def job_block(job: str) -> str:
+    """The text of one top-level job of publish-registries.yml."""
+    match = re.search(rf"^  {re.escape(job)}:\n((?:    .*\n|\n)+)", WORKFLOW.read_text(), re.MULTILINE)
+    assert match is not None, f"no job {job}"
+    return match.group(1)
+
+
+class CredentialSeparationTest(unittest.TestCase):
+    def test_the_job_that_runs_the_packages_code_has_no_id_token_and_no_environment(self) -> None:
+        block = job_block("npm-check")
+        self.assertNotIn("id-token", block)
+        self.assertNotIn("environment:", block)
+        self.assertIn("publish-registries.py npm-check", block)
+
+    def test_the_job_that_holds_the_id_token_runs_only_the_exchange_and_the_publish(self) -> None:
+        block = job_block("npm")
+        self.assertIn("id-token: write", block)
+        self.assertIn("publish-registries.py npm ", block)
+        self.assertNotIn("npm-check --", block)
+        self.assertNotIn("wasm-pack", block, "building is the checking job's work")
+
+    def test_the_publish_job_waits_for_the_checks(self) -> None:
+        self.assertIn("needs: [plan, npm-check]", job_block("npm"))
+
+
+class NapiProvenanceTest(unittest.TestCase):
+    def download_that_leaves(self, names: list[str], out: Path):
+        def fake_run(cmd, *args, **kwargs):
+            if cmd[:3] == ["gh", "release", "download"]:
+                for name in names:
+                    (out / name).write_text("tarball")
+            return mock.Mock(returncode=0)
+
+        return fake_run
+
+    def tarballs(self, out: Path) -> list[str]:
+        return [publish.checks.npm_tarball_name(p, publish.npm_version(REPO_ROOT, p)) for p in publish.checks.NPM_PACKAGES if publish.checks.is_napi(p)]
+
+    def test_a_tarball_without_provenance_is_refused_before_anything_runs_it(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            names = self.tarballs(out)
+            packages = [p for p in publish.checks.NPM_PACKAGES if publish.checks.is_napi(p)]
+
+            def fake_run(cmd, *args, **kwargs):
+                if cmd[:3] == ["gh", "attestation", "verify"]:
+                    return mock.Mock(returncode=1)
+                return self.download_that_leaves(names, out)(cmd)
+
+            with mock.patch.object(publish, "run", side_effect=fake_run), mock.patch.object(publish.checks, "napi_problems") as ran:
+                problems = publish.napi_release_tarballs(packages, "v1.2.3", out, "publish")
+        ran.assert_not_called()
+        self.assertEqual(len(problems), len(names))
+        self.assertIn("no build provenance from napi.yml", problems[0])
+
+    def test_the_tarballs_are_verified_against_the_napi_workflow_of_this_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            names = self.tarballs(out)
+            packages = [p for p in publish.checks.NPM_PACKAGES if publish.checks.is_napi(p)]
+            calls = []
+
+            def fake_run(cmd, *args, **kwargs):
+                calls.append(cmd)
+                return self.download_that_leaves(names, out)(cmd)
+
+            with mock.patch.object(publish, "run", side_effect=fake_run), mock.patch.object(publish.checks, "napi_problems", return_value=[]):
+                self.assertEqual(publish.napi_release_tarballs(packages, "v1.2.3", out, "publish"), [])
+        verified = [c for c in calls if c[:3] == ["gh", "attestation", "verify"]]
+        self.assertEqual(len(verified), len(names))
+        for command in verified:
+            self.assertEqual(command[command.index("--signer-workflow") + 1], "koedame/chordsketch/.github/workflows/napi.yml")
+            self.assertEqual(command[command.index("--repo") + 1], "koedame/chordsketch")
+
+
+class PublishFromStagedTest(unittest.TestCase):
+    def publish_args(self, packages: list[str], out: Path) -> list[str]:
+        return ["npm", "--packages", json.dumps(packages), "--mode", "publish", "--out", str(out)]
+
+    def test_a_package_the_checking_job_did_not_leave_is_not_published(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(publish, "publish_npm_packages") as published:
+            self.assertEqual(publish.main(self.publish_args(["@chordsketch/wasm"], Path(scratch))), 1)
+        published.assert_not_called()
+
+    def test_a_staged_non_napi_package_is_published_without_running_any_check(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            name = publish.checks.npm_tarball_name("@chordsketch/wasm", publish.npm_version(REPO_ROOT, "@chordsketch/wasm"))
+            (out / name).write_text("tarball")
+            (out / publish.STAGED_LIST).write_text(f"{name}\n")
+            with (
+                mock.patch.object(publish, "publish_npm_packages", return_value=[]) as published,
+                mock.patch.object(publish.checks, "npm_problems") as built,
+                mock.patch.object(publish, "run") as ran,
+            ):
+                code = publish.main(self.publish_args(["@chordsketch/wasm"], out))
+        self.assertEqual(code, 0)
+        published.assert_called_once()
+        built.assert_not_called()
+        ran.assert_not_called()
+
+    def test_a_staged_napi_tarball_is_verified_again_before_it_is_published(self) -> None:
+        package = next(p for p in publish.checks.NPM_PACKAGES if publish.checks.is_napi(p))
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            name = publish.checks.npm_tarball_name(package, publish.npm_version(REPO_ROOT, package))
+            (out / name).write_text("tarball")
+            (out / publish.STAGED_LIST).write_text(f"{name}\n")
+            with (
+                mock.patch.object(publish, "run", return_value=mock.Mock(returncode=1)),
+                mock.patch.object(publish, "publish_npm_packages") as published,
+            ):
+                code = publish.main(self.publish_args([package], out))
+        self.assertEqual(code, 1)
+        published.assert_not_called()
 
 
 class NpmPublishOrderTest(unittest.TestCase):

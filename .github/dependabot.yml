@@ -6,8 +6,18 @@ version: 2
 # (github_actions: from 2026-07-12, cargo: from 2026-07-19). Updates only
 # resume when the open PRs are merged or closed — an unattended backlog
 # silently stops updates rather than queueing them. Grouping (below) keeps an
-# ecosystem at one grouped PR plus its majors, so the limit is reached only by
-# five unmerged majors.
+# ecosystem at one grouped PR plus its majors, so the default limit is reached
+# only by five unmerged majors (cargo, capped at two below, by its grouped PR
+# plus one unmerged major).
+#
+# Schedule: each ecosystem opens its pull requests on its own day (cargo
+# Monday, github-actions Tuesday, pip Saturday, docker Sunday, all 03:00
+# Asia/Tokyo), so the roughly 30 workflow runs one PR starts never queue
+# behind another ecosystem's PRs on the shared hosted-runner slots. Cargo is
+# the heaviest and is capped at two open version-update PRs (the grouped one
+# plus one major or pre-1.0 bump; the next waits for a merge). The cap does not
+# apply to security updates, and neither does the schedule or the cooldown:
+# they open as soon as the advisory is published.
 updates:
   # Patch and minor updates are grouped into one PR per ecosystem per week;
   # every major update still opens its own PR, one dependency per PR.
@@ -30,6 +40,11 @@ updates:
       - "/.github/actions/*"
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "03:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
     groups:
       # `github/codeql-action/init` and `/analyze` must stay on the same
       # version ("All steps in a workflow that use `github/codeql-action` must
@@ -49,8 +64,23 @@ updates:
   # regenerated file to the PR branch as one commit.
   - package-ecosystem: "cargo"
     directory: "/"
+    open-pull-requests-limit: 2
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "03:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
+    # `chordsketch-preview-handler` holds `wry`, `windows` and `windows-core`
+    # at the versions Tauri's WebView2 runtime resolves, so the tree carries one
+    # copy of each (`scripts/check-webview-lockstep.py` fails a PR that splits
+    # them). A version update of these three alone can only fail that check;
+    # they move together with Tauri. Security updates ignore this list.
+    ignore:
+      - dependency-name: "wry"
+      - dependency-name: "windows"
+      - dependency-name: "windows-core"
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
@@ -59,10 +89,19 @@ updates:
   # generators run on. It is not a lockfile of the shipped app, but the weekly
   # dependency audit fails on any advisory against it, so its pins have to
   # follow upstream releases like the other ecosystems do.
+  # `.github/pip-audit/requirements.txt` pins the scanner that audit runs, so
+  # that pin follows upstream releases as well.
   - package-ecosystem: "pip"
-    directory: "/packaging/flatpak"
+    directories:
+      - "/packaging/flatpak"
+      - "/.github/pip-audit"
     schedule:
       interval: "weekly"
+      day: "saturday"
+      time: "03:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
     groups:
       pip-minor-patch:
         update-types: ["minor", "patch"]
@@ -77,6 +116,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "sunday"
+      time: "03:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
     groups:
       docker-minor-patch:
         update-types: ["minor", "patch"]

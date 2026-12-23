@@ -104,7 +104,7 @@ describe('Button', () => {
   test('forwards the caller onClick on a non-loading link', () => {
     const onClick = vi.fn();
     render(
-      // preventDefault keeps jsdom from attempting (unimplemented) navigation;
+      // preventDefault keeps the DOM environment from attempting (unimplemented) navigation;
       // the assertion is that the caller's handler runs at all when not loading.
       <Button
         as="a"

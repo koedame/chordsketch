@@ -1,0 +1,30 @@
+[package]
+name = "property-tests"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+description = "Property-based tests for bugs fixed in the ChordSketch crates"
+
+# This crate only holds tests. It lives outside `crates/` so the release
+# tooling that walks `crates/*/Cargo.toml` (version bumps, publish checks)
+# never sees it. It is the one place `proptest` is allowed: the parser crates
+# are zero-dependency (`scripts/check-zero-deps.py`), so their tests cannot
+# pull it in themselves.
+
+[dependencies]
+
+[dev-dependencies]
+chordsketch-chordpro = { path = "../../crates/chordpro" }
+chordsketch-convert = { path = "../../crates/convert" }
+chordsketch-convert-musicxml = { path = "../../crates/convert-musicxml" }
+chordsketch-ireal = { path = "../../crates/ireal" }
+chordsketch-render-html = { path = "../../crates/render-html" }
+chordsketch-render-pdf = { path = "../../crates/render-pdf" }
+chordsketch-render-text = { path = "../../crates/render-text" }
+# Pinned exactly so a new release cannot change the generated inputs (and so
+# flip a green run red) without a reviewed lockfile change.
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

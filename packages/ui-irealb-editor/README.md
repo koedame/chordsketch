@@ -159,7 +159,7 @@ npm run typecheck
 npm test
 ```
 
-The vitest suite uses jsdom + a wasm stub. It does not require a
+The vitest suite uses happy-dom + a wasm stub. It does not require a
 built `@chordsketch/wasm`.
 
 ## License

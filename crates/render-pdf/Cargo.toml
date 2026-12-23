@@ -1,11 +1,12 @@
 [package]
 name = "chordsketch-render-pdf"
-version = "0.9.1"
+version = "0.11.0"
 edition.workspace = true
 rust-version.workspace = true
-# Override the workspace's plain `MIT` because the crate embeds a subset of
-# Noto Sans CJK JP (`assets/NotoSansCJK-subset.otf`) under SIL OFL-1.1
-# alongside the MIT-licensed Rust source.
+# Override the workspace's plain `MIT` because the crate embeds subsets of
+# Noto Sans CJK JP (`assets/NotoSansCJK-subset.otf`) and Noto Sans JP
+# (`assets/NotoSansJP-Accidentals-*.otf`) under SIL OFL-1.1 alongside the
+# MIT-licensed Rust source.
 # Attribution: NOTICE (project root) + assets/OFL.txt.
 license = "MIT AND OFL-1.1"
 authors.workspace = true
@@ -21,8 +22,8 @@ readme = "README.md"
 exclude = ["/tests/fixtures/"]
 
 [dependencies]
-chordsketch-chordpro = { version = "0.9.1", path = "../chordpro" }
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+chordsketch-chordpro = { version = "0.11.0", path = "../chordpro" }
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib"] }

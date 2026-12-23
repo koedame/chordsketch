@@ -70,6 +70,18 @@ pub fn version() -> &'static str {
 ///
 /// Returns a new string with the first character uppercased and the
 /// rest unchanged. Returns an empty string for empty input.
+///
+/// # Examples
+///
+/// ```
+/// use chordsketch_chordpro::capitalize;
+///
+/// // Only the first character is uppercased.
+/// assert_eq!(capitalize("hello"), "Hello");
+///
+/// // Empty input returns an empty string.
+/// assert_eq!(capitalize(""), "");
+/// ```
 #[must_use]
 pub fn capitalize(s: &str) -> String {
     let mut chars = s.chars();

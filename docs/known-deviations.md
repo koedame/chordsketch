@@ -69,6 +69,7 @@ removes a presentation choice described under "Text Renderer Differences":
 | Section markers | `-- Start of verse` and `[Verse]` both become one `SECTION verse` line; Perl's `-- End of ...` line is dropped. |
 | Comments | `-- text`, `(text)`, `(*text*)` and `[text]` become one `COMMENT text` line. |
 | Chorus recall | Perl's `{chorus}` line is replaced by the text of the preceding chorus. |
+| Accidentals | ChordSketch's `♭` and `♯` become `b` and `#`. |
 | Hyphen fill | On both sides, runs of hyphens next to a space (`la la la-`, `- note`) become spaces. |
 | Blank lines | Blank lines and trailing spaces are ignored. |
 | ChordSketch-only lines | The metadata lines (`[Key: ...]`, `[Tempo: ...]`, ...), `[Image: ...]` lines and grid rows are dropped. |
@@ -163,6 +164,17 @@ renderings; they differ in presentation style.
 | `-- Title: My Song` | `My Song` |
 
 Perl prefixes the title with `-- Title:`. Rust renders it as a plain heading.
+
+### Accidentals
+
+| Perl | Rust |
+|------|------|
+| `Bb  F#m7b5` | `B♭  F♯m7♭5` |
+
+Perl prints chord names as written. Rust typesets the accidentals of chord
+names with the musical symbols `♭` and `♯`, as it already did for the
+`[Key: ...]` line. Each symbol is one column wide, so chords stay aligned over
+the lyrics.
 
 ### Section Markers
 

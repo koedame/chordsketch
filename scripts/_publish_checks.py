@@ -193,6 +193,52 @@ def font_license_problems(label: str, files: list[PackedFile], notice: str) -> l
     ]
 
 
+LUCIDE_LICENSE = "LICENSE-LUCIDE.txt"
+LUCIDE_SOURCE = "design-system/LICENSE-LUCIDE.txt"
+# Lucide draws every icon on a 24x24 grid with round caps and joins, so an inline
+# SVG data URL carrying both is how its icons look inside a stylesheet.
+SVG_DATA_URL = "data:image/svg+xml"
+LUCIDE_SIGNATURE = ("viewBox='0 0 24 24'", "stroke-linecap='round'", "stroke-linejoin='round'")
+STYLESHEET_SUFFIXES = (".css",)
+
+
+def lucide_icon_files(files: list[PackedFile]) -> list[str]:
+    """Stylesheets in a package that draw an icon the way Lucide's are drawn."""
+    found = []
+    for packed in files:
+        if not packed.path.endswith(STYLESHEET_SUFFIXES):
+            continue
+        text = packed.data.decode("utf-8", errors="replace").replace('"', "'").replace("%27", "'")
+        # Each data URL runs to the end of its `<svg>`; its own quotes make a regex on the URL brittle.
+        urls = [chunk.split("</svg>", 1)[0].split("%3C/svg%3E", 1)[0] for chunk in text.split(SVG_DATA_URL)[1:]]
+        if any(all(mark in url for mark in LUCIDE_SIGNATURE) for url in urls):
+            found.append(packed.path)
+    return found
+
+
+def lucide_license_problems(label: str, files: list[PackedFile]) -> list[str]:
+    """A package whose stylesheets carry Lucide icons has to ship Lucide's license text.
+
+    Lucide is ISC (the icons it inherits from Feather are MIT as well). Both
+    require the copyright notice and permission notice to appear in all copies,
+    and the icons here are inlined into the CSS the package ships, so the text
+    has to be in the tarball, as `LICENSE-LUCIDE.txt` beside the package's own
+    license. `design-system/LICENSE-LUCIDE.txt` is the original.
+    """
+    icons = lucide_icon_files(files)
+    if not icons:
+        return []
+    shipped = next((packed for packed in files if packed.path == LUCIDE_LICENSE), None)
+    if shipped is None:
+        return [
+            f"{label} ships Lucide icons inline in {', '.join(icons)} without `{LUCIDE_LICENSE}`, so the ISC and MIT "
+            f"notices they require would not travel with it; copy {LUCIDE_SOURCE} into the package directory and add it to `files`"
+        ]
+    if shipped.data.replace(b"\r\n", b"\n") != (REPO_ROOT / LUCIDE_SOURCE).read_bytes():
+        return [f"{label} ships a `{LUCIDE_LICENSE}` that differs from {LUCIDE_SOURCE}; copy the original over it"]
+    return []
+
+
 def notice_problems(label: str, files: list[PackedFile], root: str = "", *, always: bool = False) -> list[str]:
     """A package that ships compiled code has to ship the third-party notice with it.
 
@@ -726,6 +772,7 @@ def npm_tarball_problems(
     problems += npm_manifest_problems(manifest, files)
     problems += content_problems(package.name, files, package.large_files)
     problems += license_problems(package.name, files)
+    problems += lucide_license_problems(package.name, files)
     problems += npm_dependency_problems(manifest, released_together, view)
 
     with tempfile.TemporaryDirectory(prefix="npm-dry-run-") as scratch:
@@ -1565,7 +1612,11 @@ def homebrew_problems(version: str, runner: Runner = run) -> list[str]:
             if trusted.returncode != 0:
                 problems.append(f"`brew trust` refuses the {kind}:\n{tail(trusted.stdout)}")
                 continue
-            for command in (["brew", "audit", "--strict", f"--{kind}"], ["brew", "style", f"--{kind}"]):
+            # A cask is audited as macOS, and the audit fetches that platform's
+            # package index. Homebrew serves no index named just `macos` and no
+            # Intel one any more (both 404), so name a release on Apple silicon.
+            audit = ["brew", "audit", "--strict", f"--{kind}", *(["--os=tahoe", "--arch=arm"] if kind == "cask" else [])]
+            for command in (audit, ["brew", "style", f"--{kind}"]):
                 checked = runner([*command, f"publish-check/local/{package}"], REPO_ROOT, env)
                 if checked.returncode != 0:
                     problems.append(f"`{' '.join(command)}` refuses the {kind}:\n{tail(checked.stdout)}")
@@ -2097,6 +2148,32 @@ def flatpak_lint_problems(kind: str, output: str, returncode: int, update_blocke
     return problems
 
 
+def flatpak_unstamped(output: str) -> str:
+    """`build.txt` without the epoch second the build container put in front of every line."""
+    return "\n".join(line.split(" ", 1)[-1] for line in output.split("\n"))
+
+
+def flatpak_slow_steps(output: str, threshold: int = 30) -> str:
+    """The lines of the stamped `build.txt` that were followed by a silence of `threshold` seconds or more, with the length of that silence.
+
+    The build prints nothing to the job log while it runs; this says where its minutes went.
+    """
+    stamped = []
+    # Split on newlines only: a progress meter redraws itself with carriage returns, and the
+    # pieces after them carry no stamp (`str.splitlines` would read their first number as one).
+    for line in output.split("\n"):
+        epoch, _, text = line.partition(" ")
+        if epoch.isdigit():
+            stamped.append((int(epoch), text))
+    if not stamped:
+        return "flatpak-builder printed nothing"
+    rows = [f"flatpak-builder: {stamped[-1][0] - stamped[0][0]} s from its first line to its last"]
+    for (at, text), (next_at, _) in zip(stamped, stamped[1:]):
+        if next_at - at >= threshold:
+            rows.append(f"  {next_at - at:5d} s after: {text[:150]}")
+    return "\n".join(rows)
+
+
 def flatpak_launch_problems(titles: list[str]) -> list[str]:
     if FLATPAK_FAILED_TITLE in titles:
         return [f"the Flatpak shows \"{FLATPAK_FAILED_TITLE}\" on launch"]
@@ -2142,7 +2219,9 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
             f"desktop-file-validate {flatpak}/{FLATPAK_APP_ID}.desktop > /work/desktop-file.txt 2>&1; echo $? > /work/desktop-file.status; "
             # The screenshot mirror options are Flathub's (its `flathub-build`); the repo lint expects them.
             "flatpak-builder --install-deps-from=flathub --disable-rofiles-fuse --mirror-screenshots-url=https://dl.flathub.org/media --compose-url-policy=full "
-            f"--repo=repo build /work/local/{manifest} > /work/build.txt 2>&1 || exit 10; "
+            # Each line is stamped with the time it arrived, so the job log can say where the minutes went.
+            f"--repo=repo build /work/local/{manifest} 2>&1 | while IFS= read -r line; do printf '%(%s)T %s\\n' -1 \"$line\"; done > /work/build.txt; "
+            "[ \"${PIPESTATUS[0]}\" -eq 0 ] || exit 10; "
             "flatpak-builder-lint repo repo > /work/lint-repo.txt 2>&1; echo $? > /work/lint-repo.status; "
             # For each newer GNOME runtime the lint points at, the SDK extensions Flathub does not serve on the
             # branch that runtime's `org.freedesktop.Sdk.Extension` extension point names.
@@ -2160,8 +2239,10 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
             f"grep -qx -e \"{FLATPAK_STARTED_TITLE}\" -e \"{FLATPAK_FAILED_TITLE}\" /work/titles.txt && break; done; kill $app 2>/dev/null; true'"
         )
         container = runner(["docker", "run", "--rm", "--privileged", "-v", f"{REPO_ROOT}:{REPO_ROOT}:ro", "-v", f"{directory}:/work", FLATPAK_IMAGE, "bash", "-c", script], directory)
+        if (directory / "build.txt").exists():
+            print(flatpak_slow_steps((directory / "build.txt").read_text()), flush=True)
         if container.returncode == 10:
-            return problems + [f"flatpak-builder failed:\n{tail((directory / 'build.txt').read_text(), 40)}"]
+            return problems + [f"flatpak-builder failed:\n{tail(flatpak_unstamped((directory / 'build.txt').read_text()), 40)}"]
         if container.returncode == 11:
             return problems + [f"installing the built Flatpak failed:\n{tail((directory / 'install.txt').read_text())}"]
         if container.returncode != 0:
@@ -2370,6 +2451,8 @@ PACKAGING_PATHS = (
     ".github/actions/docker-release-image/*",
     ".github/actions/gradle-cache/*",
     ".github/actions/install-macports/*",
+    ".github/actions/install-napi-cli/*",
+    ".github/actions/install-snapcraft/*",
     ".github/actions/install-wasm-pack/*",
     ".github/actions/rust-cache/*",
     ".github/actions/vscode-extension-build/*",

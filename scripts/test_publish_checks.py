@@ -226,6 +226,44 @@ class LicenseTest(unittest.TestCase):
         self.assertRegex(gemspec, r's\.files\s*=\s*\[[^\]]*"LICENSE"')
 
 
+class LucideLicenseTest(unittest.TestCase):
+    LICENSE = (checks.REPO_ROOT / checks.LUCIDE_SOURCE).read_bytes()
+    CARET = b"a{background:url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 24 24' stroke-linecap='round' stroke-linejoin='round'><path d='m7 15 5 5 5-5'/></svg>\")}"
+    OWN_ICON = b"a{background:url('data:image/svg+xml,%3Csvg viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 9v6%27/%3E%3C/svg%3E')}"
+
+    def test_when_a_stylesheet_carries_a_lucide_icon_and_the_license_is_shipped_it_passes(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, self.LICENSE)]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_a_stylesheet_carries_a_lucide_icon_without_the_license_it_is_reported(self) -> None:
+        problems = checks.lucide_license_problems("@chordsketch/vue", [packed("dist/styles.css", self.CARET)])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("without `LICENSE-LUCIDE.txt`", problems[0])
+
+    def test_when_the_shipped_license_differs_from_the_original_it_is_reported(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, b"ISC\n")]
+        problems = checks.lucide_license_problems("pkg", files)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("differs from", problems[0])
+
+    def test_when_the_license_has_windows_line_endings_it_passes(self) -> None:
+        files = [packed("dist/styles.css", self.CARET), packed(checks.LUCIDE_LICENSE, self.LICENSE.replace(b"\n", b"\r\n"))]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_no_stylesheet_carries_a_lucide_icon_no_license_is_asked_for(self) -> None:
+        files = [packed("dist/styles.css", self.OWN_ICON), packed("dist/index.js", self.CARET)]
+        self.assertEqual(checks.lucide_license_problems("pkg", files), [])
+
+    def test_when_a_published_package_stylesheet_carries_a_lucide_icon_it_lists_and_holds_the_license(self) -> None:
+        for name, package in checks.NPM_PACKAGES.items():
+            directory = checks.REPO_ROOT / package.directory
+            sheets = [packed(str(path.relative_to(directory)), path.read_bytes()) for path in (directory / "src").rglob("*.css")] if (directory / "src").is_dir() else []
+            if not checks.lucide_icon_files(sheets):
+                continue
+            self.assertEqual((directory / checks.LUCIDE_LICENSE).read_bytes(), self.LICENSE, name)
+            self.assertIn(checks.LUCIDE_LICENSE, json.loads((directory / "package.json").read_text())["files"], name)
+
+
 class HomebrewFieldTest(unittest.TestCase):
     def test_when_a_formula_sets_a_field_to_a_string_it_is_declared(self) -> None:
         self.assertTrue(checks.formula_declares('class X < Formula\n  license "MIT"\nend\n', "license"))
@@ -1172,6 +1210,25 @@ class PackageRuleTest(unittest.TestCase):
 
 
 class FlathubTest(unittest.TestCase):
+    def test_a_silence_in_the_build_output_is_reported_with_its_length(self):
+        output = "100 Building module chordsketch\n101 Compiling a\n221 Compiling b\n222 Committing stage build"
+        report = checks.flatpak_slow_steps(output)
+        self.assertIn("122 s from its first line to its last", report)
+        self.assertIn("  120 s after: Compiling a", report)
+        self.assertNotIn("Building module", report.split("\n", 1)[1])
+
+    def test_a_progress_meter_redrawn_with_carriage_returns_is_one_line_of_the_build_output(self):
+        output = "1796872600 Downloading\n1796872601   0  1M\r 50  1M\r100  1M\n1796872602 Compiling a\n1796872722 Committing stage build"
+        report = checks.flatpak_slow_steps(output).split("\n")
+        self.assertEqual(report[0], "flatpak-builder: 122 s from its first line to its last")
+        self.assertEqual([row.strip() for row in report[1:]], ["120 s after: Compiling a"])
+
+    def test_a_build_without_stamped_lines_says_it_printed_nothing(self):
+        self.assertEqual(checks.flatpak_slow_steps(""), "flatpak-builder printed nothing")
+
+    def test_the_stamp_is_dropped_before_the_build_output_is_shown_as_a_failure(self):
+        self.assertEqual(checks.flatpak_unstamped("100 error: boom\n101 caused by x"), "error: boom\ncaused by x")
+
     def test_when_flatpak_builder_lint_prints_no_report_there_is_no_problem(self) -> None:
         self.assertEqual(checks.flatpak_lint_problems("manifest", "", 0), [])
 

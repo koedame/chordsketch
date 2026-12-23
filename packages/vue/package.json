@@ -1,6 +1,6 @@
 {
   "name": "@chordsketch/vue",
-  "version": "0.9.1",
+  "version": "0.11.0",
   "description": "Vue 3 components for embedding ChordPro previews, editors and chord diagrams, powered by @chordsketch/wasm",
   "license": "MIT",
   "type": "module",
@@ -45,7 +45,8 @@
   ],
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE-LUCIDE.txt"
   ],
   "scripts": {
     "build": "tsup && node -e \"require('fs').copyFileSync('src/styles.css','dist/styles.css')\"",
@@ -55,7 +56,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@chordsketch/wasm-export": "^0.9.1",
+    "@chordsketch/wasm-export": "^0.11.0",
     "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
@@ -64,12 +65,12 @@
     }
   },
   "dependencies": {
-    "@chordsketch/wasm": "^0.9.1"
+    "@chordsketch/wasm": "^0.11.0"
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
     "@vue/test-utils": "^2.4.6",
-    "jsdom": "^25.0.1",
+    "happy-dom": "^21.0.4",
     "tsup": "^9.0.0",
     "typescript": "^5.7.2",
     "vitest": "^4.1.12",
@@ -82,7 +83,7 @@
     "access": "public"
   },
   "overrides": {
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.1"
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.10"
   }
 }

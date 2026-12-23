@@ -213,7 +213,7 @@ cp packages/tree-sitter-chordpro/queries/helix/highlights.scm \
 Take the queries from `queries/helix/`, not from `queries/` one level
 up. The two directories cover the same grammar nodes but speak
 different capture vocabularies: `queries/` is written for
-nvim-treesitter (`@fold`, `@indent.zero`, `@embedded`), which Helix
+nvim-treesitter (`@fold`, `@indent.zero`, `@markup.raw.block`), which Helix
 does not read. Helix derives folds from the syntax tree itself, and
 ChordPro is flat and line-oriented, so `queries/helix/` deliberately
 ships only `highlights.scm` — there is no construct that opens an

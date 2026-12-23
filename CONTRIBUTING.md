@@ -4,8 +4,11 @@
 that anyone can read it, build it and use or fork it under the licences in
 this repository. It is not an invitation to send changes: pull requests from
 anyone other than the maintainers are not reviewed or merged and may be closed
-without a reply. Bug reports and questions can still be filed as issues
-(see below), without any promise of an answer.
+without a reply. Bug reports can still be filed as issues, and questions,
+ideas and charts you made with ChordSketch can be posted in
+[Discussions](https://github.com/koedame/chordsketch/discussions), without any
+promise of an answer. Nothing posted in either is copied into the repository:
+an idea is reimplemented by a maintainer.
 
 The rest of this document describes how the maintainers work. It is also the
 guide to building from source or working on a fork.
@@ -17,6 +20,12 @@ documentation, commit messages, PR titles and descriptions, issue titles and
 issue bodies.
 
 ## Filing Issues
+
+Issues are for bug reports. Questions, ideas and examples go to
+[Discussions](https://github.com/koedame/chordsketch/discussions) (Q&A, Ideas,
+Show and tell); a question filed as an issue is not answered there. Do not post
+secrets, personal data or the lyrics of songs that are still under copyright.
+Report a vulnerability through [SECURITY.md](SECURITY.md), never in either.
 
 - Check [existing issues](https://github.com/koedame/chordsketch/issues)
   before opening a new one.

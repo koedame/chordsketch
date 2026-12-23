@@ -10,8 +10,9 @@ name: Dependabot license notice
 # a read-only token. That event runs the workflow of the base branch with a
 # write token, so the PR branch is checked out only to be read, under three
 # guards: only Dependabot's own same-repository PRs, only when the PR touches
-# nothing but Cargo manifests and Cargo.lock, and the generation steps have no
-# token in their environment (`npm ci` runs without install scripts, `cargo
+# nothing but Cargo manifests, Cargo.lock and the notice itself (a PR the bot
+# already pushed to, or one updated from `main`, carries it), and the
+# generation steps have no token in their environment (`npm ci` runs without install scripts, `cargo
 # fetch` and `cargo about` do not run build scripts). No step restores or saves
 # a cache: a cache written from a `pull_request_target` run lands in the base
 # branch's scope, where the release builds would read it.
@@ -51,14 +52,14 @@ jobs:
       pull-requests: read
       actions: write
     steps:
-      - name: Check the PR only changes Cargo manifests and the lock file
+      - name: Check the PR only changes Cargo manifests, the lock file and the notice
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
-          if grep -Ev '^([A-Za-z0-9_./-]+/)?Cargo\.(toml|lock)$' "$RUNNER_TEMP/files.txt"; then
-            echo "::error::The files above are not Cargo manifests or Cargo.lock; not regenerating."
+          if grep -Ev '^(([A-Za-z0-9_./-]+/)?Cargo\.(toml|lock)|THIRD_PARTY_LICENSES\.md)$' "$RUNNER_TEMP/files.txt"; then
+            echo "::error::The files above are not Cargo manifests, Cargo.lock or the license notice; not regenerating."
             exit 1
           fi
 
@@ -94,7 +95,7 @@ jobs:
 
       - name: Setup Node.js
         if: steps.stale.outputs.stale == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 

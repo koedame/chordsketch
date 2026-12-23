@@ -75,7 +75,9 @@ suite("LSP configuration restart", () => {
       await config.update(
         "path",
         "/nonexistent/definitely-no-chordsketch-lsp-here",
-        vscode.ConfigurationTarget.Workspace,
+        // `chordsketch.lsp.path` is machine-scoped: it can only be
+        // written to user settings.
+        vscode.ConfigurationTarget.Global,
       );
       await new Promise((r) => setTimeout(r, 500));
       // Core regression gate: commands must still exist after the
@@ -85,7 +87,7 @@ suite("LSP configuration restart", () => {
       await config.update(
         "path",
         undefined,
-        vscode.ConfigurationTarget.Workspace,
+        vscode.ConfigurationTarget.Global,
       );
     }
   });

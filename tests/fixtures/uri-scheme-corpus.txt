@@ -1,11 +1,14 @@
 # URI-scheme sanitiser corpus, shared by every implementation of the check.
 #
-# Three copies of the same check exist and must agree on every entry here:
+# Four copies of the same check exist and must agree on every entry here:
 #   - Rust:       `is_kept_reference` in crates/render-html/src/svg_sanitize.rs
 #                 (an allowlist: only a fragment reference is kept, so `allowed`
 #                 entries only have to survive if they start with `#`)
 #   - React:      `isSafeHref` in packages/react/src/chordpro-jsx.tsx
 #   - Playground: `isSafeHref` in packages/playground/scripts/lib/docs-render.mjs
+#   - Image source: `is_safe_image_src` in crates/chordpro/src/image_path.rs
+#                 (only the `blocked` entries are read; `allowed` is a verdict
+#                 about links, and an image source is narrower)
 # Each has a test that reads this file, so adding a case here fails whichever
 # copy does not yet handle it.
 #

@@ -2,7 +2,6 @@
 ; queries/helix/highlights.scm (Helix) and
 ; packages/zed-extension/languages/chordpro/highlights.scm (Zed).
 ; A node rename in grammar.js has to be applied to all three.
-
 (comment) @comment
 
 ; Directives: {name} and {name: value}
@@ -26,7 +25,7 @@
   name: (directive_name) @keyword
   "}" @punctuation.bracket)
 
-(block_content) @embedded
+(block_content) @markup.raw.block
 
 ; Chord annotations: [Am], [G/B]
 (chord

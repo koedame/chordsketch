@@ -7,8 +7,92 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-17
+
 ### Changed
 
+- **Text output: chord names above the lyrics use `♭` and `♯`.** The chord
+  line of the plain-text output now spells accidentals with the musical
+  symbols (`B♭ E♭ F♯m7♭5`) instead of ASCII `b` and `#` (`Bb Eb F#m7b5`),
+  matching the `[Key: ...]` line and the HTML output. Column alignment with
+  the lyrics is unchanged. Anything that parses the chord line of the text
+  output for `b` / `#` needs to accept the new symbols.
+- **PDF output: chord names above the lyrics use `♭` and `♯`.** The chord
+  line of the PDF now spells accidentals with the musical symbols, like the
+  text and HTML output, and the `Key:` line and chord diagram titles show
+  them instead of a blank. The symbols come from two small embedded fonts
+  (about 3.6 KB each, regular and bold), so a song with accidentals but no
+  CJK, Greek or Cyrillic text no longer embeds the 6.5 MB CJK font and its
+  PDF drops from about 6.5 MB to a few KB.
+
+### Fixed
+
+- **MusicXML import: a document with millions of elements or attributes no
+  longer exhausts memory.** The 50 MiB input limit still let a file of 13
+  million empty elements expand into a tree of about 2 GB, and a file of
+  millions of attributes into several hundred MB. The importer now rejects a
+  document with more than 2,000,000 elements and attributes together with an
+  error (`XML node count limit of 2000000 (elements and attributes)
+  exceeded`). Real scores of up to roughly 30–40 MiB are unaffected.
+- **PDF output: CJK, Greek and Cyrillic text was drawn with the wrong
+  glyphs.** The text was written with glyph indices where the embedded
+  CID-keyed font expects CIDs, so PDF viewers showed unrelated
+  characters in place of the lyrics and titles. The text is now written
+  with the CIDs, and copying or searching the text of the PDF is unchanged.
+- **Transposing chords written with `♭` and `♯`.** A root or bass note
+  followed by `♭` or `♯` (`[D♭]`, `[C♯m]`, `[E♭/G]`) is now read as a flat or
+  sharp, so it transposes like `Db`, `C#m` and `Eb/G`. Previously the symbol was
+  kept as an extension and the result was a malformed name such as `D#♭`.
+  Tensions like the `♭9` in `C7♭9` are unchanged.
+- **Language server: diagnostics, completion and hover agree on line numbers
+  in a file whose lines end in a bare CR.** Completion and hover used a line
+  splitter that ignores a bare CR, so they pointed at different lines than
+  the diagnostics. All three now count lines the same way; columns are
+  unchanged.
+- **Text output: chords drifted away from lyrics that contain a tab.** A
+  tab was measured as zero columns, but a terminal advances it to the next
+  multiple of 8, so every chord after a tab sat left of its lyrics. Tabs in
+  lyrics are now expanded to spaces at 8-column tab stops before the width is
+  measured, so each chord stays above the lyrics it belongs to.
+
+### Security
+
+- **Text output: terminal control characters in a song are replaced.** A
+  song file could put ESC, BEL or C1 control characters (title and clipboard
+  escape sequences, reset, CSI) into the plain-text output and have them
+  reach the terminal that printed it. Every control character other than tab
+  and newline is now replaced with U+FFFD, and column alignment is measured
+  after the replacement.
+- **`serde_json` is updated to 1.0.157**, which fixes RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659 reported against 1.0.154.
+
+## [0.10.0] - 2026-12-08
+
+### Changed
+
+- **Claude Code plugin: renamed from `chordsketch` to `koedame`.** The
+  plugin is now installed as `koedame@chordsketch` (the marketplace is
+  still `chordsketch`), and its skill appears as `koedame:chordpro`, in line
+  with the other plugins koedame publishes. To switch, uninstall the old one
+  and install the new one:
+  `/plugin uninstall chordsketch@chordsketch`, then
+  `/plugin install koedame@chordsketch`.
+- **Every release asset is now listed in `checksums.txt` and attested.**
+  The npm tarballs and the XCFramework were missing from `checksums.txt`
+  and nothing carried an attestation. The release workflow now regenerates
+  `checksums.txt` over all assets and attests them with build provenance;
+  see "Verifying a download" in the README.
+- **Before 1.0, only the newest version of each package is installable.**
+  Once a release is published, `yank-old-versions.yml` yanks every older
+  version of the workspace crates on crates.io and deprecates every older
+  version of the npm packages. Existing lockfiles keep working; a new
+  install just no longer picks an older version, which may carry a
+  vulnerability a later version fixed. Both marks can be undone
+  (`cargo yank --undo`, `npm deprecate <package>@<version> ""`).
+- **VS Code extension: `chordsketch.lsp.path` is now machine-scoped.** The
+  setting is read only from user (or remote) settings and is ignored in
+  workspace and folder settings. If you set it in a workspace
+  `settings.json`, move it to your user settings.
 - **Breaking: external notation tools are off by default.** ABC, Lilypond
   and MusicXML sections are no longer handed to abc2svg, Lilypond or
   MuseScore just because the tool is installed: `delegates.abc2svg`,
@@ -56,6 +140,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tree-sitter-chordpro` gives a CRLF file the same tree as an LF file.**
+  The carriage return of each line ending used to reach the tree as a
+  stray `content_line` holding a `lyrics` node of just `\r`, after every
+  directive and delegate block, and it was part of every comment and of
+  the last `lyrics` of a line. The grammar now leaves the `\r` out of
+  `lyrics`, `chord_name` and comments, and a corpus file with CRLF input
+  keeps this covered.
 - **PDF output: PNG images with transparency are painted correctly.** An
   RGBA or gray + alpha PNG came out as its alpha mask instead of the
   picture (the page referenced the soft-mask object rather than the image),
@@ -63,7 +154,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   viewer. Indexed PNGs with a `tRNS` chunk and gray / RGB PNGs with a
   transparent color are now transparent too, and indexed PNGs stored with
   the Sub, Average or Paeth filter no longer decode with a wrong pixel
-  size.
+  size. The alpha mask built for an indexed PNG with a `tRNS` chunk is held
+  to the same 256 MiB decode limit as the image data; an image over the
+  limit is skipped like any other image the decoder refuses.
+- **The npm packages that inline Lucide icons ship its license.**
+  `@chordsketch/react`, `@chordsketch/react-ui`, `@chordsketch/vue` and
+  `@chordsketch/svelte` draw the `chevrons-up-down` caret in their
+  stylesheets from Lucide (ISC, with the Feather-derived icons under MIT),
+  and the tarballs did not carry the notice. Each now includes
+  `LICENSE-LUCIDE.txt`.
 - **Transposing a minor-key song now spells the key and its chords as
   F♯m / C♯m / G♯m** instead of the 9-, 8- and 7-flat keys `Gbm` / `Dbm` /
   `Abm`. The key spelling table is now mode-aware (`Bbm` and `Ebm` keep
@@ -76,6 +175,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from 1.3.2 to 1.4.
 - **`url` 2.5.9** clears RUSTSEC-2026-0592.
 - **`cookie` 0.18.3** clears RUSTSEC-2026-0594.
+- **`dompurify` 3.5.0** clears GHSA-qm7q-q8h9-jg8q (a `SAFE_FOR_TEMPLATES`
+  bypass). It is used only at build time by the documentation renderer,
+  which does not enable that option.
+- **`cross-spawn`, `minimatch`, `glob` and `ws`** are raised to their patched
+  releases in the VS Code extension, Vue, playground and lint lockfiles,
+  clearing GHSA-ghv9-86vm-4v8m, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  GHSA-hqmv-qgp3-jx75, GHSA-qxr8-q827-836c and GHSA-37g9-w4hg-h9qr.
 
 ## [0.9.1] - 2026-11-16
 

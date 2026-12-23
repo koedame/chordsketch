@@ -9,9 +9,21 @@ on:
   # runs the required checks on the merge group before it lands.
   merge_group:
 
+# Only a newer push to the same PR cancels an older run. Pushes to `main`
+# and manual dispatches always run to completion, so every commit on `main`
+# keeps its own result. A merge-queue group is named after the PR and the
+# base commit it is built on, so the same ref coming back means the same
+# entry was queued again; the earlier run is then dead weight and must not
+# hold the group (and its runners) until it finishes by itself.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+# Every job carries a `timeout-minutes` of 2-3 times its slowest successful
+# run since 11/24 (Format 0.5 min, Clippy 2.4, guards 1.5, Test 8.0, Desktop
+# smoke 8.2 once the slow apt mirrors are excluded). The default is 360
+# minutes, and one job stuck that long keeps the merge-queue group busy. The
+# limit counts from the job's start, not from the wait for a runner.
 
 # Fail-closed default: jobs that need write scopes must opt in via
 # job-level `permissions:`. See issue #1839.
@@ -25,6 +37,7 @@ jobs:
   fmt:
     name: Format
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,6 +53,7 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -70,23 +84,14 @@ jobs:
         # parser.
         run: cargo clippy -p chordsketch-render-ireal --features png,pdf --all-targets -- -D warnings
 
-  doc:
-    name: Docs
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-
-      - uses: ./.github/actions/rust-cache
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # Folded in from a job of its own: `cargo doc` reuses the metadata the
+      # clippy runs above already built, and a second job paid for a second
+      # checkout, toolchain install and cache restore of the same dependency
+      # graph. `Clippy` is a required check, so a documentation warning now
+      # fails it too.
       - name: Build docs (warnings as errors)
-        # See the clippy job for the `chordsketch-desktop` exclusion rationale.
+        if: ${{ !cancelled() }}
+        # See the first step for the `chordsketch-desktop` exclusion rationale.
         #
         # `--features chordsketch-render-ireal/png,chordsketch-render-ireal/pdf`
         # doc-checks the feature-gated `png` (#2064) and `pdf`
@@ -101,38 +106,6 @@ jobs:
             --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings"
-
-  eslint:
-    name: ESLint
-    # A minimal rule set (`tools/lint/eslint.config.mjs`) over the TypeScript
-    # packages. It exists so that the `eslint-disable` comments in the source
-    # are checked: `reportUnusedDisableDirectives` fails a directive that
-    # suppresses nothing, which is what any directive was before this job
-    # existed. It parses without type information and needs nothing from the
-    # packages' own `node_modules`, so it installs only `tools/lint`.
-    #
-    # Its own job rather than a `guards` step: those are Python-only. It runs
-    # on every pull request like the other guarantees, so it has no `paths:`
-    # filter, and it compiles no Rust, so it has no `rust-cache` entry.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: tools/lint/package-lock.json
-
-      - name: Install ESLint
-        run: npm ci --ignore-scripts --prefix tools/lint
-
-      - name: Lint the TypeScript packages
-        run: >-
-          npx --prefix tools/lint eslint --config tools/lint/eslint.config.mjs
-          packages/react packages/react-ui packages/ui-irealb-editor
-          packages/playground packages/vscode-extension packages/svelte
-          packages/vue apps/desktop
 
   guards:
     name: Repository guards
@@ -157,6 +130,7 @@ jobs:
     # jobs had: a push that breaks three guards reports all three in one run
     # instead of stopping at the first.
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,6 +226,39 @@ jobs:
       - name: Runners are GitHub-hosted and not chosen by a variable
         if: ${{ !cancelled() }}
         run: python3 scripts/check-runs-on.py
+
+      # A tag is checked out by its full `refs/tags/...` name, so the ref
+      # can only name a tag.
+      - name: Tags are checked out by their full name
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-checkout-tag-ref.py
+
+      # A tool installed from a registry names its version, so a build does
+      # not pick up whatever release the registry serves on the day.
+      - name: Registry installs name a version
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-tool-installs.py
+
+      # The workflows that carry a required check run on every pull request and
+      # on the merge queue: a check that does not report leaves the pull
+      # request pending until the queue times out.
+      - name: Required workflows report on pull requests and the merge queue
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-required-workflows.py
+
+      # Everything tracked is written in English. The few files that hold
+      # Japanese or Korean as test data are listed, with their line counts, in
+      # `ci/english-only-baseline.json`. The title, body and commit messages of
+      # a pull request are checked by `pr-metadata.yml`.
+      - name: Tracked text is English
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-english-only.py
+
+      # The text, HTML and PDF renderers are tested on the same directives and
+      # share their input limits (`MAX_COLUMNS`).
+      - name: Renderer parity
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-renderer-parity.py
 
       # The Windows preview handler and the desktop app ship in one installer
       # and embed WebView2 through the same `wry` / `windows` / `windows-core`,
@@ -359,11 +366,13 @@ jobs:
       # reads files and nothing here builds.
       - name: Setup Node.js
         if: ${{ !cancelled() }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: packages/playground/package-lock.json
+          cache-dependency-path: |
+            packages/playground/package-lock.json
+            tools/lint/package-lock.json
 
       - name: Install the playground's npm packages for the notice tests
         if: ${{ !cancelled() }}
@@ -393,6 +402,12 @@ jobs:
             scripts/test_check_must_use.py \
             scripts/test_check_suppressions.py \
             scripts/test_check_runs_on.py \
+            scripts/test_check_checkout_tag_ref.py \
+            scripts/test_check_tool_installs.py \
+            scripts/test_check_required_workflows.py \
+            scripts/test_check_english_only.py \
+            scripts/test_check_pr_metadata.py \
+            scripts/test_check_renderer_parity.py \
             scripts/test_pr_automation_same_repo.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \
@@ -412,9 +427,41 @@ jobs:
             exit 1
           fi
 
+      # A minimal rule set (`tools/lint/eslint.config.mjs`) over the TypeScript
+      # packages. It exists so that the `eslint-disable` comments in the source
+      # are checked: `reportUnusedDisableDirectives` fails a directive that
+      # suppresses nothing. It parses without type information and needs
+      # nothing from the packages' own `node_modules`, so it installs only
+      # `tools/lint`. Like every other step here it runs on every pull request.
+      #
+      # It was a job of its own, ~20 s of work behind its own checkout and
+      # runner setup; Node is already set up above for the notice tests.
+      - name: Install ESLint
+        if: ${{ !cancelled() }}
+        run: npm ci --ignore-scripts --prefix tools/lint
+
+      - name: Lint the TypeScript packages with ESLint
+        if: ${{ !cancelled() }}
+        run: >-
+          npx --prefix tools/lint eslint --config tools/lint/eslint.config.mjs
+          packages/react packages/react-ui packages/ui-irealb-editor
+          packages/playground packages/vscode-extension packages/svelte
+          packages/vue apps/desktop
+
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.runner || matrix.os }}
+    timeout-minutes: 20
+    env:
+      # No debug info in the test build. A cold workspace test build is
+      # about twice as fast without it and its `target/` is under two fifths
+      # the size (measured on one machine: 166 s and 6.2 GB with it, 65 s and
+      # 2.3 GB without), and the Actions cache that holds `target/` is shared
+      # with every other workflow's within a 10 GiB budget. A failing
+      # assertion still reports file and line; only symbolised backtraces of a
+      # panic are lost. Debug assertions and overflow checks, which the
+      # dev/test profile enables, are untouched.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -425,6 +472,8 @@ jobs:
           # `ubuntu-24.04`, a fixed image rather than a label that moves.
           - os: ubuntu-latest
             runner: ubuntu-24.04
+          - os: macos-latest
+            runner: ${{ github.event_name == 'push' && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -478,13 +527,18 @@ jobs:
     # without a `paths:` filter so any workspace or dep change is
     # exercised.
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Tauri system dependencies
+        # The mirror once served this step at ~10 kB/s for over an hour and
+        # apt never gave up, because the transfer never stalled. Normally it
+        # takes 0.5-1.6 minutes, so a limit here ends a slow mirror early.
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libayatana-appindicator3-dev \
@@ -508,7 +562,7 @@ jobs:
         uses: ./.github/actions/install-wasm-pack
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm

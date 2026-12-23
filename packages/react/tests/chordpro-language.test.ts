@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pure logic / source-text checks: no DOM is touched, so skip the DOM environment.
 import { StringStream } from '@codemirror/language';
 import { describe, expect, test } from 'vitest';
 

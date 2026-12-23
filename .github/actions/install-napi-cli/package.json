@@ -1,0 +1,9 @@
+{
+  "name": "install-napi-cli",
+  "private": true,
+  "description": "The @napi-rs/cli the native Node.js addon is built with, installed from the lockfile next to this file.",
+  "license": "MIT",
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1"
+  }
+}

@@ -122,8 +122,10 @@ runs:
         echo "CHORDSKETCH_BIN=${BIN}" >> "$GITHUB_ENV"
 
     # ---- install: Linux and macOS -------------------------------------------
-    # Downloads the pre-built tarball, verifies SHA-256 checksum against
-    # publisher-signed checksums.txt, and extracts the binary.
+    # Downloads the pre-built tarball, verifies its SHA-256 checksum against
+    # the checksums.txt published on the same Release (this catches a
+    # corrupt download; it does not authenticate the release), and extracts
+    # the binary.
     # Python is used for checksum computation to avoid sha256sum (GNU-only)
     # vs shasum (BSD-only) portability differences across Linux and macOS.
     - name: Install ChordSketch (Linux / macOS)
@@ -202,7 +204,7 @@ runs:
         Invoke-WebRequest -Uri "$baseUrl/$filename"     -OutFile $zipPath      -UseBasicParsing -Headers $headers
         Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $checksumPath -UseBasicParsing -Headers $headers
 
-        # Verify SHA-256 against publisher-signed checksums.txt
+        # Verify SHA-256 against the checksums.txt published on the same Release
         $expected = (Get-Content $checksumPath | Where-Object { $_ -match [regex]::Escape($filename) }) `
           -split '\s+' | Where-Object { $_ -match '^[0-9a-f]{64}$' } | Select-Object -First 1
         if (-not $expected) { throw "Checksum entry for $filename not found in checksums.txt" }

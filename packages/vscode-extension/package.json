@@ -2,7 +2,7 @@
   "name": "chordsketch",
   "displayName": "ChordSketch",
   "description": "ChordPro language support with syntax highlighting, diagnostics, completions, and a live HTML preview panel.",
-  "version": "0.9.1",
+  "version": "0.11.0",
   "publisher": "koedame",
   "icon": "icon.png",
   "license": "MIT AND OFL-1.1",
@@ -134,7 +134,8 @@
         "chordsketch.lsp.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the chordsketch-lsp binary. If empty, the extension looks on the system PATH first, then falls back to the bundled binary (if present)."
+          "scope": "machine",
+          "description": "Path to the chordsketch-lsp binary. Can only be set in user (or remote) settings, not in workspace or folder settings. If empty, the extension looks on the system PATH first, then falls back to the bundled binary (if present)."
         }
       }
     }
@@ -152,7 +153,7 @@
   },
   "dependencies": {
     "@chordsketch/react": "file:../react",
-    "@chordsketch/wasm": "^0.9.1",
+    "@chordsketch/wasm": "^0.11.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "vscode-languageclient": "^9.0.1"
@@ -180,7 +181,7 @@
     "mocha": {
       "diff": "^8.0.4"
     },
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.1"
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.10"
   }
 }

@@ -1,0 +1,87 @@
+==================
+CRLF line endings: comment and directive
+==================
+
+# a comment
+{title: Hi}
+{capo 3}
+{new_song}
+
+---
+
+(source_file
+  (comment)
+  (directive
+    name: (directive_name)
+    value: (directive_value))
+  (directive
+    name: (directive_name)
+    value: (directive_value))
+  (directive
+    name: (directive_name)))
+
+==================
+CRLF line endings: chords and lyrics
+==================
+
+[Am]Hello [G]world
+no chords here
+
+[C]last line
+
+---
+
+(source_file
+  (content_line
+    (chord
+      (chord_name))
+    (lyrics)
+    (chord
+      (chord_name))
+    (lyrics))
+  (content_line
+    (lyrics))
+  (content_line
+    (chord
+      (chord_name))
+    (lyrics)))
+
+==================
+CRLF line endings: delegate block
+==================
+
+{start_of_abc}
+X:1
+K:C
+
+{end_of_abc}
+
+---
+
+(source_file
+  (delegate_block
+    (block_start_directive
+      name: (directive_name))
+    (block_content)
+    (block_end_directive
+      name: (directive_name))))
+
+==================
+CRLF line endings: verse section keeps its chords
+==================
+
+{start_of_verse}
+[Am]Hello
+{end_of_verse}
+
+---
+
+(source_file
+  (directive
+    name: (directive_name))
+  (content_line
+    (chord
+      (chord_name))
+    (lyrics))
+  (directive
+    name: (directive_name)))

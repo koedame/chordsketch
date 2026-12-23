@@ -9,7 +9,11 @@ function getSelect(): HTMLSelectElement {
 
 // Text shown on the currently-selected option.
 function getSelectedText(): string {
-  return getSelect().selectedOptions[0]?.textContent ?? '';
+  // `options[selectedIndex]` rather than `selectedOptions`: happy-dom
+  // serves a stale `selectedOptions` collection after the selection
+  // changes on a re-render.
+  const select = getSelect();
+  return select.options[select.selectedIndex]?.textContent ?? '';
 }
 
 describe('useTranspose', () => {

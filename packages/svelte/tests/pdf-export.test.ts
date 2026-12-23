@@ -27,7 +27,7 @@ function makePdfLoader(stub: PdfStub): WasmLoader {
   return vi.fn(async () => stub as unknown as Awaited<ReturnType<WasmLoader>>);
 }
 
-// jsdom does not implement URL.createObjectURL; stub it so
+// The DOM test environment does not implement URL.createObjectURL; stub it so
 // `triggerDownload`'s blob flow runs.
 let createObjectURL: ReturnType<typeof vi.fn>;
 let revokeObjectURL: ReturnType<typeof vi.fn>;
@@ -38,7 +38,7 @@ beforeEach(() => {
   revokeObjectURL = vi.fn();
   Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
   Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
-  // Stub the anchor click as well: jsdom answers a real one with an
+  // Stub the anchor click as well: a DOM environment may answer a real one with an
   // unimplemented-navigation error on the timer queue, which would
   // bury the test output in stack traces.
   click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);

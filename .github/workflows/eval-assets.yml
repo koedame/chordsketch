@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: eval-assets-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' || github.event_name == 'merge_group' }}
 
 jobs:
   eval-assets:

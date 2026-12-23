@@ -14,7 +14,7 @@ MusicXML.
 
 ```
 /plugin marketplace add koedame/chordsketch
-/plugin install chordsketch@chordsketch
+/plugin install koedame@chordsketch
 ```
 
 Both lines are typed inside Claude Code. The plugin carries the skill only —
@@ -52,7 +52,7 @@ The reference files are loaded on demand, so the always-resident cost is
 
 The plugin version tracks the ChordSketch workspace version. Claude Code caches
 plugins per version, so a release is what makes an updated skill reach an
-installed client; `/plugin update chordsketch@chordsketch` pulls it in.
+installed client; `/plugin update koedame@chordsketch` pulls it in.
 
 ## Links
 

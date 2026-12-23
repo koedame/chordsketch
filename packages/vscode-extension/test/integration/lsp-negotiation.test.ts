@@ -71,7 +71,8 @@ suite("LSP negotiation (stub server)", () => {
       await config.update(
         "path",
         stubPath,
-        vscode.ConfigurationTarget.Workspace,
+        // Machine-scoped setting: user settings only.
+        vscode.ConfigurationTarget.Global,
       );
 
       // Poll for the trace file with a generous deadline: the restart
@@ -103,7 +104,7 @@ suite("LSP negotiation (stub server)", () => {
       await config.update(
         "path",
         undefined,
-        vscode.ConfigurationTarget.Workspace,
+        vscode.ConfigurationTarget.Global,
       );
       // Restore the env the way we found it (even if undefined, so
       // other tests in the suite do not pick up a dangling path).
