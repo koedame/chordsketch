@@ -541,10 +541,54 @@ fn char_width(c: char) -> f32 {
     0.52 // WinAnsiEncoding non-ASCII (Latin-1 Supplement, WinAnsi 0x80–0x9F)
 }
 
-/// Compute text width in points for a string at the given font size.
+#[must_use]
+fn char_width_bold(c: char) -> f32 {
+    #[rustfmt::skip]
+    const WIDTHS: [f32; 95] = [
+        0.278, 0.333, 0.474, 0.556, 0.556, 0.889, 0.722, 0.238,
+        0.333, 0.333, 0.389, 0.584, 0.278, 0.333, 0.278, 0.278,
+        0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556, 0.556,
+        0.333, 0.333, 0.584, 0.584, 0.584, 0.611, 0.975,
+        0.722, 0.722, 0.722, 0.722, 0.667, 0.611, 0.778, 0.722, 0.278, 0.556,
+        0.722, 0.611, 0.833, 0.722, 0.778, 0.667, 0.778, 0.722, 0.667, 0.611,
+        0.722, 0.667, 0.944, 0.667, 0.667, 0.611,
+        0.333, 0.278, 0.333, 0.584, 0.556, 0.333,
+        0.556, 0.611, 0.556, 0.611, 0.556, 0.333, 0.611, 0.611, 0.278, 0.278,
+        0.556, 0.278, 0.889, 0.611, 0.611, 0.611, 0.611, 0.389, 0.556, 0.333,
+        0.611, 0.556, 0.778, 0.556, 0.556, 0.500,
+        0.389, 0.280, 0.389, 0.584,
+    ];
+    let code = c as u32;
+    if (32..=126).contains(&code) {
+        return WIDTHS[(code - 32) as usize];
+    }
+    if let Some(font) = cid_font_for(c, true) {
+        return font.advance(c) / 1000.0;
+    }
+    0.52
+}
+
+fn char_width_for(c: char, bold: bool) -> f32 {
+    if bold {
+        char_width_bold(c)
+    } else {
+        char_width(c)
+    }
+}
+
+#[must_use]
+fn text_width_bold(s: &str, font_size: f32, bold: bool) -> f32 {
+    s.chars().map(|c| char_width_for(c, bold) * font_size).sum()
+}
+
+#[must_use]
+fn text_width_in(s: &str, font_size: f32, font: Font) -> f32 {
+    text_width_bold(s, font_size, font.is_bold())
+}
+
 #[must_use]
 fn text_width(s: &str, font_size: f32) -> f32 {
-    s.chars().map(|c| char_width(c) * font_size).sum()
+    text_width_bold(s, font_size, false)
 }
 
 /// Table of Contents entry font size.
@@ -1271,9 +1315,9 @@ fn render_lyrics(
             doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
         }
         let text_w = text_width(&seg.text, lyrics_size);
-        let chord_w = chord_display
-            .as_ref()
-            .map_or(0.0, |name| text_width(name, chord_size) + 2.0);
+        let chord_w = chord_display.as_ref().map_or(0.0, |name| {
+            text_width_in(name, chord_size, Font::HelveticaBold) + 2.0
+        });
         x += text_w.max(chord_w);
     }
 
@@ -1348,7 +1392,7 @@ fn render_span_list(
                     (false, false) => Font::Helvetica,
                 };
                 doc.text_at_raw(text, font, font_size, x, y);
-                x += text_width(text, font_size);
+                x += text_width_in(text, font_size, font);
             }
             TextSpan::Bold(children) => {
                 x = render_span_list(children, doc, x, y, font_size, true, italic);
@@ -1829,7 +1873,7 @@ impl PdfTitleLayout {
             return;
         }
         let gap = 1.0;
-        let x0 = base_x + text_width(&self.base, self.base_font) + gap;
+        let x0 = base_x + text_width_in(&self.base, self.base_font, Font::HelveticaBold) + gap;
         // Tension column — bottom row baseline aligned with the base baseline,
         // higher degrees stacked upward (PDF y increases upward).
         let col_w = self
@@ -1837,7 +1881,7 @@ impl PdfTitleLayout {
             .iter()
             .map(|t| text_width(t, self.tension_font))
             .fold(0.0_f32, f32::max);
-        let paren_w = text_width("(", self.paren_font);
+        let paren_w = text_width_in("(", self.paren_font, Font::HelveticaBold);
         let col_x = x0 + paren_w + gap;
         for (i, t) in self.tensions.iter().enumerate() {
             let baseline = baseline_y + i as f32 * self.line_h;
@@ -2508,6 +2552,11 @@ fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32, u8)> {
 /// PNG file signature (8 bytes).
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
+/// The IHDR interlace method for a non-interlaced image. Adam7 (1) stores
+/// the pixels in seven passes, which the `/FlateDecode` predictor cannot
+/// read as rows.
+const PNG_NO_INTERLACE: u8 = 0;
+
 /// Parsed PNG image data ready for PDF embedding.
 struct PngInfo {
     /// Image width in pixels.
@@ -2561,6 +2610,10 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
     let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
     let bit_depth = data[24];
     let color_type = data[25];
+    let interlace_method = data[28];
+    if interlace_method != PNG_NO_INTERLACE {
+        return None;
+    }
 
     // Collect IDAT chunks and optionally PLTE.
     let mut idat_chunks: Vec<u8> = Vec::new();
@@ -2573,15 +2626,13 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
             u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         let ctype = &data[pos + 4..pos + 8];
 
-        // Guard against malformed chunk lengths.
-        if pos + 12 + chunk_len > data.len() + 4 {
-            break;
-        }
         let chunk_data_start = pos + 8;
-        let chunk_data_end = chunk_data_start + chunk_len;
-        if chunk_data_end > data.len() {
+        let Some(chunk_data_end) = chunk_data_start
+            .checked_add(chunk_len)
+            .filter(|&end| end <= data.len())
+        else {
             break;
-        }
+        };
 
         if ctype == b"IDAT" {
             idat_chunks.extend_from_slice(&data[chunk_data_start..chunk_data_end]);
@@ -2594,7 +2645,7 @@ fn parse_png(data: &[u8]) -> Option<PngInfo> {
         }
 
         // 4 (length) + 4 (type) + chunk_len + 4 (CRC)
-        pos += 12 + chunk_len;
+        pos = chunk_data_end + 4;
     }
 
     if idat_chunks.is_empty() {
@@ -3287,7 +3338,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
         }
@@ -3346,7 +3397,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
         }
@@ -3409,7 +3460,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width(seg, size);
+                cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
             ops_batch.push("0 0 0 rg".to_string()); // reset to black
@@ -5355,6 +5406,61 @@ mod inline_markup_tests {
         let content = String::from_utf8_lossy(&bytes);
         assert!(content.contains("Am"));
         assert!(content.contains("bold"));
+    }
+
+    fn td_x_of(content: &str, literal: &str) -> f32 {
+        let tj = format!("({literal}) Tj");
+        let lines: Vec<&str> = content.lines().collect();
+        let idx = lines
+            .iter()
+            .position(|l| *l == tj)
+            .unwrap_or_else(|| panic!("no `{tj}` in content stream"));
+        let td = lines[idx - 1];
+        assert!(
+            td.ends_with(" Td"),
+            "expected a Td before `{tj}`, got `{td}`"
+        );
+        td.split_whitespace().next().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn test_bold_span_advances_by_helvetica_bold_width() {
+        let song = chordsketch_chordpro::parse("<b>Wonderful</b> day").unwrap();
+        let bytes = render_song(&song);
+        let content = String::from_utf8_lossy(&bytes);
+        let left = td_x_of(&content, "Wonderful");
+        let afm: [f32; 9] = [
+            944.0, 611.0, 611.0, 611.0, 556.0, 389.0, 333.0, 611.0, 278.0,
+        ];
+        let expected = left + afm.iter().sum::<f32>() * LYRICS_SIZE / 1000.0;
+        let actual = td_x_of(&content, " day");
+        assert!(
+            (actual - expected).abs() <= 0.011,
+            "text after a bold span starts at {actual}, expected {expected} (Helvetica-Bold widths)"
+        );
+    }
+
+    #[test]
+    fn test_bold_char_width_differs_from_regular() {
+        assert!((char_width_bold('W') - 0.944).abs() < 1e-6);
+        assert!((char_width_bold('a') - 0.556).abs() < 1e-6);
+        assert!((char_width_bold('i') - 0.278).abs() < 1e-6);
+        assert!(char_width_bold('A') > char_width('A'));
+    }
+
+    #[test]
+    fn test_chord_name_width_uses_bold_metrics() {
+        let song = chordsketch_chordpro::parse("[Gsus4]a[D]b").unwrap();
+        let bytes = render_song(&song);
+        let content = String::from_utf8_lossy(&bytes);
+        let first = td_x_of(&content, "Gsus4");
+        let next = td_x_of(&content, "D");
+        let afm: [f32; 5] = [778.0, 556.0, 611.0, 556.0, 556.0];
+        let expected = first + afm.iter().sum::<f32>() * CHORD_SIZE / 1000.0 + 2.0;
+        assert!(
+            (next - expected).abs() <= 0.011,
+            "next chord starts at {next}, expected {expected} (Helvetica-Bold widths)"
+        );
     }
 
     #[test]
@@ -7707,6 +7813,23 @@ mod png_tests {
     fn test_parse_png_invalid_signature() {
         assert!(parse_png(b"not a png").is_none());
         assert!(parse_png(&[]).is_none());
+    }
+
+    #[test]
+    fn when_a_png_is_interlaced_it_is_not_embedded() {
+        let pixels = vec![0, 128, 255];
+        let mut png = build_png(3, 1, 8, 0, &pixels);
+        assert!(parse_png(&png).is_some());
+        png[28] = 1;
+        assert!(parse_png(&png).is_none());
+    }
+
+    #[test]
+    fn when_a_png_chunk_length_runs_past_the_end_the_chunk_is_ignored() {
+        let mut png = build_png(3, 1, 8, 0, &[0, 128, 255]);
+        let iend = png.len() - 12;
+        png[iend..iend + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(parse_png(&png).is_some());
     }
 
     #[test]

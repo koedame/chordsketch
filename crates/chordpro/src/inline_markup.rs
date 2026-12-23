@@ -275,7 +275,7 @@ fn span_tag_at_start(s: &str) -> Option<(SpanAttributes, usize)> {
     }
 
     // Find the closing '>'
-    let closing = s.find('>')?;
+    let closing = s.find(['<', '>']).filter(|&i| s.as_bytes()[i] == b'>')?;
 
     // Parse attributes from the region between "span " and ">"
     let attr_str = &s[4..closing].trim();
@@ -1058,6 +1058,25 @@ mod tests {
         // 4-byte emoji starting at byte 3; `tag_name_at_start` used to slice
         // `s[..5]` which falls inside the emoji.
         assert!(!has_inline_markup("<abc🎸xyz"));
+    }
+
+    #[test]
+    fn many_unclosed_span_tags_are_parsed_in_linear_time() {
+        let input = "<span ".repeat(200_000);
+        let start = std::time::Instant::now();
+        assert!(!has_inline_markup(&input));
+        assert_eq!(parse_inline_markup(&input), vec![TextSpan::Plain(input)]);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_span_tag_is_not_closed_by_a_gt_after_another_lt() {
+        assert!(!has_inline_markup("<span x<y>"));
+        assert!(has_inline_markup("<span foreground=\"red\">x</span>"));
     }
 
     #[test]

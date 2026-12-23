@@ -50,7 +50,7 @@ inputs:
   # doesn't need to enumerate them. The Apple certificate is imported
   # into a keychain by its own step; Tauri's build step reads the
   # rest as env vars when present. Absent values produce unsigned
-  # bundles, matching the pre-#2075 state.
+  # bundles, matching the current state.
   apple-signing-identity:
     required: false
     default: ""
@@ -141,7 +141,7 @@ runs:
       # error "install-action does not support semver operators:
       # '^2'". Bump this line when Tauri CLI cuts a new release
       # we want to pick up.
-      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
       with:
         tool: tauri-cli@2.10.1
 
@@ -359,7 +359,7 @@ runs:
         BUILD_CONFIG: ${{ inputs.build-config }}
         TARGET: ${{ inputs.target }}
         # Tauri's build step reads these env vars when present;
-        # empty defaults produce unsigned bundles (the pre-#2075
+        # empty defaults produce unsigned bundles (the current
         # state). `APPLE_CERTIFICATE` is deliberately absent: the
         # import step above has already put it in a keychain, and
         # handing it to the bundler as well would import it a second
