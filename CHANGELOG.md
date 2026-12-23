@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as the start of a bass note, so the chord was not recognised and stayed in
   the original key. A slash between two digits is now part of the extension
   (`C6/9` up a semitone is `C#6/9`), and `[C6/9/E]` keeps `E` as the bass.
+  Plain-text chord lines, the iReal export and the iReal import read these
+  chords the same way.
 - **PDF output: text after bold text overlapped it.** Bold text and chord
   names were measured with the widths of the regular font, which are
   narrower. They are now measured with the bold font's own widths.
