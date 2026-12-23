@@ -605,10 +605,13 @@ fn ireal_extension(path: &str) -> bool {
 ///    pipeline whether or not the file is currently readable, so
 ///    typo-ed paths still surface a clear iReal-side error rather
 ///    than being silently routed through the ChordPro parser.
-/// 3. Content sniff — for untyped files (no recognised extension),
-///    reads at most the first KiB and matches the same prefix as
-///    step 1. An adversarial caller cannot force a multi-GiB read
-///    just to make the detection decision.
+/// 3. Content sniff — for untyped regular files (no recognised
+///    extension), reads at most the first KiB and matches the same
+///    prefix as step 1. An adversarial caller cannot force a multi-GiB
+///    read just to make the detection decision. A pipe, FIFO or
+///    `/dev/stdin` is not sniffed: what the sniff reads from it would be
+///    missing when the input is read for rendering, so such an input is
+///    ChordPro unless `--from ireal` says otherwise.
 fn sniff_is_ireal(arg: &str) -> bool {
     let trimmed = arg.trim_start();
     if trimmed.starts_with("irealb://") || trimmed.starts_with("irealbook://") {
@@ -620,6 +623,9 @@ fn sniff_is_ireal(arg: &str) -> bool {
     // Fall back to reading the file's first KiB. Errors during
     // sniff fall back to "not iReal" so we don't pre-empt the
     // ChordPro path's own error reporting.
+    if !fs::metadata(arg).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
     let Ok(mut file) = fs::File::open(arg) else {
         return false;
     };
@@ -690,6 +696,9 @@ fn run_ireal_render(files: &[String], output: Option<&str>) -> ExitCode {
                 combined.push_str(stripped);
             }
         }
+    }
+    if first_svg && first_failure.is_some() {
+        return exit_code(first_failure);
     }
     let output = output.map(str::to_owned);
     if let Err(e) = write_text(&output, &combined) {
@@ -1033,10 +1042,14 @@ fn run_convert(
 /// mode is applied to the temp file *before* `persist()` (rename). Because
 /// `rename(2)` transfers the source inode, the resulting file already has the
 /// correct permissions the instant it becomes visible at `path`.
+///
+/// A symbolic link is resolved first, so the file it points to is rewritten
+/// and the link itself is kept.
 fn write_formatted_atomic(path: &str, content: &str) -> io::Result<()> {
-    let parent = Path::new(path).parent().unwrap_or(Path::new("."));
+    let path = fs::canonicalize(path)?;
+    let parent = path.parent().unwrap_or(Path::new("."));
     // Capture original permissions before any write.
-    let orig_perms = fs::metadata(path).ok().map(|m| m.permissions());
+    let orig_perms = fs::metadata(&path).ok().map(|m| m.permissions());
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(content.as_bytes())?;
     // Apply the original file's mode to the temp file *before* the rename so
@@ -1044,6 +1057,6 @@ fn write_formatted_atomic(path: &str, content: &str) -> io::Result<()> {
     if let Some(ref perms) = orig_perms {
         tmp.as_file().set_permissions(perms.clone())?;
     }
-    tmp.persist(path).map_err(io::Error::other)?;
+    tmp.persist(&path).map_err(io::Error::other)?;
     Ok(())
 }

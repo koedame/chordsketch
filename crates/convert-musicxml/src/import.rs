@@ -424,7 +424,7 @@ fn fifths_to_key(fifths: i32, mode: &str) -> String {
         "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#",
     ];
     // Index 7 = C (fifths=0), offset by +7
-    let idx = (fifths + 7).clamp(0, 14) as usize;
+    let idx = (fifths.clamp(-7, 7) + 7) as usize;
     let key = major_keys[idx];
     if mode.eq_ignore_ascii_case("minor") {
         format!("{key}m")
@@ -494,6 +494,12 @@ mod tests {
         assert_eq!(fifths_to_key(2, "major"), "D");
         assert_eq!(fifths_to_key(-2, "major"), "Bb");
         assert_eq!(fifths_to_key(4, "major"), "E");
+    }
+
+    #[test]
+    fn when_fifths_is_out_of_range_the_nearest_key_is_used_without_overflow() {
+        assert_eq!(fifths_to_key(i32::MAX, "major"), "C#");
+        assert_eq!(fifths_to_key(i32::MIN, "major"), "Cb");
     }
 
     #[test]
