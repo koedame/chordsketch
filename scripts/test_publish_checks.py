@@ -1584,6 +1584,107 @@ class RunGradleTest(unittest.TestCase):
         self.assertEqual(calls, 1)
 
 
+class FetchMavenFileTest(unittest.TestCase):
+    """Maven Central refuses a runner's shared address for minutes at a time; a download must outwait that."""
+
+    URL = "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.25/kotlin-stdlib-1.9.25.jar"
+
+    @staticmethod
+    def refusal(code: int, retry_after: str | None = None) -> checks.urllib.error.HTTPError:
+        headers = {"Retry-After": retry_after} if retry_after else {}
+        return checks.urllib.error.HTTPError("https://repo1.maven.org/", code, "refused", headers, None)  # type: ignore[arg-type]
+
+    def fetch(self, answers: list[object], limit: int = 100) -> tuple[bytes | OSError, int, list[float]]:
+        answers = list(answers)
+        asked: list[str] = []
+        pauses: list[float] = []
+
+        def urlopen(url: str, timeout: float) -> io.BytesIO:
+            asked.append(url)
+            answer = answers.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return io.BytesIO(answer)  # type: ignore[arg-type]
+
+        with mock.patch.object(checks.urllib.request, "urlopen", urlopen), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                result: bytes | OSError = checks.fetch_maven_file(self.URL, limit, sleep=pauses.append)
+            except OSError as exc:
+                result = exc
+        return result, len(asked), pauses
+
+    def test_when_maven_central_answers_the_file_is_asked_for_once(self) -> None:
+        result, asked, pauses = self.fetch([b"jar"])
+        self.assertEqual((result, asked, pauses), (b"jar", 1, []))
+
+    def test_when_the_first_answer_is_too_many_requests_the_file_is_asked_for_again_after_a_wait(self) -> None:
+        result, asked, pauses = self.fetch([self.refusal(429), b"jar"])
+        self.assertEqual((result, asked, pauses), (b"jar", 2, [checks.MAVEN_FETCH_WAIT]))
+
+    def test_when_the_answer_names_a_longer_wait_the_next_ask_waits_that_long(self) -> None:
+        _, _, pauses = self.fetch([self.refusal(429, "90"), b"jar"])
+        self.assertEqual(pauses, [90])
+
+    def test_when_the_answer_names_an_unreasonably_long_wait_the_wait_is_capped(self) -> None:
+        _, _, pauses = self.fetch([self.refusal(429, "86400"), b"jar"])
+        self.assertEqual(pauses, [checks.MAVEN_FETCH_RETRY_AFTER_MAX])
+
+    def test_when_a_connection_drops_or_the_server_fails_the_file_is_asked_for_again(self) -> None:
+        result, asked, _ = self.fetch([TimeoutError("timed out"), self.refusal(503), b"jar"])
+        self.assertEqual((result, asked), (b"jar", 3))
+
+    def test_when_maven_central_keeps_refusing_each_wait_is_longer_and_the_last_refusal_is_raised(self) -> None:
+        result, asked, pauses = self.fetch([self.refusal(429)] * checks.MAVEN_FETCH_ATTEMPTS)
+        self.assertIsInstance(result, checks.urllib.error.HTTPError)
+        self.assertEqual((asked, pauses), (checks.MAVEN_FETCH_ATTEMPTS, [30, 60, 90, 120]))
+
+    def test_when_the_file_is_not_there_it_is_not_asked_for_again(self) -> None:
+        result, asked, pauses = self.fetch([self.refusal(404)])
+        self.assertIsInstance(result, checks.urllib.error.HTTPError)
+        self.assertEqual((asked, pauses), (1, []))
+
+    def test_when_the_file_is_larger_than_the_limit_one_byte_more_than_the_limit_is_returned(self) -> None:
+        result, _, _ = self.fetch([b"x" * 500], limit=100)
+        self.assertEqual(len(result), 101)  # type: ignore[arg-type]
+
+
+class MavenDependencyTest(unittest.TestCase):
+    """Gradle has just resolved the same files from Maven Central; asking again only invites a refusal."""
+
+    COORDINATES = ("org.jetbrains.kotlin", "kotlin-stdlib", "1.9.25")
+
+    def dependency(self, cached: dict[str, bytes], limit: int = 100) -> tuple[bytes, list[str]]:
+        asked: list[str] = []
+
+        def fetch(url: str, limit: int) -> bytes:
+            asked.append(url)
+            return b"downloaded"
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(checks.os.environ, {"GRADLE_USER_HOME": home}), mock.patch.object(checks, "fetch_maven_file", fetch):
+            for path, data in cached.items():
+                target = Path(home) / "caches/modules-2/files-2.1" / path
+                target.parent.mkdir(parents=True)
+                target.write_bytes(data)
+            return checks.maven_dependency(*self.COORDINATES, limit), asked
+
+    def test_when_gradle_resolved_the_jar_maven_central_is_not_asked(self) -> None:
+        cached = {"org.jetbrains.kotlin/kotlin-stdlib/1.9.25/abc/kotlin-stdlib-1.9.25.jar": b"resolved"}
+        self.assertEqual(self.dependency(cached), (b"resolved", []))
+
+    def test_when_gradle_resolved_only_another_version_or_file_maven_central_is_asked(self) -> None:
+        cached = {
+            "org.jetbrains.kotlin/kotlin-stdlib/1.9.24/abc/kotlin-stdlib-1.9.24.jar": b"older",
+            "org.jetbrains.kotlin/kotlin-stdlib/1.9.25/def/kotlin-stdlib-1.9.25.pom": b"pom",
+        }
+        data, asked = self.dependency(cached)
+        self.assertEqual((data, asked), (b"downloaded", ["https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.25/kotlin-stdlib-1.9.25.jar"]))
+
+    def test_when_the_resolved_jar_is_larger_than_the_limit_one_byte_more_than_the_limit_is_returned(self) -> None:
+        cached = {"org.jetbrains.kotlin/kotlin-stdlib/1.9.25/abc/kotlin-stdlib-1.9.25.jar": b"x" * 500}
+        data, _ = self.dependency(cached)
+        self.assertEqual(len(data), 101)
+
+
 class JetbrainsNameProblemsTest(unittest.TestCase):
     """The Marketplace approval guidelines bound <name> tighter than plugin.xml's own schema."""
 
