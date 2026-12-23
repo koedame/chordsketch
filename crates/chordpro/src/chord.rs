@@ -1045,7 +1045,7 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
 /// A `/` that sits between two ASCII digits belongs to the extension (`6/9`,
 /// `7/9`), not to the bass note, so it is skipped. The bass separator is the
 /// first `/` that does not match that pattern.
-fn find_bass_slash(rest: &str) -> Option<usize> {
+pub fn find_bass_slash(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     bytes.iter().enumerate().find_map(|(i, &b)| {
         let in_extension = i > 0
