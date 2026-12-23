@@ -1599,4 +1599,19 @@ mod tests {
         let out = transpose_chord(&Chord::new("E\u{266D}/G"), 1);
         assert_eq!(out.name, "E/G#");
     }
+
+    #[test]
+    fn test_transpose_six_slash_nine_up_one() {
+        let d = parse_chord("C6/9").unwrap();
+        assert_eq!(
+            transpose_detail(&d, 1).to_string(),
+            concat!("C", "#", "6/9")
+        );
+    }
+
+    #[test]
+    fn test_transpose_minor_six_slash_nine_up_one() {
+        let d = parse_chord("Cm6/9").unwrap();
+        assert_eq!(transpose_detail(&d, 1).to_string(), "C#m6/9");
+    }
 }
