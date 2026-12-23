@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-17
+
 ### Changed
 
 - **Text output: chord names above the lyrics use `♭` and `♯`.** The chord
@@ -25,11 +27,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MusicXML import: a document with millions of elements or attributes no
+  longer exhausts memory.** The 50 MiB input limit still let a file of 13
+  million empty elements expand into a tree of about 2 GB, and a file of
+  millions of attributes into several hundred MB. The importer now rejects a
+  document with more than 2,000,000 elements and attributes together with an
+  error (`XML node count limit of 2000000 (elements and attributes)
+  exceeded`). Real scores of up to roughly 30–40 MiB are unaffected.
 - **PDF output: CJK, Greek and Cyrillic text was drawn with the wrong
   glyphs.** The text was written with glyph indices where the embedded
   CID-keyed font expects CIDs, so PDF viewers showed unrelated
   characters in place of the lyrics and titles. The text is now written
   with the CIDs, and copying or searching the text of the PDF is unchanged.
+- **Transposing chords written with `♭` and `♯`.** A root or bass note
+  followed by `♭` or `♯` (`[D♭]`, `[C♯m]`, `[E♭/G]`) is now read as a flat or
+  sharp, so it transposes like `Db`, `C#m` and `Eb/G`. Previously the symbol was
+  kept as an extension and the result was a malformed name such as `D#♭`.
+  Tensions like the `♭9` in `C7♭9` are unchanged.
+- **Language server: diagnostics, completion and hover agree on line numbers
+  in a file whose lines end in a bare CR.** Completion and hover used a line
+  splitter that ignores a bare CR, so they pointed at different lines than
+  the diagnostics. All three now count lines the same way; columns are
+  unchanged.
+- **Text output: chords drifted away from lyrics that contain a tab.** A
+  tab was measured as zero columns, but a terminal advances it to the next
+  multiple of 8, so every chord after a tab sat left of its lyrics. Tabs in
+  lyrics are now expanded to spaces at 8-column tab stops before the width is
+  measured, so each chord stays above the lyrics it belongs to.
+
+### Security
+
+- **Text output: terminal control characters in a song are replaced.** A
+  song file could put ESC, BEL or C1 control characters (title and clipboard
+  escape sequences, reset, CSI) into the plain-text output and have them
+  reach the terminal that printed it. Every control character other than tab
+  and newline is now replaced with U+FFFD, and column alignment is measured
+  after the replacement.
+- **`serde_json` is updated to 1.0.157**, which fixes RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659 reported against 1.0.154.
 
 ## [0.10.0] - 2026-12-08
 

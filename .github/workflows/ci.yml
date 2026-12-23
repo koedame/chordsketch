@@ -366,7 +366,7 @@ jobs:
       # reads files and nothing here builds.
       - name: Setup Node.js
         if: ${{ !cancelled() }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -472,6 +472,8 @@ jobs:
           # `ubuntu-24.04`, a fixed image rather than a label that moves.
           - os: ubuntu-latest
             runner: ubuntu-24.04
+          - os: macos-latest
+            runner: ${{ github.event_name == 'push' && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -560,7 +562,7 @@ jobs:
         uses: ./.github/actions/install-wasm-pack
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm

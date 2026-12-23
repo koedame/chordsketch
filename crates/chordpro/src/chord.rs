@@ -980,9 +980,13 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
 
     // --- Root accidental ---
     let root_accidental = match chars.peek() {
-        Some('#') => {
+        Some('#' | '\u{266F}') => {
             chars.next();
             Some(Accidental::Sharp)
+        }
+        Some('\u{266D}') => {
+            chars.next();
+            Some(Accidental::Flat)
         }
         Some('b') => {
             // Distinguish 'b' as flat from 'b' starting a quality/extension.
@@ -1042,8 +1046,8 @@ pub(crate) fn parse_note_with_accidental(s: &str) -> Option<(Note, Option<Accide
     let mut chars = s.chars();
     let note = Note::from_char(chars.next()?)?;
     let accidental = match chars.next() {
-        Some('#') => Some(Accidental::Sharp),
-        Some('b') => Some(Accidental::Flat),
+        Some('#' | '\u{266F}') => Some(Accidental::Sharp),
+        Some('b' | '\u{266D}') => Some(Accidental::Flat),
         Some(_) => return None, // unexpected character after note
         None => None,
     };
@@ -1175,18 +1179,17 @@ pub struct ChordSuggestion {
 }
 
 /// Splits a parseable chord `name` into `(root_prefix, body, bass_suffix)` where
-/// `root_prefix` is the root letter plus optional accidental (always ASCII),
+/// `root_prefix` is the root letter plus optional accidental (measured in
+/// chars, since the accidental may be a multi-byte glyph such as `♭`/`♯`),
 /// `body` is the quality + extension before any slash, and `bass_suffix` is the
 /// `/bass` tail (including the slash) or `""`.
-///
-/// Returns `None` when `name` is not a parseable chord. The root and accidental
-/// are guaranteed ASCII (one byte each) by [`parse_chord`], so the byte slice
-/// for `root_prefix` never splits a multi-byte char even when `body` carries a
-/// glyph such as `Δ`.
 fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {
     let detail = parse_chord(name)?;
-    // Root letter is one ASCII byte; the accidental (`#` / `b`) is one more.
-    let root_prefix_len = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_chars = 1 + usize::from(detail.root_accidental.is_some());
+    let root_prefix_len = name
+        .char_indices()
+        .nth(root_prefix_chars)
+        .map_or(name.len(), |(i, _)| i);
     let (root_prefix, rest) = name.split_at(root_prefix_len);
     let (body, bass_suffix) = match rest.find('/') {
         Some(slash) => (&rest[..slash], &rest[slash..]),
@@ -2736,6 +2739,31 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_forms_with_unicode_accidental_root_keep_the_symbol() {
+        assert_eq!(
+            canonical_of("B\u{266D}13").as_deref(),
+            Some("B\u{266D}7(9,11,13)")
+        );
+        assert_eq!(
+            canonical_of("F\u{266F}m9/C\u{266F}").as_deref(),
+            Some("F\u{266F}m7(9)/C\u{266F}")
+        );
+    }
+
+    #[test]
+    fn suggest_canonical_chord_for_unicode_accidental_roots_without_extension_is_none() {
+        for name in [
+            "B\u{266D}",
+            "C\u{266F}",
+            "E\u{266D}m",
+            "A\u{266D}/C",
+            "D\u{266F}7",
+        ] {
+            assert_eq!(suggest_canonical_chord(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
     fn suggested_canonical_form_preserves_tones() {
         // The whole point of the `canonical` field: re-parsing it yields the
         // same pitch classes as the ambiguous input. A clarification, never a
@@ -2805,5 +2833,26 @@ mod tests {
         let s13 = suggest_canonical_chord("Cmmaj13").unwrap();
         assert_eq!(s13.canonical, "CmMaj7(9,11,13)");
         assert_eq!(s13.alternative.as_deref(), Some("CmMaj7(13)"));
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_flat_root_as_accidental() {
+        let d = pd("D\u{266D}");
+        assert_eq!(d.root, Note::D);
+        assert_eq!(d.root_accidental, Some(Accidental::Flat));
+        assert_eq!(d.extension, None);
+    }
+
+    #[test]
+    fn parse_chord_reads_unicode_sharp_bass_as_accidental() {
+        let d = pd("C/G\u{266F}");
+        assert_eq!(d.bass_note, Some((Note::G, Some(Accidental::Sharp))));
+    }
+
+    #[test]
+    fn parse_chord_keeps_unicode_flat_tension_in_extension() {
+        let d = pd("C7\u{266D}9");
+        assert_eq!(d.root_accidental, None);
+        assert_eq!(d.extension.as_deref(), Some("7\u{266D}9"));
     }
 }

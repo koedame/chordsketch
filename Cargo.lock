@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "chordsketch-chordpro",
@@ -778,11 +778,11 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-chordpro"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "chordsketch-convert"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-ireal",
@@ -791,14 +791,14 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-convert-musicxml"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
 ]
 
 [[package]]
 name = "chordsketch-desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-render-html",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-ffi"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-convert",
@@ -829,11 +829,11 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-ireal"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "chordsketch-lsp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "serde_json",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-mcp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-render-html",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-napi"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-convert",
@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-preview-handler"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-render-html",
@@ -886,14 +886,14 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-render-html"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
 ]
 
 [[package]]
 name = "chordsketch-render-ireal"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-ireal",
  "resvg",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-render-pdf"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "flate2",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-render-text"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "unicode-width",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-wasm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-convert",
@@ -1246,7 +1246,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.117",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3208,9 +3208,9 @@ dependencies = [
 
 [[package]]
 name = "napi"
-version = "3.16.2"
+version = "3.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "567c62b9c2d0fae123713f766686ad66a2c75b45ba3ee01ed8b06a7e99bc435b"
+checksum = "6590f9ebfdb0a83d95f51418a2553ddc15351f56777059f63ef4f77f7453aa07"
 dependencies = [
  "bitflags 2.11.0",
  "ctor",
@@ -3230,9 +3230,9 @@ checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
 
 [[package]]
 name = "napi-derive"
-version = "3.7.2"
+version = "3.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3f284288c8a2a4a66519e24dcc0cbfa1b7e0abc37bdd073185c68276f08f3d3"
+checksum = "60484ef47346bd235846174aadcafbad82c419d269c77ad61e942bd2eb743897"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -3244,9 +3244,9 @@ dependencies = [
 
 [[package]]
 name = "napi-derive-backend"
-version = "8.0.0"
+version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32477ed34450779386e6aaa3b33bcf3916035b7de0fee68b73716f65a3894003"
+checksum = "d5cb00f40ad6d2064ce1c7ea998b17ca082012f2cd7b651f5f187da709516bfb"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -4433,9 +4433,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.12.0"
+version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea"
+checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
  "base64 0.23.1",
  "chrono",

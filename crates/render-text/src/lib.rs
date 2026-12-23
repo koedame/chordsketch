@@ -389,9 +389,21 @@ fn render_song_impl(
         return String::new();
     }
 
-    let mut result = output.join("\n");
+    let mut result = replace_terminal_control_chars(&output.join("\n"));
     result.push('\n');
     result
+}
+
+fn replace_terminal_control_chars(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\t' && c != '\n' {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Render multiple [`Song`]s to plain text, separated by a blank line.
@@ -466,7 +478,7 @@ pub fn render(input: &str) -> String {
             "Parse error at line {} column {}: {}\n",
             e.line(),
             e.column(),
-            e.message
+            replace_terminal_control_chars(&e.message)
         ),
     }
 }
@@ -492,6 +504,27 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
 // Lyrics rendering (chord-over-lyrics alignment)
 // ---------------------------------------------------------------------------
 
+const TAB_STOP: usize = 8;
+
+fn expand_tabs(text: &str, start_col: usize) -> String {
+    if !text.contains('\t') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + TAB_STOP);
+    let mut col = start_col;
+    for ch in text.chars() {
+        if ch == '\t' {
+            let next = (col / TAB_STOP + 1) * TAB_STOP;
+            out.extend(std::iter::repeat_n(' ', next - col));
+            col = next;
+        } else {
+            out.push(ch);
+            col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        }
+    }
+    out
+}
+
 /// Render a lyrics line with chords aligned above the lyrics.
 ///
 /// If the line has chords, two lines are produced:
@@ -509,12 +542,13 @@ fn render_lyrics(
     output: &mut Vec<String>,
 ) {
     if !lyrics_line.has_chords() {
-        output.push(lyrics_line.text());
+        output.push(expand_tabs(&lyrics_line.text(), 0));
         return;
     }
 
     let mut chord_line = String::new();
     let mut lyric_line = String::new();
+    let mut lyric_width = 0;
 
     for segment in &lyrics_line.segments {
         // Typeset accidentals (`Bb` -> `B♭`) at the display boundary, after any
@@ -527,8 +561,10 @@ fn render_lyrics(
             Some(chord) => unicode_accidentals(chord.display_name()),
             None => String::new(),
         };
+        let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = &segment.text;
+        let text = expand_tabs(&replace_terminal_control_chars(&segment.text), lyric_width);
+        let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
         let text_len = UnicodeWidthStr::width(text.as_str());
@@ -538,6 +574,7 @@ fn render_lyrics(
 
         // Write the text on the lyric line.
         lyric_line.push_str(text);
+        lyric_width += text_len;
 
         // Ensure alignment: both lines must advance to at least the same column.
         // If the chord is longer than the text, pad the lyric line.
@@ -547,6 +584,7 @@ fn render_lyrics(
         if chord_len > 0 && chord_len >= text_len {
             let padding = chord_len - text_len + 1;
             lyric_line.extend(std::iter::repeat_n(' ', padding));
+            lyric_width += padding;
             chord_line.push(' ');
         } else if chord_len > 0 && text_len > chord_len {
             let padding = text_len - chord_len;
@@ -1968,6 +2006,73 @@ mod delegate_tests {
     // --- Unicode display width alignment ---
 
     #[test]
+    fn test_render_tab_in_lyrics_keeps_chord_above_following_lyrics() {
+        let output = render("[C]a\tb[D]x");
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines[1], "a       bx");
+        let chord_col = lines[0].find('D').unwrap();
+        let lyric_col = lines[1].find('x').unwrap();
+        assert_eq!(chord_col, lyric_col);
+        assert!(!output.contains('\t'));
+    }
+
+    #[test]
+    fn test_render_tab_after_chord_column_advances_to_next_tab_stop() {
+        let output = render("[C]abc\t[D]x");
+        assert_eq!(output, "C       D\nabc     x\n");
+    }
+
+    #[test]
+    fn test_render_tab_in_lyrics_without_chords_is_expanded() {
+        assert_eq!(render("ab\tcd"), "ab      cd\n");
+    }
+
+    #[test]
+    fn test_render_tab_stop_counts_wide_characters_as_two_columns() {
+        assert_eq!(render("\u{65e5}\tx"), "\u{65e5}      x\n");
+    }
+
+    #[test]
+    fn test_render_tab_after_several_chord_segments_uses_the_running_column() {
+        assert_eq!(render("[C]a[D]bc[Em7]d\te"), "C D Em7\na bcd   e\n");
+    }
+
+    #[test]
+    fn test_render_one_line_with_many_chord_segments_finishes_quickly() {
+        let input = "[C]a".repeat(100_000);
+        let start = std::time::Instant::now();
+        let output = render(&input);
+        assert_eq!(output.lines().count(), 2);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn test_render_with_warnings_unicode_accidental_chords_render_with_symbols() {
+        let songs =
+            vec![chordsketch_chordpro::parse("[B\u{266D}]a [C\u{266F}m]b [E\u{266D}13]c").unwrap()];
+        let result = render_songs_with_warnings(&songs, 0, &Config::defaults());
+        assert!(
+            result
+                .output
+                .starts_with("B\u{266D} C\u{266F}m E\u{266D}13\n"),
+            "{:?}",
+            result.output
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.contains("E\u{266D}7(9,11,13)")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn test_render_fullwidth_cjk_alignment() {
         // Full-width CJK characters are 2 columns wide
         let input = "[C]日本語";
@@ -2305,5 +2410,80 @@ mod delegate_tests {
         // "cafe\u{0301} " = 5 display columns (4 + 0 + 1), "Em" = 2 → pad chord by 3
         // Matches composed form: "[Em]café [D]résumé" → "Em   D"
         assert_eq!(output, "Em   D\ncafe\u{0301} world\n");
+    }
+
+    fn assert_no_terminal_controls(output: &str) {
+        let leaked: Vec<char> = output
+            .chars()
+            .filter(|c| c.is_control() && *c != '\t' && *c != '\n')
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "control characters leaked: {leaked:?} in {output:?}"
+        );
+    }
+
+    #[test]
+    fn test_render_title_with_osc_title_sequence_replaces_escape_and_bel() {
+        let output = render("{title: T\u{1b}]0;pwn\u{7}}");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "T\u{FFFD}]0;pwn\u{FFFD}\n");
+    }
+
+    #[test]
+    fn test_render_comment_with_osc52_clipboard_write_replaces_escape_and_bel() {
+        let output = render("{comment: \u{1b}]52;c;AAAA\u{7}x}");
+        assert_no_terminal_controls(&output);
+        assert!(output.contains("\u{FFFD}]52;c;AAAA\u{FFFD}x"), "{output:?}");
+    }
+
+    #[test]
+    fn test_render_lyrics_with_reset_escape_and_c1_csi_replaces_both() {
+        let output = render("before\u{1b}c middle\u{9b}2J after");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "before\u{FFFD}c middle\u{FFFD}2J after\n");
+    }
+
+    #[test]
+    fn test_render_chords_over_lyrics_with_controls_keeps_columns_aligned() {
+        let output = render("[C]a\u{1b}b[D]x");
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "C  D\na\u{FFFD}bx\n");
+    }
+
+    #[test]
+    fn test_render_chord_name_with_control_replaces_it() {
+        let output = render("[C\u{1b}c]word");
+        assert_no_terminal_controls(&output);
+    }
+
+    #[test]
+    fn test_render_lyrics_with_tab_and_newline_expands_tab_and_keeps_newline() {
+        assert_eq!(render("a\tb\nc"), "a       b\nc\n");
+    }
+
+    #[test]
+    fn test_render_songs_with_controls_in_each_song_replaces_them() {
+        let songs = vec![
+            chordsketch_chordpro::parse("{title: A\u{7}}").unwrap(),
+            chordsketch_chordpro::parse("{title: B\u{9b}}").unwrap(),
+        ];
+        let output = render_songs(&songs);
+        assert_no_terminal_controls(&output);
+        assert_eq!(output, "A\u{FFFD}\n\nB\u{FFFD}\n");
+    }
+
+    #[test]
+    fn test_render_all_c0_c1_and_del_except_tab_and_newline_are_replaced() {
+        let controls: String = ('\u{0}'..='\u{1f}')
+            .chain('\u{7f}'..='\u{9f}')
+            .filter(|c| *c != '\t' && *c != '\n')
+            .collect();
+        let output = render(&format!("x{controls}y"));
+        assert_no_terminal_controls(&output);
+        assert_eq!(
+            output.chars().filter(|c| *c == '\u{FFFD}').count(),
+            controls.chars().count()
+        );
     }
 }
