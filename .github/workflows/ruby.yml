@@ -61,7 +61,7 @@ jobs:
         # which makes `require 'chordsketch'` fail with "version
         # `GLIBC_2.39' not found" on every older distribution. `cross`
         # builds inside a pinned container whose sysroot is glibc 2.23.
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cross
 
@@ -91,7 +91,7 @@ jobs:
   # These are only needed by publish (release runs), not by generate-and-test.
   build-native-others:
     name: Build native library (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     # Intentionally fail-closed: if any native-library matrix cell
     # fails, the downstream `publish` job (needs: build-native-linux-x64,
     # build-native-others, generate-and-test) is skipped. The RubyGems
@@ -111,10 +111,12 @@ jobs:
             platform_dir: aarch64-linux
             cross: true
           - os: macos-latest
+            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
             target: aarch64-apple-darwin
             lib: libchordsketch_ffi.dylib
             platform_dir: aarch64-darwin
           - os: macos-latest
+            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
             target: x86_64-apple-darwin
             lib: libchordsketch_ffi.dylib
             platform_dir: x86_64-darwin
@@ -139,7 +141,7 @@ jobs:
         # already built with `cross`, sits at 2.18. Same pin as
         # `kotlin.yml`, which has used `cross` for this target all along.
         if: matrix.cross
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cross
 
@@ -203,7 +205,7 @@ jobs:
           path: packages/ruby/lib/x86_64-linux/
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: "3.3"
 
@@ -344,7 +346,7 @@ jobs:
 
       - name: Set up Ruby
         if: steps.oidc.outputs.available == 'true'
-        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: "3.3"
 

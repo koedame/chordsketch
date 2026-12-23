@@ -46,18 +46,32 @@ pub struct Lexer {
     in_directive: bool,
 }
 
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 impl Lexer {
     /// Creates a new `Lexer` for the given source text.
     #[must_use]
     pub fn new(input: &str) -> Self {
+        let mut chars: Vec<(usize, char)> = input.char_indices().collect();
+        if chars.first().is_some_and(|&(_, c)| c == BYTE_ORDER_MARK) {
+            chars.remove(0);
+        }
         Self {
-            chars: input.char_indices().collect(),
+            chars,
             pos: 0,
             line: 1,
             column: 1,
             utf16_column: 1,
             in_directive: false,
         }
+    }
+
+    /// Numbers the first line of the input `line` instead of 1, for input
+    /// that is a part of a larger text.
+    #[must_use]
+    pub(crate) fn starting_at_line(mut self, line: usize) -> Self {
+        self.line = line;
+        self
     }
 
     /// Tokenizes the entire input and returns a vector of tokens.

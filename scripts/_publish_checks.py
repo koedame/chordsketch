@@ -43,6 +43,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -1235,6 +1236,9 @@ KOTLIN_DIR = "packages/kotlin"
 MAVEN_GROUP, MAVEN_ARTIFACT = "me.koeda", "chordsketch"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
 MAVEN_DEPENDENCY_MAX = 50 * MIB
+MAVEN_FETCH_ATTEMPTS = GRADLE_ATTEMPTS
+MAVEN_FETCH_WAIT = GRADLE_RETRY_WAIT
+MAVEN_FETCH_RETRY_AFTER_MAX = 120
 # JNA loads bundled libraries from `<os>-<arch>/` on the classpath
 # (https://java-native-access.github.io/jna/5.17.0/javadoc/com/sun/jna/NativeLibrary.html).
 JAR_NATIVE_LIBRARIES = (
@@ -1295,6 +1299,50 @@ def pom_runtime_dependencies(pom: bytes) -> list[tuple[str, str, str]]:
     return found  # type: ignore[return-value]
 
 
+def fetch_maven_file(
+    url: str,
+    limit: int,
+    attempts: int = MAVEN_FETCH_ATTEMPTS,
+    wait: float = MAVEN_FETCH_WAIT,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bytes:
+    """Download at most `limit + 1` bytes of `url`, asking again after a wait when Maven Central refuses for now.
+
+    A 429, a 5xx answer, a timeout and a dropped connection are asked for again, each wait longer
+    than the one before and never shorter than the `Retry-After` the answer names. Maven Central's limit
+    on a runner's shared address lasts minutes, so the waits add up to the 5 minutes Gradle is given. Any other answer
+    (a 404 above all: the file is not there) is raised at once, as is the last failure.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read(limit + 1)
+        except OSError as exc:
+            refused_for_now = not isinstance(exc, urllib.error.HTTPError) or exc.code == 429 or exc.code >= 500
+            if not refused_for_now or attempt == attempts:
+                raise
+            pause = wait * attempt
+            retry_after = exc.headers.get("Retry-After", "") if isinstance(exc, urllib.error.HTTPError) and exc.headers else ""
+            if retry_after.isdigit():
+                pause = max(pause, min(int(retry_after), MAVEN_FETCH_RETRY_AFTER_MAX))
+            print(f"Maven Central did not serve {url} ({exc}; attempt {attempt} of {attempts}); trying again in {pause:g}s", flush=True)
+            sleep(pause)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
+def maven_dependency(group: str, artifact: str, version: str, limit: int) -> bytes:
+    """Return at most `limit + 1` bytes of a dependency's jar: the copy Gradle resolved, or else Maven Central's.
+
+    The Kotlin library resolves from Maven Central alone, so a jar in Gradle's module cache came from there.
+    """
+    name = f"{artifact}-{version}.jar"
+    home = Path(os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle")
+    for jar in sorted((home / "caches/modules-2/files-2.1" / group / artifact / version).glob(f"*/{name}")):
+        with jar.open("rb") as resolved:
+            return resolved.read(limit + 1)
+    return fetch_maven_file(f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{version}/{name}", limit)
+
+
 def maven_repository_problems(repository: Path, version: str, runner: Runner = run) -> list[str]:
     """Check what `publishToMavenLocal` wrote, the artifact set the Central Portal receives."""
     directory = repository / MAVEN_GROUP.replace(".", "/") / MAVEN_ARTIFACT / version
@@ -1326,16 +1374,14 @@ def maven_repository_problems(repository: Path, version: str, runner: Runner = r
         classpath = [str(directory / f"{base}.jar")]
         for group, artifact, dependency_version in pom_runtime_dependencies(pom):
             target = Path(scratch) / f"{artifact}-{dependency_version}.jar"
-            url = f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{dependency_version}/{artifact}-{dependency_version}.jar"
             try:
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    # A runtime dependency jar is a few hundred KiB; cap the
-                    # read well above that instead of buffering an
-                    # unbounded response in memory.
-                    data = response.read(MAVEN_DEPENDENCY_MAX + 1)
-                    if len(data) > MAVEN_DEPENDENCY_MAX:
-                        return problems + [f"{group}:{artifact}:{dependency_version} is over {MAVEN_DEPENDENCY_MAX // MIB} MiB, more than a runtime dependency should be"]
-                    target.write_bytes(data)
+                # A runtime dependency jar is a few hundred KiB; cap the
+                # read well above that instead of buffering an
+                # unbounded response in memory.
+                data = maven_dependency(group, artifact, dependency_version, MAVEN_DEPENDENCY_MAX)
+                if len(data) > MAVEN_DEPENDENCY_MAX:
+                    return problems + [f"{group}:{artifact}:{dependency_version} is over {MAVEN_DEPENDENCY_MAX // MIB} MiB, more than a runtime dependency should be"]
+                target.write_bytes(data)
             except OSError as exc:
                 return problems + [f"{base}.pom depends on {group}:{artifact}:{dependency_version}, which Maven Central does not serve ({exc})"]
             classpath.append(str(target))
@@ -2148,12 +2194,18 @@ def flatpak_lint_problems(kind: str, output: str, returncode: int, update_blocke
     return problems
 
 
+def read_flatpak_build_output(path: Path) -> str:
+    """The stamped `build.txt` as written. `Path.read_text` would turn a progress meter's carriage returns into newlines and split one stamped line into several."""
+    with open(path, encoding="utf-8", newline="", errors="replace") as handle:
+        return handle.read()
+
+
 def flatpak_unstamped(output: str) -> str:
     """`build.txt` without the epoch second the build container put in front of every line."""
     return "\n".join(line.split(" ", 1)[-1] for line in output.split("\n"))
 
 
-def flatpak_slow_steps(output: str, threshold: int = 30) -> str:
+def flatpak_slow_steps(output: str, threshold: int = 10) -> str:
     """The lines of the stamped `build.txt` that were followed by a silence of `threshold` seconds or more, with the length of that silence.
 
     The build prints nothing to the job log while it runs; this says where its minutes went.
@@ -2240,9 +2292,9 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
         )
         container = runner(["docker", "run", "--rm", "--privileged", "-v", f"{REPO_ROOT}:{REPO_ROOT}:ro", "-v", f"{directory}:/work", FLATPAK_IMAGE, "bash", "-c", script], directory)
         if (directory / "build.txt").exists():
-            print(flatpak_slow_steps((directory / "build.txt").read_text()), flush=True)
+            print(flatpak_slow_steps(read_flatpak_build_output(directory / "build.txt")), flush=True)
         if container.returncode == 10:
-            return problems + [f"flatpak-builder failed:\n{tail(flatpak_unstamped((directory / 'build.txt').read_text()), 40)}"]
+            return problems + [f"flatpak-builder failed:\n{tail(flatpak_unstamped(read_flatpak_build_output(directory / 'build.txt')), 40)}"]
         if container.returncode == 11:
             return problems + [f"installing the built Flatpak failed:\n{tail((directory / 'install.txt').read_text())}"]
         if container.returncode != 0:

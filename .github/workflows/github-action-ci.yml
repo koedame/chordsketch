@@ -44,6 +44,8 @@ jobs:
           # The Linux x64 cell runs on GitHub-hosted `ubuntu-24.04`.
           - os: ubuntu-24.04
             runner: ubuntu-24.04
+          - os: macos-latest
+            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

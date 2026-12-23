@@ -29,7 +29,9 @@ Stdlib `unittest` only. Nothing here touches the network.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -210,9 +212,15 @@ class PublishFromStagedTest(unittest.TestCase):
         return ["npm", "--packages", json.dumps(packages), "--mode", "publish", "--out", str(out)]
 
     def test_a_package_the_checking_job_did_not_leave_is_not_published(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(publish, "publish_npm_packages") as published:
+        printed = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(publish, "publish_npm_packages") as published,
+            contextlib.redirect_stdout(printed),
+        ):
             self.assertEqual(publish.main(self.publish_args(["@chordsketch/wasm"], Path(scratch))), 1)
         published.assert_not_called()
+        self.assertIn("was not checked and staged by npm-check", printed.getvalue())
 
     def test_a_staged_non_napi_package_is_published_without_running_any_check(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -238,13 +246,16 @@ class PublishFromStagedTest(unittest.TestCase):
             name = publish.checks.npm_tarball_name(package, publish.npm_version(REPO_ROOT, package))
             (out / name).write_text("tarball")
             (out / publish.STAGED_LIST).write_text(f"{name}\n")
+            printed = io.StringIO()
             with (
                 mock.patch.object(publish, "run", return_value=mock.Mock(returncode=1)),
                 mock.patch.object(publish, "publish_npm_packages") as published,
+                contextlib.redirect_stdout(printed),
             ):
                 code = publish.main(self.publish_args([package], out))
         self.assertEqual(code, 1)
         published.assert_not_called()
+        self.assertIn("has no build provenance from napi.yml", printed.getvalue())
 
 
 class NpmPublishOrderTest(unittest.TestCase):
