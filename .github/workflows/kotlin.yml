@@ -97,7 +97,7 @@ jobs:
   # These are only needed by publish (release runs), not by generate-and-test.
   build-jni-others:
     name: Build JNI library (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     # Intentionally fail-closed: if any JNI matrix cell fails, the
     # downstream `publish` job (needs: build-jni-linux-x64,
     # build-jni-others, generate-and-test) is skipped. The published
@@ -116,9 +116,11 @@ jobs:
             jni-dir: linux-aarch64
             cross: true
           - os: macos-latest
+            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
             target: aarch64-apple-darwin
             jni-dir: darwin-aarch64
           - os: macos-latest
+            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
             target: x86_64-apple-darwin
             jni-dir: darwin-x86-64
           - os: windows-latest
