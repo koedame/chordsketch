@@ -11,6 +11,7 @@
 //! contract: **never silently lose data**.
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::chord::find_bass_slash;
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord as IrealChord,
     ChordQuality, ChordRoot, ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
@@ -401,11 +402,11 @@ fn parse_chordpro_chord(name: &str) -> IrealChord {
     // / `b`). The accidental is only counted when it is actually present as
     // the next byte, so `after_root <= name.len()` always holds.
     let body = &name[after_root..];
-    let (quality_str, bass_str) = match body.find('/') {
+    let (quality_str, bass_str) = match find_bass_slash(body) {
         Some(idx) => (&body[..idx], Some(&body[idx + '/'.len_utf8()..])),
         None => (body, None),
     };
-    let quality = parse_chordpro_quality(quality_str);
+    let quality = parse_chordpro_quality(&quality_str.replace('/', ""));
     let root = ChordRoot {
         // Non-A-to-G root characters (including lowercase) are not valid
         // ChordPro chord roots. Fall back to 'C' as a best-effort
@@ -647,6 +648,25 @@ mod tests {
         let bass = c.bass.unwrap();
         assert_eq!(bass.note, 'G');
         assert_eq!(bass.accidental, Accidental::Sharp);
+    }
+
+    #[test]
+    fn six_nine_chord_keeps_the_extension_and_has_no_bass() {
+        let c = parse_chordpro_chord("C6/9");
+        assert_eq!(c.root.note, 'C');
+        assert!(c.bass.is_none());
+        assert_eq!(c.quality, ChordQuality::Custom("69".into()));
+
+        let c = parse_chordpro_chord("Cm6/9");
+        assert!(c.bass.is_none());
+        assert_eq!(c.quality, ChordQuality::Custom("m69".into()));
+    }
+
+    #[test]
+    fn six_nine_chord_with_bass_keeps_both() {
+        let c = parse_chordpro_chord("C6/9/E");
+        assert_eq!(c.quality, ChordQuality::Custom("69".into()));
+        assert_eq!(c.bass.unwrap().note, 'E');
     }
 
     #[test]
