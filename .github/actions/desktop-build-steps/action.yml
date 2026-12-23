@@ -50,7 +50,7 @@ inputs:
   # doesn't need to enumerate them. The Apple certificate is imported
   # into a keychain by its own step; Tauri's build step reads the
   # rest as env vars when present. Absent values produce unsigned
-  # bundles, matching the pre-#2075 state.
+  # bundles, matching the current state.
   apple-signing-identity:
     required: false
     default: ""
@@ -359,7 +359,7 @@ runs:
         BUILD_CONFIG: ${{ inputs.build-config }}
         TARGET: ${{ inputs.target }}
         # Tauri's build step reads these env vars when present;
-        # empty defaults produce unsigned bundles (the pre-#2075
+        # empty defaults produce unsigned bundles (the current
         # state). `APPLE_CERTIFICATE` is deliberately absent: the
         # import step above has already put it in a keychain, and
         # handing it to the bundler as well would import it a second

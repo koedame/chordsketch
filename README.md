@@ -343,9 +343,8 @@ own checks. Do one of the following once, after installing:
 - Or try to open the app once, then go to System Settings → Privacy &
   Security and choose "Open Anyway".
 
-Apple Developer ID signing + notarization (so neither step is needed
-regardless of install path) is tracked in
-[#2075](https://github.com/koedame/chordsketch/issues/2075).
+The app is not yet signed with an Apple Developer ID or notarized, so one
+of the steps above is needed regardless of install path.
 
 <details>
 <summary>Linux requirements</summary>

@@ -119,8 +119,8 @@ cargo tauri build --manifest-path apps/desktop/src-tauri/Cargo.toml
 Tauri runs `npm run build` (`tsc` + `vite build`) first, then packages
 the Rust binary against `apps/desktop/dist/`. Bundles land under
 `apps/desktop/src-tauri/target/release/bundle/`. The cross-platform
-release matrix (signing, notarization, upload to GitHub Releases) is
-tracked under `#2075`, `#2077`, and `#2078`.
+release matrix (upload to GitHub Releases; signing and notarization are
+not set up yet) is defined in `.github/workflows/desktop-release.yml`.
 
 ## File I/O
 
