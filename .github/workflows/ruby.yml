@@ -87,11 +87,12 @@ jobs:
           path: target/x86_64-unknown-linux-gnu/release/libchordsketch_ffi.so
           retention-days: 7
 
-  # Build the remaining 4 native targets in parallel with generate-and-test.
+  # Build the remaining native targets (the two macOS ones are
+  # `build-native-macos`) in parallel with generate-and-test.
   # These are only needed by publish (release runs), not by generate-and-test.
   build-native-others:
     name: Build native library (${{ matrix.target }})
-    runs-on: ${{ matrix.runner || matrix.os }}
+    runs-on: ${{ matrix.os }}
     # Intentionally fail-closed: if any native-library matrix cell
     # fails, the downstream `publish` job (needs: build-native-linux-x64,
     # build-native-others, generate-and-test) is skipped. The RubyGems
@@ -110,16 +111,6 @@ jobs:
             lib: libchordsketch_ffi.so
             platform_dir: aarch64-linux
             cross: true
-          - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
-            target: aarch64-apple-darwin
-            lib: libchordsketch_ffi.dylib
-            platform_dir: aarch64-darwin
-          - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
-            target: x86_64-apple-darwin
-            lib: libchordsketch_ffi.dylib
-            platform_dir: x86_64-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             lib: chordsketch_ffi.dll
@@ -172,6 +163,43 @@ jobs:
         with:
           name: native-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          retention-days: 7
+
+  # The two macOS libraries are built on `main`, on tags and on dispatch, not
+  # on a pull request: `swift.yml` builds the same crate for the same two
+  # targets with the same command on every pull request that reaches this
+  # workflow's Rust inputs, so a build here would only repeat it on another
+  # macOS runner. Only `publish` uses these artifacts.
+  build-native-macos:
+    name: Build native library (${{ matrix.target }})
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    # Fail-closed for the same reason as `build-native-others`.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: ./.github/actions/rust-cache
+        with:
+          shared-key: ruby-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        run: cargo build -p chordsketch-ffi --release --target ${{ matrix.target }}
+
+      - name: Upload native library
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/libchordsketch_ffi.dylib
           retention-days: 7
 
   generate-and-test:
@@ -232,7 +260,7 @@ jobs:
     name: Publish to RubyGems
     # Wait for all native builds AND generate-and-test to ensure the gem
     # contains validated bindings and every platform's native library.
-    needs: [build-native-linux-x64, build-native-others, generate-and-test]
+    needs: [build-native-linux-x64, build-native-others, build-native-macos, generate-and-test]
     runs-on: ubuntu-24.04
     if: |
       startsWith(github.ref, 'refs/tags/v') ||
