@@ -15,51 +15,21 @@ name: Desktop Build
 # runs at most five macOS jobs at once, shared by every open PR).
 #
 # Triggers:
-#   - push to main: produces artefacts for every merged change
-#     touching the desktop build graph, which future release PRs
-#     can download without rebuilding from scratch.
 #   - pull_request with paths filter: catches regressions in
 #     desktop-specific code without firing on every unrelated PR.
 #   - workflow_dispatch: manual re-run when infra flakes or when
 #     someone wants an ad-hoc artefact.
+#
+# There is deliberately no `push` trigger. A push to main would
+# rebuild what the pull request already built, and the artefacts it
+# uploads are not consumed: `desktop-release.yml` builds its own
+# bundles from the tag. Both macOS cells need the Apple Silicon pool
+# (`tauri-cli` has no Intel build that runs, and the Quick Look smoke
+# needs arm64), and that pool left them queued for an hour or more
+# until the run was cancelled without a single step, so every push
+# ended red for a reason unrelated to the code.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/desktop/**"
-      - "packages/npm/**"
-      - "packages/npm-export/**"
-      - "packages/tree-sitter-chordpro/**"
-      - "packages/react/**"
-      # Only the three crates the desktop bundle depends on —
-      # `chordpro`, `render-html`, `render-pdf`. (`chordsketch-desktop`
-      # uses all three; `chordsketch-preview-handler`, which the
-      # Windows bundle also builds, uses the first two.) Changes to
-      # sibling crates (`lsp`, `ffi`, `napi`, `wasm`, `cli`,
-      # `convert-musicxml`) never affect the desktop bundle, so they
-      # MUST not trigger the 4-cell macOS/Windows/Linux matrix.
-      # Extending this list requires a matching edit to
-      # `apps/desktop/src-tauri/Cargo.toml`'s or
-      # `apps/desktop/preview-handler/Cargo.toml`'s `[dependencies]`.
-      # `apps/desktop/**` above already covers the preview handler's
-      # own sources and the installer fragments next to it.
-      - "crates/chordpro/**"
-      - "crates/render-html/**"
-      - "crates/render-pdf/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/desktop-build.yml"
-      # The composite action this workflow consumes; without this
-      # entry a PR that only bumps the composite (e.g. Tauri CLI
-      # version, apt-get list) would NOT trigger the 4-cell matrix,
-      # defeating #2223's purpose of giving both desktop workflows a
-      # single point of truth. The `wasm-pack` pin left this composite
-      # for `install-wasm-pack` in #2225 and `desktop-build-steps`
-      # consumes it in turn, so it needs its own entry for the same
-      # reason.
-      - ".github/actions/desktop-build-steps/**"
-      - ".github/actions/install-wasm-pack/action.yml"
   pull_request:
     paths:
       - "apps/desktop/**"
@@ -99,8 +69,8 @@ on:
 
 # PR-scoped cancel-in-progress: force-pushes to the same
 # PR cancel the stale run so the macOS 5-slot ceiling does not
-# fill with superseded speculative work. Push-to-main and
-# workflow_dispatch runs always complete.
+# fill with superseded speculative work. workflow_dispatch runs
+# always complete.
 concurrency:
   group: desktop-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
