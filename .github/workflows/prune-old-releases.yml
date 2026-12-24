@@ -12,7 +12,13 @@ name: Prune old releases
 # update fails the caller's `needs:` leaves this job skipped, so the old
 # release stays until the channel is repaired and this workflow is
 # re-dispatched.
+#
+# A release that winget or Chocolatey still serves is kept (both install
+# from the release's zip, and both lag the release by days to weeks). The
+# daily schedule below deletes it once the channel serves a newer version.
 on:
+  schedule:
+    - cron: "23 3 * * *"
   workflow_call:
     inputs:
       tag:
@@ -27,9 +33,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release to keep (e.g., v0.10.0 or desktop-v0.10.0). Older releases of the same family are deleted."
-        required: true
+        description: "The release to keep (e.g., v0.10.0 or desktop-v0.10.0). Older releases of the same family are deleted. Empty: the newest release of each family."
+        required: false
         type: string
+        default: ""
       dry-run:
         description: "Print what would be deleted and delete nothing."
         required: false
@@ -39,7 +46,7 @@ on:
 # Two prunes of the same family deleting the same releases is harmless
 # but noisy; never cancel one mid-flight.
 concurrency:
-  group: prune-old-releases-${{ inputs.tag }}
+  group: prune-old-releases-${{ inputs.tag || 'latest' }}
   cancel-in-progress: false
 
 permissions:
@@ -61,10 +68,14 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          # The script format-validates `TAG` itself and refuses a tag
-          # that has no release.
-          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY")
+          dry=()
           if [ "$DRY_RUN" = "true" ]; then
-            args+=(--dry-run)
+            dry=(--dry-run)
           fi
-          python3 scripts/prune-old-releases.py "${args[@]}"
+          if [ -n "$TAG" ]; then
+            python3 scripts/prune-old-releases.py --tag "$TAG" --repo "$GITHUB_REPOSITORY" "${dry[@]}"
+          else
+            for family in library desktop; do
+              python3 scripts/prune-old-releases.py --latest-of "$family" --repo "$GITHUB_REPOSITORY" "${dry[@]}"
+            done
+          fi

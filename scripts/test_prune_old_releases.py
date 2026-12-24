@@ -12,6 +12,7 @@ import io
 import json
 import subprocess
 import unittest
+import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -28,15 +29,26 @@ LIBRARY = ["v0.1.0", "v0.2.2", "v0.8.0", "v0.9.0", "v0.10.0"]
 DESKTOP = ["desktop-v0.3.0", "desktop-v0.8.0", "desktop-v0.9.0"]
 
 
+WINGET_API = ["api", "repos/microsoft/winget-pkgs/contents/manifests/k/koedame/chordsketch"]
+
+
 class FakeGh:
-    def __init__(self, tags, fail_on=()):
+    def __init__(self, tags, fail_on=(), winget=None, winget_error=False):
         self.tags = tags
         self.fail_on = set(fail_on)
+        self.winget = winget
+        self.winget_error = winget_error
         self.deleted = []
         self.calls = []
 
     def __call__(self, args):
         self.calls.append(args)
+        if args[:2] == WINGET_API:
+            if self.winget_error:
+                raise subprocess.CalledProcessError(1, "gh", stderr="gh: Bad Gateway (HTTP 502)")
+            if self.winget is None:
+                raise subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)")
+            return json.dumps([{"name": v, "type": "dir"} for v in self.winget])
         if args[:2] == ["release", "list"]:
             return json.dumps([{"tagName": t} for t in self.tags])
         if args[:2] == ["release", "delete"]:
@@ -47,10 +59,30 @@ class FakeGh:
         raise AssertionError(f"unexpected gh call: {args}")
 
 
-def run(argv, gh):
+class FakeChocolatey:
+    def __init__(self, published=(), pending=(), error=False):
+        self.published = set(published)
+        self.pending = set(pending)
+        self.error = error
+        self.urls = []
+
+    def __call__(self, url):
+        self.urls.append(url)
+        if self.error:
+            raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+        for version in self.published:
+            if f"Version='{version}'" in url:
+                return "<entry><d:Published m:type='Edm.DateTime'>2026-12-01T00:00:00</d:Published></entry>"
+        for version in self.pending:
+            if f"Version='{version}'" in url:
+                return "<entry><d:Published m:type='Edm.DateTime'>1900-01-01T00:00:00</d:Published></entry>"
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+
+def run(argv, gh, fetch=None):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = prune.main(argv, gh=gh)
+        code = prune.main(argv, gh=gh, fetch=fetch or FakeChocolatey())
     return code, out.getvalue(), err.getvalue()
 
 
@@ -156,6 +188,145 @@ class MainTest(unittest.TestCase):
         code, _, _ = run(["--tag", "v0.10.0"], gh)
         self.assertEqual(code, 0)
         self.assertEqual(gh.deleted, [])
+
+
+NEXT = ["v0.9.0", "v0.10.0", "v0.11.0"]
+
+
+class StillDistributedTest(unittest.TestCase):
+    def test_when_winget_still_serves_the_previous_release_it_is_not_deleted(self):
+        gh = FakeGh(NEXT, winget=["0.9.0", "0.10.0"])
+        code, out, _ = run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(gh.deleted, ["v0.9.0"])
+        self.assertIn("v0.10.0", out)
+        self.assertIn("winget", out)
+
+    def test_when_winget_serves_the_published_release_every_older_release_is_deleted(self):
+        gh = FakeGh(NEXT, winget=["0.9.0", "0.10.0", "0.11.0"])
+        code, _, _ = run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(gh.deleted), ["v0.10.0", "v0.9.0"])
+
+    def test_when_winget_versions_are_compared_they_are_compared_as_numbers(self):
+        gh = FakeGh(["v0.2.0", "v0.9.0", "v0.10.0", "v0.11.0"], winget=["0.2.0", "0.9.0", "0.10.0"])
+        run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(sorted(gh.deleted), ["v0.2.0", "v0.9.0"])
+
+    def test_when_winget_serves_a_version_whose_release_is_already_gone_nothing_extra_is_kept(self):
+        gh = FakeGh(["v0.10.0", "v0.11.0"], winget=["0.8.0"])
+        run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(gh.deleted, ["v0.10.0"])
+
+    def test_when_winget_has_no_directory_for_the_package_it_serves_nothing(self):
+        gh = FakeGh(NEXT, winget=None)
+        code, _, _ = run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(gh.deleted), ["v0.10.0", "v0.9.0"])
+
+    def test_when_winget_cannot_be_asked_nothing_is_deleted_and_it_fails(self):
+        gh = FakeGh(NEXT, winget_error=True)
+        code, _, err = run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(code, 1)
+        self.assertEqual(gh.deleted, [])
+        self.assertIn("winget", err)
+
+    def test_when_chocolatey_has_not_published_the_new_release_the_previous_one_is_kept(self):
+        gh = FakeGh(NEXT, winget=["0.11.0"])
+        choco = FakeChocolatey(published=["0.9.0", "0.10.0"], pending=["0.11.0"])
+        code, out, _ = run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(code, 0)
+        self.assertEqual(gh.deleted, ["v0.9.0"])
+        self.assertIn("Chocolatey", out)
+
+    def test_when_chocolatey_has_not_got_the_new_release_at_all_the_previous_one_is_kept(self):
+        gh = FakeGh(NEXT, winget=["0.11.0"])
+        choco = FakeChocolatey(published=["0.9.0", "0.10.0"])
+        run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(gh.deleted, ["v0.9.0"])
+
+    def test_when_chocolatey_published_the_new_release_older_published_versions_are_not_kept(self):
+        gh = FakeGh(NEXT, winget=["0.11.0"])
+        choco = FakeChocolatey(published=["0.9.0", "0.10.0", "0.11.0"])
+        run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(sorted(gh.deleted), ["v0.10.0", "v0.9.0"])
+
+    def test_when_chocolatey_is_stuck_for_two_releases_the_newest_published_one_is_kept(self):
+        gh = FakeGh(NEXT, winget=["0.11.0"])
+        choco = FakeChocolatey(published=["0.9.0"], pending=["0.10.0", "0.11.0"])
+        run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(gh.deleted, ["v0.10.0"])
+
+    def test_when_winget_and_chocolatey_serve_different_releases_both_are_kept(self):
+        gh = FakeGh(["v0.8.0", "v0.9.0", "v0.10.0", "v0.11.0"], winget=["0.10.0"])
+        choco = FakeChocolatey(published=["0.9.0"], pending=["0.10.0", "0.11.0"])
+        run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(gh.deleted, ["v0.8.0"])
+
+    def test_when_chocolatey_cannot_be_asked_nothing_is_deleted_and_it_fails(self):
+        gh = FakeGh(NEXT, winget=["0.11.0"])
+        code, _, err = run(["--tag", "v0.11.0"], gh, FakeChocolatey(error=True))
+        self.assertEqual(code, 1)
+        self.assertEqual(gh.deleted, [])
+        self.assertIn("Chocolatey", err)
+
+    def test_when_a_dry_run_keeps_a_release_the_plan_says_why(self):
+        gh = FakeGh(NEXT, winget=["0.10.0"])
+        code, out, _ = run(["--tag", "v0.11.0", "--dry-run"], gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(gh.deleted, [])
+        self.assertIn("would keep release v0.10.0", out)
+        self.assertIn("would delete release v0.9.0", out)
+
+    def test_when_the_desktop_family_is_pruned_no_channel_is_asked(self):
+        gh = FakeGh(DESKTOP)
+        choco = FakeChocolatey()
+        code, _, _ = run(["--tag", "desktop-v0.9.0"], gh, choco)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(gh.deleted), ["desktop-v0.3.0", "desktop-v0.8.0"])
+        self.assertNotIn(WINGET_API, [c[:2] for c in gh.calls])
+        self.assertEqual(choco.urls, [])
+
+    def test_when_nothing_is_stale_no_channel_is_asked(self):
+        gh = FakeGh(["v0.10.0"])
+        choco = FakeChocolatey()
+        run(["--tag", "v0.10.0"], gh, choco)
+        self.assertNotIn(WINGET_API, [c[:2] for c in gh.calls])
+        self.assertEqual(choco.urls, [])
+
+
+class LatestOfTest(unittest.TestCase):
+    def test_when_the_newest_release_of_a_family_is_asked_for_it_is_the_one_kept(self):
+        gh = FakeGh(LIBRARY + DESKTOP + ["beta-channel"])
+        code, _, _ = run(["--latest-of", "library"], gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(gh.deleted), ["v0.1.0", "v0.2.2", "v0.8.0", "v0.9.0"])
+
+    def test_when_the_newest_desktop_release_is_asked_for_library_releases_are_untouched(self):
+        gh = FakeGh(LIBRARY + DESKTOP)
+        run(["--latest-of", "desktop"], gh)
+        self.assertEqual(sorted(gh.deleted), ["desktop-v0.3.0", "desktop-v0.8.0"])
+
+    def test_when_a_release_kept_for_winget_has_since_been_superseded_it_is_deleted(self):
+        gh = FakeGh(["v0.10.0", "v0.11.0"], winget=["0.11.0"])
+        run(["--latest-of", "library"], gh)
+        self.assertEqual(gh.deleted, ["v0.10.0"])
+
+    def test_when_a_release_kept_for_winget_is_still_served_a_later_run_keeps_it_again(self):
+        gh = FakeGh(["v0.10.0", "v0.11.0"], winget=["0.10.0"])
+        run(["--latest-of", "library"], gh)
+        self.assertEqual(gh.deleted, [])
+
+    def test_when_the_family_has_no_release_the_run_fails(self):
+        gh = FakeGh(DESKTOP)
+        code, _, err = run(["--latest-of", "library"], gh)
+        self.assertEqual(code, 1)
+        self.assertEqual(gh.deleted, [])
+        self.assertIn("no release", err)
+
+    def test_when_both_a_tag_and_a_family_are_given_the_arguments_are_refused(self):
+        with self.assertRaises(SystemExit):
+            run(["--tag", "v0.10.0", "--latest-of", "library"], FakeGh(LIBRARY))
 
 
 if __name__ == "__main__":
