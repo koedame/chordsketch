@@ -93,11 +93,12 @@ jobs:
           path: target/x86_64-unknown-linux-gnu/release/libchordsketch_ffi.so
           retention-days: 7
 
-  # Build the remaining 4 JNI targets in parallel with generate-and-test.
-  # These are only needed by publish (release runs), not by generate-and-test.
+  # Build the remaining JNI targets (the two macOS ones are `build-jni-macos`)
+  # in parallel with generate-and-test. These are only needed by publish
+  # (release runs), not by generate-and-test.
   build-jni-others:
     name: Build JNI library (${{ matrix.target }})
-    runs-on: ${{ matrix.runner || matrix.os }}
+    runs-on: ${{ matrix.os }}
     # Intentionally fail-closed: if any JNI matrix cell fails, the
     # downstream `publish` job (needs: build-jni-linux-x64,
     # build-jni-others, generate-and-test) is skipped. The published
@@ -115,14 +116,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             jni-dir: linux-aarch64
             cross: true
-          - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
-            target: aarch64-apple-darwin
-            jni-dir: darwin-aarch64
-          - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
-            target: x86_64-apple-darwin
-            jni-dir: darwin-x86-64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             jni-dir: win32-x86-64
@@ -178,6 +171,47 @@ jobs:
             target/${{ matrix.target }}/release/libchordsketch_ffi.so
             target/${{ matrix.target }}/release/libchordsketch_ffi.dylib
             target/${{ matrix.target }}/release/chordsketch_ffi.dll
+          retention-days: 7
+
+  # The two macOS libraries are built on `main`, on tags and on dispatch, not
+  # on a pull request: `swift.yml` builds the same crate for the same two
+  # targets with the same command on every pull request that reaches this
+  # workflow's Rust inputs, so a build here would only repeat it on another
+  # macOS runner. Only `publish` uses these artifacts.
+  build-jni-macos:
+    name: Build JNI library (${{ matrix.target }})
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    # Fail-closed for the same reason as `build-jni-others`.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            jni-dir: darwin-aarch64
+          - target: x86_64-apple-darwin
+            jni-dir: darwin-x86-64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: ./.github/actions/rust-cache
+        with:
+          shared-key: kotlin-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        run: cargo build -p chordsketch-ffi --release --target ${{ matrix.target }}
+
+      - name: Upload JNI library
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jni-${{ matrix.jni-dir }}
+          path: target/${{ matrix.target }}/release/libchordsketch_ffi.dylib
           retention-days: 7
 
   generate-and-test:
@@ -249,7 +283,7 @@ jobs:
     name: Publish to Maven Central
     # Wait for all JNI builds AND generate-and-test to ensure the package
     # contains validated bindings and every platform's JNI library.
-    needs: [build-jni-linux-x64, build-jni-others, generate-and-test]
+    needs: [build-jni-linux-x64, build-jni-others, build-jni-macos, generate-and-test]
     runs-on: ubuntu-24.04
     if: |
       startsWith(github.ref, 'refs/tags/v') ||
