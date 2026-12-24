@@ -91,10 +91,10 @@ jobs:
           - os: ubuntu-24.04
             target: aarch64-unknown-linux-gnu
           - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+            runner: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
             target: x86_64-apple-darwin
           - os: macos-latest
-            runner: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+            runner: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc

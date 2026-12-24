@@ -63,6 +63,17 @@ EVENT_RUNNER_EXPRESSION = re.compile(
     rf"^\$\{{\{{\s*github\.event_name\s*==\s*'[a-z_]+'\s*&&\s*'{_LABEL}'\s*\|\|\s*'{_LABEL}'\s*\}}\}}$"
 )
 
+# The macOS runner a workflow picks: the arm64 pool (`macos-latest`) only for a
+# release (a tag) or a manual run, the Intel pool for everything else (pull
+# requests, the merge queue, pushes to `main`). The arm64 pool is short of
+# runners, and a job waiting for one is cancelled after hours without running a
+# step; nothing a push to `main` builds is published.
+RELEASE_RUNNER_EXPRESSION = re.compile(
+    r"^\$\{\{\s*\(\s*github\.ref_type\s*==\s*'tag'\s*\|\|\s*"
+    r"github\.event_name\s*==\s*'workflow_dispatch'\s*\)\s*&&\s*"
+    rf"'{_LABEL}'\s*\|\|\s*'{_LABEL}'\s*\}}\}}$"
+)
+
 PR_SCOPED_GROUP = "github.event.pull_request.number || github.ref"
 PR_SCOPED_CANCEL = "${{ github.event_name == 'pull_request' }}"
 # A merge-queue group is named after its PR and base commit, so the same group
@@ -110,6 +121,7 @@ def find_label_violations(source: str, name: str) -> list[tuple[int, str, str]]:
                 or MATRIX_EXPRESSION.match(label)
                 or INPUT_RUNNER_EXPRESSION.match(label)
                 or EVENT_RUNNER_EXPRESSION.match(label)
+                or RELEASE_RUNNER_EXPRESSION.match(label)
             ):
                 continue
             violations.append(
