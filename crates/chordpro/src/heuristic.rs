@@ -461,7 +461,7 @@ fn is_chord_token(token: &str) -> bool {
     }
 
     // Split off optional bass note (/X[#b]).
-    let (body, bass) = match token.find('/') {
+    let (body, bass) = match crate::chord::find_bass_slash(token) {
         Some(i) => (&token[..i], Some(&token[i + 1..])),
         None => (token, None),
     };
@@ -497,8 +497,8 @@ fn is_chord_token(token: &str) -> bool {
 }
 
 /// Consumes an optional accidental (`#` or `b`, only when immediately
-/// followed by a digit) and then any run of ASCII digits.  Returns the
-/// unconsumed suffix.
+/// followed by a digit) and then any run of ASCII digits.  A `/` between two
+/// digits (`6/9`) is part of the run.  Returns the unconsumed suffix.
 fn consume_numeric(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -506,7 +506,13 @@ fn consume_numeric(s: &str) -> &str {
     if bytes.len() >= 2 && (bytes[0] == b'#' || bytes[0] == b'b') && bytes[1].is_ascii_digit() {
         i = 1;
     }
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
+    while i < bytes.len()
+        && (bytes[i].is_ascii_digit()
+            || (bytes[i] == b'/'
+                && i > 0
+                && bytes[i - 1].is_ascii_digit()
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)))
+    {
         i += 1;
     }
     &s[i..]
@@ -1123,6 +1129,22 @@ mod tests {
     fn chord_line_with_slash_chords() {
         let imp = PlainTextImporter::new();
         assert!(imp.is_chord_line("G  D/F#  Em  C"));
+    }
+
+    #[test]
+    fn chord_line_with_six_nine_chords() {
+        let imp = PlainTextImporter::new();
+        assert!(imp.is_chord_line("C6/9  Am7  F6/9  G"));
+        assert!(imp.is_chord_line("Cm6/9  D6/9/F#  G"));
+    }
+
+    #[test]
+    fn is_chord_token_accepts_six_nine_and_rejects_digit_bass() {
+        assert!(is_chord_token("C6/9"));
+        assert!(is_chord_token("Cm6/9"));
+        assert!(is_chord_token("C6/9/E"));
+        assert!(!is_chord_token("C/9"));
+        assert!(!is_chord_token("C6/"));
     }
 
     #[test]

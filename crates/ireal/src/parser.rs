@@ -1540,6 +1540,18 @@ fn label_for(c: char) -> SectionLabel {
     }
 }
 
+/// Same rule as `chordsketch_chordpro::chord::find_bass_slash` (this crate
+/// does not depend on the ChordPro crate).
+fn find_bass_slash(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    bytes.iter().enumerate().find_map(|(i, &b)| {
+        let in_extension = i > 0
+            && bytes[i - 1].is_ascii_digit()
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+        (b == b'/' && !in_extension).then_some(i)
+    })
+}
+
 fn strip_slash_bass(chord: &str) -> &str {
     chord.split('/').next().unwrap_or(chord)
 }
@@ -1579,11 +1591,11 @@ fn parse_chord(raw: &str) -> Result<Chord, ParseError> {
     let (root_acc_consumed, root_acc) = peek_accidental(chars.clone());
     let after_root_idx = root_char.len_utf8() + root_acc_consumed;
     let body = &raw[after_root_idx..];
-    let (quality_part, bass_part) = match body.find('/') {
+    let (quality_part, bass_part) = match find_bass_slash(body) {
         Some(idx) => (&body[..idx], Some(&body[idx + '/'.len_utf8()..])),
         None => (body, None),
     };
-    let quality = parse_quality(quality_part);
+    let quality = parse_quality(&quality_part.replace('/', ""));
     let bass = bass_part
         .map(|b| {
             let mut iter = b.chars();
@@ -1760,6 +1772,21 @@ mod tests {
             parse_quality("13b9"),
             ChordQuality::Custom(s) if s == "13b9"
         ));
+    }
+
+    #[test]
+    fn parse_chord_reads_six_nine_as_extension_not_bass() {
+        let c = parse_chord("C6/9").unwrap();
+        assert_eq!(c.quality, ChordQuality::Custom("69".into()));
+        assert!(c.bass.is_none());
+
+        let c = parse_chord("C69").unwrap();
+        assert_eq!(c.quality, ChordQuality::Custom("69".into()));
+
+        let c = parse_chord("D6/9/F#").unwrap();
+        assert_eq!(c.quality, ChordQuality::Custom("69".into()));
+        let bass = c.bass.unwrap();
+        assert_eq!((bass.note, bass.accidental), ('F', Accidental::Sharp));
     }
 
     #[test]
