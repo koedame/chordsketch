@@ -20,14 +20,19 @@ part a refactor could quietly break without any registry noticing:
      before anything is published.
   6. The script is executable, since the documented invocation is
      `scripts/release.py X.Y.Z` rather than `python3 scripts/release.py`.
+  7. crates.io and npm are not held back by MacPorts, which CI does not
+     publish, but still are by any other channel that is behind.
 
 Stdlib `unittest` only. Nothing here touches the network, git or gh.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -316,6 +321,73 @@ class TagPushTest(unittest.TestCase):
             release.preflight_tag_push(self.state(), self.plan(("v1.2.0",)), findings)
         self.assertIn("--dry-run", ran.call_args.args[0])
         self.assertIn("read-only", findings.problems[0])
+
+
+class GateRegistryPublishTest(unittest.TestCase):
+    """What `gate_registry_publish` decides, with gh replaced by canned answers."""
+
+    DESKTOP_RELEASE = ".github/workflows/desktop-release.yml"
+    SERVING = "OK (observed v1.2.0)"
+    KINDS = {"docker-hub": "docker-hub", "macports": "macports"}
+
+    def survey(self, behind: dict[str, str]) -> "release.Survey":
+        """A survey of a tagged release; `behind` maps each channel that is behind to what was observed of it."""
+        channels = [
+            release.Channel(
+                id=channel_id,
+                display=channel_id,
+                kind=kind,
+                package="chordsketch",
+                expected_version="tag",
+                required_secrets=(),
+                skip_reason="",
+                notes="",
+            )
+            for channel_id, kind in self.KINDS.items()
+        ]
+        state = release.Survey("1.2.0", SHA, Path("/nonexistent"), BOTH_TAGS, channels, ["chordsketch"], [])
+        for channel in channels:
+            observed = behind.get(channel.id)
+            state.ci_published[channel.id] = observed is None
+            state.ci_detail[channel.id] = self.SERVING if observed is None else f"FAIL (observed {observed})"
+        return state
+
+    def gate(self, behind: dict[str, str]) -> str:
+        """Run the gate on such a survey with nothing pending on npm; return what it printed."""
+        # The GitHub Release is out and not a draft, and the Desktop Release
+        # run of the tag succeeded.
+        release_view = subprocess.CompletedProcess([], 0, '{"isDraft":false}', "")
+        tag_run = [{"path": self.DESKTOP_RELEASE, "conclusion": "success"}]
+        printed = io.StringIO()
+        with (
+            mock.patch.object(release, "refresh_ci_channels"),
+            mock.patch.object(release, "run", return_value=release_view),
+            mock.patch.object(release, "tag_runs", return_value=tag_run),
+            contextlib.redirect_stdout(printed),
+        ):
+            release.gate_registry_publish(self.survey(behind), release.Plan(pending_npm=()))
+        return printed.getvalue()
+
+    def test_macports_alone_with_stale_checksums_does_not_stop_the_registry_publish(self) -> None:
+        self.assertIn("every CI-published channel serves the version", self.gate({"macports": "<checksums-stale>"}))
+
+    def test_macports_stale_checksums_are_reported_as_a_follow_up(self) -> None:
+        printed = self.gate({"macports": "<checksums-stale>"})
+        self.assertIn("macports", printed)
+        self.assertIn("FAIL (observed <checksums-stale>)", printed)
+        self.assertIn("packaging/macports/Portfile", printed)
+        self.assertIn("checksums", printed)
+        self.assertIn("pull request", printed)
+
+    def test_another_lagging_channel_still_stops_the_registry_publish(self) -> None:
+        with self.assertRaises(release.ReleaseError) as stopped:
+            self.gate({"macports": "<checksums-stale>", "docker-hub": "v1.1.0"})
+        self.assertIn("docker-hub", str(stopped.exception))
+
+    def test_every_channel_published_passes_the_gate(self) -> None:
+        printed = self.gate({})
+        self.assertIn("every CI-published channel serves the version", printed)
+        self.assertNotIn("Portfile", printed)
 
 
 class AnnotationErrorsTest(unittest.TestCase):

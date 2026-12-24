@@ -110,6 +110,11 @@ REQUIRED_WORKFLOWS = ("ci.yml", "publishable.yml")
 # since it was built means the tag would carry Rust source its zip lacks.
 XCFRAMEWORK_INPUTS = ("crates", "Cargo.toml", "Cargo.lock")
 SWIFT_BINDINGS = "packages/swift/Sources/ChordSketch/chordsketch.swift"
+# MacPorts is the one channel CI does not publish. Its Portfile is kept here
+# and offered to macports/macports-ports by pull request, and its checksums
+# are those of the tagged source archive, which cannot be computed before the
+# tag exists.
+MACPORTS_PORTFILE = "packaging/macports/Portfile"
 
 
 def tags_for(version: str) -> tuple[str, str]:
@@ -695,12 +700,19 @@ def gate_registry_publish(state: Survey, plan: Plan) -> None:
 
     Their versions are permanent, so they go last: a release abandoned
     because a CI channel cannot be fixed leaves nothing on them.
+
+    MacPorts is checked here but does not stop the release: CI does not
+    publish it, and the checksums its Portfile needs are those of the
+    tagged source archive, so on the run that pushes the tag it is always
+    behind. It is reported as a follow-up instead. `release-verify.yml`
+    still shows it red until its pull request is merged.
     """
     section("Checking that CI published every channel")
     tag, desktop_tag = tags_for(state.version)
     refresh_ci_channels(state)
+    manual = {channel.id for channel in state.ci_channels if channel.kind == "macports"}
     problems = [
-        f"{cid}: {state.ci_detail[cid]}" for cid, done in state.ci_published.items() if not done
+        f"{cid}: {state.ci_detail[cid]}" for cid, done in state.ci_published.items() if not done and cid not in manual
     ]
 
     release = run(["gh", "release", "view", tag, "-R", REPO, "--json", "isDraft"], check=False)
@@ -718,6 +730,15 @@ def gate_registry_publish(state: Survey, plan: Plan) -> None:
         if r["conclusion"] not in ("success", "skipped"):
             jobs = ", ".join(failed_jobs(r["id"]))
             print(f"    note: {r['name']} ended {r['conclusion']} ({jobs}) {r['html_url']}", flush=True)
+
+    for cid, done in state.ci_published.items():
+        if not done and cid in manual:
+            print(
+                f"    note: {cid} does not serve {state.version} ({state.ci_detail[cid]}) and CI does not publish it: "
+                f"refill the checksums in {MACPORTS_PORTFILE} from the source archive of the {tag} tag and open a pull request "
+                f"to macports/macports-ports with it; release-verify.yml stays red for {cid} until that is merged.",
+                flush=True,
+            )
 
     if problems:
         raise ReleaseError(
@@ -851,7 +872,10 @@ def release(args: argparse.Namespace, login: str, commit: str, tree: Path, remot
         publish_registries(state, login)
     verify_release(state, login)
 
-    print(f"\nv{args.version} is released. winget and MacPorts are still manual: each needs a pull request to its own repository.")
+    print(
+        f"\nv{args.version} is released. winget and MacPorts are still manual: each needs a pull request to its own repository. "
+        f"The MacPorts one first needs the checksums in {MACPORTS_PORTFILE} refilled from the source archive of the v{args.version} tag."
+    )
     return 0
 
 
