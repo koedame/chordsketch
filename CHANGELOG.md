@@ -131,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.0] - 2026-12-08
 
+See the [v0.10 migration guide](docs/migration/v0.10.md) for the steps the
+breaking changes need.
+
 ### Changed
 
 - **Claude Code plugin: renamed from `chordsketch` to `koedame`.** The
