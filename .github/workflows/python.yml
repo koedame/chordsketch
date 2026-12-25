@@ -295,6 +295,7 @@ jobs:
     name: Record the distributions
     needs: [build-sdist, build-wheels-ubuntu, build-wheels-macos, build-wheels-windows]
     runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
     outputs:
       digests: ${{ steps.record.outputs.digests }}
     steps:
