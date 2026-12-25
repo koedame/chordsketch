@@ -173,14 +173,14 @@ jobs:
             target/${{ matrix.target }}/release/chordsketch_ffi.dll
           retention-days: 7
 
-  # The two macOS libraries are built on `main`, on tags and on dispatch, not
-  # on a pull request: `swift.yml` builds the same crate for the same two
-  # targets with the same command on every pull request that reaches this
-  # workflow's Rust inputs, so a build here would only repeat it on another
-  # macOS runner. Only `publish` uses these artifacts.
+  # The two macOS libraries are built on tags and on dispatch only. Nothing
+  # but `publish` uses these artifacts, and `swift.yml` builds the same crate
+  # for the same two targets with the same command on every pull request and
+  # every push to `main` that reaches this workflow's Rust inputs, so a build
+  # here on any other event would only repeat it on another macOS runner.
   build-jni-macos:
     name: Build JNI library (${{ matrix.target }})
-    if: github.event_name != 'pull_request'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     # Fail-closed for the same reason as `build-jni-others`.
     strategy:
