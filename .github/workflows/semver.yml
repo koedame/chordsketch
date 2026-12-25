@@ -1,0 +1,54 @@
+name: Public API
+
+# Compares the public API of every published library crate with its last
+# release on crates.io, using `cargo semver-checks`. Before 1.0.0 a breaking
+# change is a warning on the run; from 1.0.0 it fails the check unless the
+# workspace version is a new major one (scripts/public_api_compat.py).
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/public_api_compat.py"
+      - "scripts/test_public_api_compat.py"
+      - "scripts/_publish_checks.py"
+      - ".github/workflows/semver.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: semver-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_SEMVER_CHECKS_VERSION: "0.52.0"
+
+jobs:
+  compare:
+    name: Compare the public API with the last release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+
+      - name: Install cargo-semver-checks
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
+        with:
+          tool: cargo-semver-checks@${{ env.CARGO_SEMVER_CHECKS_VERSION }}
+
+      - name: Test the script that decides
+        run: python3 -m unittest -v scripts/test_public_api_compat.py
+
+      - name: Compare
+        run: python3 scripts/public_api_compat.py

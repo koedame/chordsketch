@@ -1780,3 +1780,6 @@ fn expected_ordinal_suffix(n: u8) -> &'static str {
         },
     }
 }
+
+#[cfg(kani)]
+mod proofs;

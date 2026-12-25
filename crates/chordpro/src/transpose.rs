@@ -1615,3 +1615,6 @@ mod tests {
         assert_eq!(transpose_detail(&d, 1).to_string(), "C#m6/9");
     }
 }
+
+#[cfg(kani)]
+mod proofs;

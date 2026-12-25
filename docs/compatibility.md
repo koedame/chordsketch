@@ -33,7 +33,7 @@ covered here:
 
 | Area | What is settled today | What is open |
 |---|---|---|
-| [Public API](#1-public-api) | Ten crates are published; nothing in CI compares one version's API with the next | Which crates the promise covers |
+| [Public API](#1-public-api) | Ten crates are published; CI compares the API of each library crate with its last release | Which crates the promise covers |
 | [Rendered output](#2-rendered-output) | Output is tested byte for byte (PDF with CJK text by extracted text); it is not meant to match Perl ChordPro | Whether a change to output is breaking |
 | [CLI](#3-cli) | Each kind of failure has a documented, tested exit code | Whether options, exit codes and configuration keys are covered |
 | [Language bindings](#4-language-bindings) | One version across packages; one package is private | Which packages are covered, and what about them |
@@ -54,7 +54,11 @@ The Rust API of the published crates.
 every public item. Some public types are marked `#[non_exhaustive]`; a variant
 or field added to one of those does not break code outside the crate, because
 that code cannot match the type exhaustively. Many public enums and structs are
-not marked. Nothing in CI compares the public API of one version with the next.
+not marked. CI compares the public API of the nine library crates with their last
+release on crates.io, using `cargo semver-checks`: a breaking change is reported
+while the version is `0.x`, and from `1.0.0` it fails the check unless the
+version is a new major one. The comparison does not see every kind of break; a
+change in behaviour behind an unchanged signature is one it misses.
 
 **Covered.** Which of the ten crates the promise covers is **Undecided**.
 Whether public types that are not marked `#[non_exhaustive]` may gain variants
