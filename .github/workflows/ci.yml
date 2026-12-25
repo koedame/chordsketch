@@ -473,7 +473,7 @@ jobs:
           - os: ubuntu-latest
             runner: ubuntu-24.04
           - os: macos-latest
-            runner: ${{ github.event_name == 'push' && 'macos-latest' || 'macos-15-intel' }}
+            runner: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

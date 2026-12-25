@@ -83,6 +83,19 @@ class FindLabelViolationsTest(unittest.TestCase):
             src = f"            runner: ${{{{ github.event_name == 'push' && '{a}' || '{b}' }}}}\n"
             self.assertEqual(len(self._labels(src)), 1, src)
 
+    def test_a_runner_is_chosen_by_tag_or_dispatch_between_allowed_labels_then_nothing_is_reported(self) -> None:
+        src = "            runner: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}\n"
+        self.assertEqual(self._labels(src), [])
+
+    def test_a_runner_is_chosen_by_tag_or_dispatch_and_a_label_is_not_allowed_then_it_is_reported(self) -> None:
+        for a, b in (("self-hosted", "macos-15-intel"), ("macos-latest", "macos-14")):
+            src = f"            runner: ${{{{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{a}' || '{b}' }}}}\n"
+            self.assertEqual(len(self._labels(src)), 1, src)
+
+    def test_a_runner_is_chosen_by_a_condition_that_is_not_tag_or_dispatch_then_it_is_reported(self) -> None:
+        src = "            runner: ${{ (github.ref_type == 'tag' || vars.X == '1') && 'macos-latest' || 'macos-15-intel' }}\n"
+        self.assertEqual(len(self._labels(src)), 1)
+
     def test_a_caller_passes_a_runner_that_is_not_allowed_then_it_is_reported(self) -> None:
         self.assertEqual(len(self._labels("    with:\n      runner: macos-14\n")), 1)
 

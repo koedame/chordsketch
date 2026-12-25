@@ -84,7 +84,7 @@ jobs:
     # Release mode publishes the XCFramework that was pinned before the tag;
     # rebuilding it here would produce a different zip than the checksum.
     if: inputs.tag == ''
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
     # Intentionally fail-closed: if any Apple target fails, the
     # downstream `assemble-xcframework` + `publish` jobs are skipped.
     # XCFramework is a sealed container of per-platform static
@@ -142,7 +142,7 @@ jobs:
   assemble-xcframework:
     name: Assemble XCFramework
     needs: [build-target]
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

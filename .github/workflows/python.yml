@@ -119,7 +119,7 @@ jobs:
   # test-macos waits only on this job, not on Linux or Windows builds (#1463).
   build-wheels-macos:
     name: Build ${{ matrix.target }} wheels on macos-latest
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +248,7 @@ jobs:
   test-macos:
     name: Test Python bindings (macos-latest)
     needs: [build-wheels-macos]
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
