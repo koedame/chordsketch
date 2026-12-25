@@ -12,8 +12,7 @@
 //!
 //! `internal` (hidden from these docs) holds helpers that the other
 //! ChordSketch crates share. It is not part of the public API and changes in
-//! any release, which is why those crates depend on this one with an exact
-//! version requirement.
+//! any release, so the ChordSketch crates must be upgraded together.
 
 mod abc_importer;
 pub mod ast;
