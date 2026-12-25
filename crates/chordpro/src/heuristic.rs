@@ -1167,6 +1167,39 @@ mod tests {
         assert!(!imp.is_chord_line("Am something else here now"));
     }
 
+    // --- consume_numeric ---
+
+    #[test]
+    fn consume_numeric_leaves_leading_slash_unconsumed() {
+        assert_eq!(consume_numeric("/9"), "/9");
+        assert_eq!(consume_numeric("/"), "/");
+    }
+
+    #[test]
+    fn consume_numeric_ignores_accidental_without_following_digit() {
+        assert_eq!(consume_numeric("#"), "#");
+        assert_eq!(consume_numeric("b"), "b");
+        assert_eq!(consume_numeric("bx"), "bx");
+        assert_eq!(consume_numeric("#x"), "#x");
+        assert_eq!(consume_numeric("b5"), "");
+        assert_eq!(consume_numeric("#9x"), "x");
+    }
+
+    #[test]
+    fn consume_numeric_keeps_slash_only_between_digits() {
+        assert_eq!(consume_numeric("6/9"), "");
+        assert_eq!(consume_numeric("6/"), "/");
+        assert_eq!(consume_numeric("6/x"), "/x");
+        assert_eq!(consume_numeric("b/9"), "b/9");
+    }
+
+    #[test]
+    fn consume_numeric_returns_rest_after_digits() {
+        assert_eq!(consume_numeric("13sus"), "sus");
+        assert_eq!(consume_numeric("6x9"), "x9");
+        assert_eq!(consume_numeric(""), "");
+    }
+
     // --- parse_section_header ---
 
     #[test]
