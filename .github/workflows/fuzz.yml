@@ -1,10 +1,10 @@
 name: Fuzz
 
-# Feeds random and mutated input to the ChordPro parser (`crates/chordpro`)
-# with cargo-fuzz, looking for a panic, an out-of-memory abort, or an input
-# that never finishes. The parser reads `.cho` files from strangers (the
-# playground, the CLI, the editor extensions), so a crash on hostile input is
-# a denial of service for whatever embeds it.
+# Feeds random and mutated input to every parser that reads a stranger's file
+# (ChordPro, iReal Pro URLs, MusicXML) with cargo-fuzz, looking for a panic,
+# an out-of-memory abort, or an input that never finishes. The playground, the
+# CLI and the editor extensions all pass such files on, so a crash on hostile
+# input is a denial of service for whatever embeds the parser.
 #
 # Cadence: nightly, plus a 30 s smoke on pull requests that touch the fuzz
 # harness itself. A pull request that only changes parser code does not run
@@ -13,9 +13,9 @@ name: Fuzz
 # 15-minute nightly run does. The nightly run reads whatever `main` holds the
 # next morning, so a regression waits at most a day.
 #
-# The corpus is carried from one night to the next as the `fuzz-corpus-parse`
-# artifact. A run downloads the artifact of the latest successful scheduled or
-# manual run on `main`, adds the parser's fixtures as seeds, fuzzes, minimizes
+# Each target's corpus is carried from one night to the next as the
+# `fuzz-corpus-<target>` artifact. A run downloads the artifact of the latest successful scheduled or
+# manual run on `main`, adds the crate's fixtures as seeds, fuzzes, minimizes
 # the result with `cargo fuzz cmin` and uploads it for the next run. Runs on
 # pull requests may read the corpus but never write it, and never read an
 # artifact produced by a pull request, so a fork cannot plant inputs. When
@@ -32,26 +32,26 @@ name: Fuzz
 # `.github/scripts/fuzz-crash-report.sh` shows only the kind, size and SHA-256
 # of each crashing input, packs the inputs and that output into one archive,
 # encrypts it with the age public key in `.github/fuzz-crash-recipient.txt` and
-# the workflow uploads it as `fuzz-parse-crash`, so only the holder of the
+# the workflow uploads it as `fuzz-<target>-crash`, so only the holder of the
 # private key can read it. The key is a file in the repository, not a secret,
 # so that runs from forks can encrypt too.
 #
 # A scheduled or manual run that finds a crash also leaves a trace that
-# outlives the run: the `report` job opens an issue titled
-# "Fuzzing found a crash in the ChordPro parser", or adds a comment to it when
+# outlives the run: the `report` job opens an issue per target titled
+# "Fuzzing found a crash in the <parser>", or adds a comment to it when
 # one is already open (`.github/scripts/fuzz-crash-issue.sh`). The issue holds
 # the link to the run and the name of the encrypted artifact, nothing from the
 # crashing input. Nothing closes it automatically: a night without a crash
 # does not mean the input was fixed. It is closed by the pull request that
 # fixes the crash (`Closes #N`, with a regression test) or by a maintainer, so
-# "no open issue with that title" is the test for "no crash is waiting for a
-# fix", even after the Actions history has expired. A night whose fuzz job
-# finished without a crash and found no such issue open says so in the log of
+# "no open issue with such a title" is the test for "no crash is waiting for a
+# fix", even after the Actions history has expired. A night whose fuzz jobs
+# all finished without a crash and found no such issue open says so in the log of
 # the `report` job ("No fuzz crash issue is open.").
 #
-# The fuzz crate lives in `crates/chordpro/fuzz/` as its own workspace root, so
+# Each fuzz crate lives in `crates/<crate>/fuzz/` as its own workspace root, so
 # `libfuzzer-sys` never enters the SDK workspace or the zero-dependency
-# contract of `chordsketch-chordpro` (`scripts/check-zero-deps.py`).
+# contract of the parsers (`scripts/check-zero-deps.py`).
 
 on:
   schedule:
@@ -60,7 +60,8 @@ on:
     - cron: "17 18 * * *"
   pull_request:
     paths:
-      - "crates/chordpro/fuzz/**"
+      - "crates/*/fuzz/**"
+      - ".github/scripts/fuzz-crash-*.sh"
       - ".github/workflows/fuzz.yml"
   workflow_dispatch:
     inputs:
@@ -75,20 +76,42 @@ concurrency:
 
 permissions:
   contents: read
-  # Lists earlier runs and downloads their `fuzz-corpus-parse` artifact.
+  # Lists earlier runs and downloads their `fuzz-corpus-*` artifacts.
   actions: read
 
 jobs:
   parse:
-    name: Fuzz the ChordPro parser
+    name: Fuzz the ${{ matrix.surface }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: parse
+            surface: ChordPro parser
+            crate: chordpro
+            dict: chordpro.dict
+            seeds: "*.cho"
+          - target: ireal
+            surface: iReal Pro parser
+            crate: ireal
+            dict: ireal.dict
+            seeds: "*/fixtures/*"
+          - target: musicxml
+            surface: MusicXML importer
+            crate: convert-musicxml
+            dict: musicxml.dict
+            seeds: "*.xml"
     outputs:
       # `true` when the fuzz step or the minimize step found a crash, as
       # opposed to a build or toolchain failure, which is not one.
-      crashed: ${{ steps.fuzz.outputs.crashed == 'true' || steps.cmin.outputs.crashed == 'true' }}
+      crashed_parse: ${{ steps.fuzz.outputs.crashed_parse || steps.cmin.outputs.crashed_parse }}
+      crashed_ireal: ${{ steps.fuzz.outputs.crashed_ireal || steps.cmin.outputs.crashed_ireal }}
+      crashed_musicxml: ${{ steps.fuzz.outputs.crashed_musicxml || steps.cmin.outputs.crashed_musicxml }}
     env:
-      FUZZ_DIR: crates/chordpro/fuzz
+      FUZZ_DIR: crates/${{ matrix.crate }}/fuzz
+      FUZZ_TARGET: ${{ matrix.target }}
       FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '30' || inputs.seconds || '900' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +124,7 @@ jobs:
 
       - uses: ./.github/actions/rust-cache
         with:
-          shared-key: fuzz-chordpro
+          shared-key: fuzz-${{ matrix.crate }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-fuzz
@@ -116,7 +139,7 @@ jobs:
         # before the corpus is downloaded, so nothing is compiled after an
         # artifact has been fetched.
         run: |
-          cargo +nightly fuzz build parse \
+          cargo +nightly fuzz build "$FUZZ_TARGET" \
             --fuzz-dir "$FUZZ_DIR" --target-dir target/fuzz
 
       - name: Restore the corpus from the latest trusted run on main
@@ -124,13 +147,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$FUZZ_DIR/corpus/parse"
+          mkdir -p "$FUZZ_DIR/corpus/$FUZZ_TARGET"
           # Look the artifact up directly: the workflow-runs listing filtered
           # by status can miss a run that finished minutes ago. Only artifacts
           # of `schedule` and `workflow_dispatch` runs on `main` are trusted.
           # A pull request run never uploads one, but a fork branch can be
           # named `main`, so the event is checked on the run itself.
-          candidates=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fuzz-corpus-parse&per_page=20" \
+          candidates=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fuzz-corpus-$FUZZ_TARGET&per_page=20" \
             --jq '.artifacts | map(select(.expired == false and .workflow_run.head_branch == "main")) | .[] | .workflow_run.id')
           restored=0
           for id in $candidates; do
@@ -140,37 +163,40 @@ jobs:
               continue
             fi
             tmp=$(mktemp -d)
-            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name fuzz-corpus-parse --dir "$tmp"; then
-              find "$tmp" -type f -exec cp -- {} "$FUZZ_DIR/corpus/parse/" \;
-              restored=$(find "$FUZZ_DIR/corpus/parse" -type f | wc -l)
+            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "fuzz-corpus-$FUZZ_TARGET" --dir "$tmp"; then
+              find "$tmp" -type f -exec cp -- {} "$FUZZ_DIR/corpus/$FUZZ_TARGET/" \;
+              restored=$(find "$FUZZ_DIR/corpus/$FUZZ_TARGET" -type f | wc -l)
               echo "inherited $restored inputs from run $id"
               break
             fi
-            echo "run $id has no usable fuzz-corpus-parse artifact"
+            echo "run $id has no usable fuzz-corpus-$FUZZ_TARGET artifact"
           done
           if [ "$restored" -eq 0 ]; then
             echo "no corpus to inherit; starting from the fixtures alone"
           fi
 
-      - name: Add the parser's fixtures as seeds
+      - name: Add the crate's fixtures as seeds
+        env:
+          SEED_DIR: crates/${{ matrix.crate }}/tests
+          SEEDS: ${{ matrix.seeds }}
         run: |
           set -euo pipefail
-          corpus="$FUZZ_DIR/corpus/parse"
+          corpus="$FUZZ_DIR/corpus/$FUZZ_TARGET"
           before=$(find "$corpus" -type f | wc -l)
           # A fixture the minimized corpus already kept under the same name
           # is not copied or counted again.
-          find crates/chordpro/tests -name '*.cho' -type f | while read -r f; do
+          find "$SEED_DIR" -path "$SEEDS" -type f | while read -r f; do
             dest="$corpus/$(printf '%s' "$f" | tr '/' '_')"
             [ -e "$dest" ] || cp -- "$f" "$dest"
           done
           after=$(find "$corpus" -type f | wc -l)
           echo "added $((after - before)) fixture inputs; starting with $after inputs ($before inherited)"
 
-      - name: Fuzz parse
+      - name: Fuzz the target
         id: fuzz
         # -timeout: an input that runs longer than 10 s counts as a hang.
         # -rss_limit_mb: an input that needs more than 2 GiB counts as an
-        # out-of-memory crash. The parser's own input cap is 10 MiB, so
+        # out-of-memory crash. Every parser caps its own input size, so
         # neither is reachable by legitimate input.
         #
         # Everything the fuzzer prints goes to $RUNNER_TEMP/fuzz.log and is
@@ -181,10 +207,10 @@ jobs:
           set -uo pipefail
           log="$RUNNER_TEMP/fuzz.log"
           status=0
-          cargo +nightly fuzz run parse \
+          cargo +nightly fuzz run "$FUZZ_TARGET" \
             --fuzz-dir "$FUZZ_DIR" --target-dir target/fuzz \
             -- \
-            -dict="$FUZZ_DIR/chordpro.dict" \
+            -dict="$FUZZ_DIR/${{ matrix.dict }}" \
             -max_total_time="$FUZZ_SECONDS" \
             -timeout=10 \
             -rss_limit_mb=2048 \
@@ -195,7 +221,7 @@ jobs:
             exit 0
           fi
 
-          bash .github/scripts/fuzz-crash-report.sh "Fuzz parse" "$status" "$log"
+          bash .github/scripts/fuzz-crash-report.sh "Fuzz $FUZZ_TARGET" "$status" "$log"
           exit "$status"
 
       - name: Minimize the corpus
@@ -210,18 +236,18 @@ jobs:
         # in the fuzz step; the log shows the two counts only.
         #
         # An input that crashes the parser does not fail `cargo fuzz cmin`:
-        # libFuzzer's merge writes it to `artifacts/parse/`, leaves it out of
+        # libFuzzer's merge writes it to `artifacts/<target>/`, leaves it out of
         # the minimized corpus and exits 0. A merge that fails outright also
         # exits 0, after printing "Failed to minimize corpus". So the step
         # fails on the exit status, on that line, and on any file under
-        # `artifacts/parse/`.
+        # `artifacts/<target>/`.
         if: github.event_name != 'pull_request'
         run: |
           set -uo pipefail
           log="$RUNNER_TEMP/cmin.log"
-          before=$(find "$FUZZ_DIR/corpus/parse" -type f | wc -l)
+          before=$(find "$FUZZ_DIR/corpus/$FUZZ_TARGET" -type f | wc -l)
           status=0
-          cargo +nightly fuzz cmin parse \
+          cargo +nightly fuzz cmin "$FUZZ_TARGET" \
             --fuzz-dir "$FUZZ_DIR" --target-dir target/fuzz \
             -- \
             -timeout=10 \
@@ -229,7 +255,7 @@ jobs:
             > "$log" 2>&1 || status=$?
           if [ "$status" -eq 0 ]; then
             if grep -q '^Failed to minimize corpus' "$log" \
-              || [ -n "$(find "$FUZZ_DIR/artifacts/parse" -type f 2> /dev/null | head -n 1)" ]; then
+              || [ -n "$(find "$FUZZ_DIR/artifacts/$FUZZ_TARGET" -type f 2> /dev/null | head -n 1)" ]; then
               status=1
             fi
           fi
@@ -237,7 +263,7 @@ jobs:
             bash .github/scripts/fuzz-crash-report.sh "Minimize the corpus" "$status" "$log"
             exit "$status"
           fi
-          after=$(find "$FUZZ_DIR/corpus/parse" -type f | wc -l)
+          after=$(find "$FUZZ_DIR/corpus/$FUZZ_TARGET" -type f | wc -l)
           echo "minimized the corpus from $before to $after inputs"
 
       - name: Hand the corpus on to the next run
@@ -246,8 +272,8 @@ jobs:
         if: success() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-corpus-parse
-          path: crates/chordpro/fuzz/corpus/parse/
+          name: fuzz-corpus-${{ matrix.target }}
+          path: crates/${{ matrix.crate }}/fuzz/corpus/${{ matrix.target }}/
           retention-days: 30
           if-no-files-found: error
 
@@ -257,14 +283,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-parse-crash
-          path: ${{ runner.temp }}/fuzz-parse-crash.tar.gz.age
+          name: fuzz-${{ matrix.target }}-crash
+          path: ${{ runner.temp }}/fuzz-${{ matrix.target }}-crash.tar.gz.age
           if-no-files-found: ignore
 
   report:
     name: Track fuzz crashes in an issue
     # Runs after every scheduled or manual run, not only after a crash: it
-    # opens or updates the issue when `parse` found a crash, and otherwise
+    # opens or updates an issue for each target that crashed, and otherwise
     # states in its log whether a crash issue is still open. The 30 s smoke on
     # a pull request has no issue to open: the pull request itself fails.
     needs: parse
@@ -283,6 +309,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          CRASHED: ${{ needs.parse.outputs.crashed }}
-          PARSE_RESULT: ${{ needs.parse.result }}
+          FUZZ_RESULT: ${{ needs.parse.result }}
+          TARGETS: |
+            parse|ChordPro parser|${{ needs.parse.outputs.crashed_parse }}
+            ireal|iReal Pro parser|${{ needs.parse.outputs.crashed_ireal }}
+            musicxml|MusicXML importer|${{ needs.parse.outputs.crashed_musicxml }}
         run: bash .github/scripts/fuzz-crash-issue.sh

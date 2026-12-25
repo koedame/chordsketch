@@ -1,0 +1,22 @@
+[package]
+name = "chordsketch-ireal-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for the iReal Pro parser"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+chordsketch-ireal = { path = ".." }
+
+[[bin]]
+name = "ireal"
+path = "fuzz_targets/ireal.rs"
+test = false
+doc = false
+bench = false

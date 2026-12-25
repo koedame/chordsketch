@@ -1,0 +1,82 @@
+name: Formal verification
+
+# Runs the Kani proof harnesses (`src/**/proofs.rs`). A harness states a
+# property of one function and Kani checks it for every input within the
+# harness's bounds, including the absence of panics, arithmetic overflow and
+# out-of-bounds access on the way.
+#
+# The harnesses are compiled only under `cfg(kani)`, so no other build sees
+# them. Nothing here is time-dependent, so there is no schedule: the result
+# changes only with the code or with the pinned Kani version.
+
+on:
+  pull_request:
+    paths:
+      - "crates/chordpro/src/**"
+      - "crates/chordpro/Cargo.toml"
+      - "crates/ireal/src/**"
+      - "crates/ireal/Cargo.toml"
+      - "crates/convert-musicxml/src/**"
+      - "crates/convert-musicxml/Cargo.toml"
+      - ".github/workflows/formal-verification.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/chordpro/src/**"
+      - "crates/chordpro/Cargo.toml"
+      - "crates/ireal/src/**"
+      - "crates/ireal/Cargo.toml"
+      - "crates/convert-musicxml/src/**"
+      - "crates/convert-musicxml/Cargo.toml"
+      - ".github/workflows/formal-verification.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: formal-verification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  KANI_VERSION: "0.69.0"
+
+jobs:
+  kani:
+    name: Kani (${{ matrix.crate }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - chordsketch-chordpro
+          - chordsketch-ireal
+          - chordsketch-convert-musicxml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+
+      - name: Install Kani
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+
+      - name: Verify
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          cargo kani -p "$CRATE" --output-format terse | tee kani.log
+          # A crate whose harnesses are no longer compiled verifies nothing
+          # and still exits 0.
+          grep -Eq '^Complete - [1-9][0-9]* successfully verified harnesses, 0 failures' kani.log
+          {
+            echo "### $CRATE"
+            grep '^Complete - ' kani.log
+          } >> "$GITHUB_STEP_SUMMARY"

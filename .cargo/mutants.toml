@@ -1,0 +1,3 @@
+# Kani proof harnesses are compiled only by `cargo kani`, so no test can catch
+# a mutant in them.
+exclude_globs = ["**/proofs.rs"]

@@ -16,3 +16,6 @@ readme = "README.md"
 # See the `external_tool` module's stdlib-only `TempDirGuard`. The invariant
 # is enforced in CI by `scripts/check-zero-deps.py`; tests use the
 # stdlib-only temp-directory helper in `config.rs` rather than `tempfile`.
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
