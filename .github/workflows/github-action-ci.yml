@@ -67,6 +67,12 @@ jobs:
           shared-key: github-action-ci-${{ runner.os }}-${{ runner.arch }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Render with the default version
+        uses: ./packages/github-action
+        with:
+          input: packages/github-action/fixtures/simple.cho
+          output: out/default-version.txt
+
       # ---- text output (default format) ------------------------------------
       - name: Render to text
         id: render-text
