@@ -27,7 +27,7 @@ PDF), parses `irealb://` URLs, renders iReal Pro charts to SVG / PNG / PDF,
 and converts between ChordPro and iReal Pro.
 
 ChordSketch is not a drop-in replacement for the Perl ChordPro
-implementation. It parses every directive that ChordPro R6.101.0 does
+implementation. It parses every directive that ChordPro R6.111.1 does
 except six obsolete ones, but its output is not identical to Perl's and it
 offers fewer output formats. See
 [Known Deviations](docs/known-deviations.md) for the list.
@@ -36,7 +36,7 @@ offers fewer output formats. See
 
 - **Two chart formats, one engine.** ChordPro and iReal Pro in, with conversion in both directions between them.
 - **Five output formats.** Plain text, HTML and PDF for ChordPro; SVG, PNG and PDF for iReal Pro charts.
-- **ChordPro R6.101.0 coverage.** Every directive is parsed except six obsolete ones.
+- **ChordPro R6.111.1 coverage.** Every directive is parsed except six obsolete ones.
 - **Runs where you work.** A CLI, a desktop app, a browser Playground (WebAssembly), React / Vue / Svelte components, and bindings for Node.js, Python, Ruby, Swift and Kotlin.
 - **In your editor.** VS Code, the JetBrains IDEs and Zed, plus an LSP server and an MCP server for AI assistants.
 - **Nothing leaves your device.** No telemetry, no analytics, no account; see [Privacy](#privacy).
@@ -470,7 +470,7 @@ reference and additional examples.
 
 - [ChordPro](https://www.chordpro.org/chordpro/) format parser with
   zero external dependencies in the core crate. Parses the directives of
-  ChordPro R6.101.0 except six obsolete ones
+  ChordPro R6.111.1 except six obsolete ones
   ([details](docs/known-deviations.md#directive-coverage))
 - Three output formats: plain text, HTML, and PDF
 - Chord transposition

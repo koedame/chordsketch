@@ -9,7 +9,6 @@ Delegate sections embedded
 
 -- ABC notation for the melody
 -- Start of abc
-+ image: <none> align=left
 -- End of abc
 
 -- Start of chorus
@@ -21,7 +20,6 @@ In one song
 
 -- Lilypond for the harmony
 -- Start of ly
-+ image: <none> align=left
 -- End of ly
 
 -- Start of verse
@@ -33,16 +31,7 @@ Each rendered by its own engine
 
 -- SVG decoration
 -- Start of svg
-+ image: <none>
 -- End of svg
 
 -- Start of textblock
-
-Final Notes:
-
-This song demonstrates that multiple delegate
-
-environments can coexist in a single ChordPro file.
-
-Each is processed by its respective handler.
 -- End of textblock

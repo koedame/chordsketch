@@ -22,7 +22,7 @@ assert_eq!(song.metadata.title.as_deref(), Some("Amazing Grace"));
 
 ## Features
 
-- ChordPro format parser covering the directives of ChordPro R6.101.0
+- ChordPro format parser covering the directives of ChordPro R6.111.1
   except six obsolete ones ([details](https://github.com/koedame/chordsketch/blob/main/docs/known-deviations.md#directive-coverage))
 - Structured AST representation
 - Chord transposition

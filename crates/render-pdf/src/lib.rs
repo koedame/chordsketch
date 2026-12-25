@@ -3022,6 +3022,10 @@ struct PdfDocument {
     num_columns: u32,
     /// Current column index (0-based).
     current_column: u32,
+    /// Y position at which every column of the current layout starts.
+    column_top: f32,
+    /// Lowest Y position reached by the columns already left behind.
+    column_low: f32,
     /// Embedded images (JPEG or PNG).
     images: Vec<EmbeddedImage>,
     /// Layout margins (in points), overridable via config.
@@ -3068,6 +3072,8 @@ impl PdfDocument {
             y: PAGE_H - top,
             num_columns: 1,
             current_column: 0,
+            column_top: PAGE_H - top,
+            column_low: PAGE_H - top,
             images: Vec::new(),
             margin_top: top,
             margin_bottom: bottom,
@@ -3211,7 +3217,7 @@ impl PdfDocument {
             .map(|v| Self::validate_margin(v as f32, MARGIN_RIGHT, "right", warnings))
             .unwrap_or(MARGIN_RIGHT);
         if self.pages.last().is_some_and(Vec::is_empty) {
-            self.y = PAGE_H - self.margin_top;
+            self.move_to_page_top();
         }
     }
 
@@ -3252,25 +3258,29 @@ impl PdfDocument {
         ((usable_width - total_gaps) / self.num_columns as f32).max(0.0)
     }
 
-    /// Set the number of columns (clamped to 1..=[`MAX_COLUMNS`]). Resets to column 0.
+    /// Set the number of columns (clamped to 1..=[`MAX_COLUMNS`]) from here on.
+    ///
+    /// The new columns start at column 0, below everything already on the page.
     fn set_columns(&mut self, n: u32) {
         self.num_columns = n.clamp(1, MAX_COLUMNS);
         self.current_column = 0;
+        self.y = self.y.min(self.column_low);
+        self.column_top = self.y;
+        self.column_low = self.y;
+    }
+
+    /// Put the cursor at the top of the page, in the first column.
+    fn move_to_page_top(&mut self) {
+        self.y = PAGE_H - self.margin_top;
+        self.current_column = 0;
+        self.column_top = self.y;
+        self.column_low = self.y;
     }
 
     /// Force a column break. Advances to the next column, or to a new page
     /// if already in the last column.
     fn column_break(&mut self) {
-        if self.num_columns <= 1 {
-            self.new_page();
-            return;
-        }
-        if self.current_column + 1 < self.num_columns {
-            self.current_column += 1;
-            self.y = PAGE_H - self.margin_top;
-        } else {
-            self.new_page();
-        }
+        self.next_column_or_page();
     }
 
     /// Ensure there is at least `needed` points of vertical space remaining.
@@ -3278,14 +3288,18 @@ impl PdfDocument {
     fn ensure_space(&mut self, needed: f32) {
         if self.y - needed < self.margin_bottom {
             self.next_column_or_page();
+            if self.y - needed < self.margin_bottom && self.column_top < PAGE_H - self.margin_top {
+                self.new_page();
+            }
         }
     }
 
     /// Advance to the next column, or to a new page if in the last column.
     fn next_column_or_page(&mut self) {
-        if self.num_columns > 1 && self.current_column + 1 < self.num_columns {
+        if self.current_column + 1 < self.num_columns {
             self.current_column += 1;
-            self.y = PAGE_H - self.margin_top;
+            self.column_low = self.column_low.min(self.y);
+            self.y = self.column_top;
         } else {
             self.new_page();
         }
@@ -3300,8 +3314,7 @@ impl PdfDocument {
             return;
         }
         self.pages.push(Vec::new());
-        self.y = PAGE_H - self.margin_top;
-        self.current_column = 0;
+        self.move_to_page_top();
     }
 
     /// Emit text at the current column margin and Y position.
@@ -3660,8 +3673,7 @@ impl PdfDocument {
     fn take_pages(&mut self) -> Vec<Vec<String>> {
         let pages = std::mem::take(&mut self.pages);
         self.pages.push(Vec::new());
-        self.y = PAGE_H - self.margin_top;
-        self.current_column = 0;
+        self.move_to_page_top();
         pages
     }
 
@@ -5863,6 +5875,61 @@ mod column_tests {
         doc.column_break(); // → new page, column 0
         assert_eq!(doc.page_count(), 2);
         assert_eq!(doc.current_column, 0);
+    }
+
+    fn text_positions(input: &str) -> std::collections::HashMap<String, (f32, f32)> {
+        let song = chordsketch_chordpro::parse(input).unwrap();
+        let bytes = render_song(&song);
+        let content = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = content.lines().collect();
+        lines
+            .windows(2)
+            .filter_map(|pair| {
+                let (x, y) = pair[0].strip_suffix(" Td")?.split_once(' ')?;
+                let text = pair[1].strip_prefix('(')?.strip_suffix(") Tj")?;
+                Some((text.to_string(), (x.parse().ok()?, y.parse().ok()?)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_columns_set_mid_page_start_every_column_below_the_text_above() {
+        let at = text_positions("{title: T}\nIntro\n{columns: 2}\nLeft\n{column_break}\nRight");
+        assert!(at["Right"].0 > at["Left"].0, "{at:?}");
+        assert_eq!(at["Right"].1, at["Left"].1, "{at:?}");
+        assert!(at["Left"].1 < at["Intro"].1, "{at:?}");
+    }
+
+    #[test]
+    fn test_text_after_columns_end_starts_below_the_longest_column() {
+        let at = text_positions(
+            "{columns: 2}\nL1\nL2\nL3\n{column_break}\nR1\n{columns: 1}\nAfter one\n\
+             {columns: 2}\nL4\n{column_break}\nR4\nR5\n{columns: 1}\nAfter two",
+        );
+        assert!(at["After one"].1 < at["L3"].1, "{at:?}");
+        assert_eq!(at["R4"].1, at["L4"].1, "{at:?}");
+        assert!(at["L4"].1 < at["After one"].1, "{at:?}");
+        assert!(at["After two"].1 < at["R5"].1, "{at:?}");
+    }
+
+    #[test]
+    fn test_columns_on_a_new_page_start_at_the_top_margin() {
+        let at = text_positions(
+            "{title: T}\nIntro\n{columns: 2}\nLeft\n{new_page}\nNext\n{column_break}\nRight",
+        );
+        assert_eq!(at["Next"].1, PAGE_H - MARGIN_TOP, "{at:?}");
+        assert_eq!(at["Right"].1, PAGE_H - MARGIN_TOP, "{at:?}");
+    }
+
+    #[test]
+    fn test_ensure_space_starts_a_new_page_when_no_column_has_room() {
+        let mut doc = PdfDocument::new();
+        doc.advance_y(doc.y() - doc.margin_bottom - 50.0);
+        doc.set_columns(2);
+        doc.ensure_space(100.0);
+        assert_eq!(doc.page_count(), 2);
+        assert_eq!(doc.current_column, 0);
+        assert_eq!(doc.y(), PAGE_H - doc.margin_top);
     }
 
     #[test]
