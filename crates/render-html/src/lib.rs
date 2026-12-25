@@ -39,13 +39,11 @@ use chordsketch_chordpro::internal::formatting::{
     StyleElement, StyleProperty, parse_font_size, style_target,
 };
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, SongTranspose, Transposition, replay_chorus_body, transpose_walk,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::transpose::{
-    canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
-};
+use chordsketch_chordpro::transpose::{canonical_key_for_display, transpose_chord_with_style};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{
@@ -364,9 +362,7 @@ fn render_song_body_into(
                     render_grid_line(&lyrics_line.text(), html);
                 } else {
                     chorus.record(line);
-                    let transpose_offset = transpose.offset();
-                    let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose_offset);
-                    render_lyrics(lyrics_line, transpose_offset, prefer_flat, &fmt_state, html);
+                    render_lyrics(lyrics_line, transpose.at(&song.metadata), &fmt_state, html);
                 }
             }
             Line::Directive(directive) => {
@@ -429,15 +425,10 @@ fn render_song_body_into(
                                 // with the song-wide flat/sharp side applied
                                 // under transpose. Falls back to verbatim when
                                 // the value isn't a key.
-                                let transpose_offset = transpose.offset();
-                                let prefer_flat =
-                                    transposed_key_prefers_flat(&song.metadata, transpose_offset);
-                                let displayed = canonical_key_for_display(
-                                    Some(value),
-                                    transpose_offset,
-                                    prefer_flat,
-                                )
-                                .unwrap_or_else(|| value.to_string());
+                                let displayed = transpose
+                                    .at(&song.metadata)
+                                    .key(value)
+                                    .unwrap_or_else(|| value.to_string());
                                 // Surface a warning when the
                                 // key string parses as a chord
                                 // root + accidental + optional
@@ -550,15 +541,11 @@ fn render_song_body_into(
                     }
                     DirectiveKind::Chorus => {
                         if chorus.try_recall(warnings) {
-                            let transpose_offset = transpose.offset();
-                            let prefer_flat =
-                                transposed_key_prefers_flat(&song.metadata, transpose_offset);
                             render_chorus_recall(
                                 &directive.value,
                                 &ChorusRecallCtx {
                                     chorus_body: chorus.body(),
-                                    transpose_offset,
-                                    prefer_flat,
+                                    at: transpose.at(&song.metadata),
                                     fmt_state: &fmt_state,
                                     show_diagrams,
                                     diagram_frets,
@@ -754,10 +741,11 @@ fn render_song_body_into(
 
     // Auto-inject diagram grid when {diagrams} (or {diagrams: guitar/ukulele/charango/piano/on}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
+        let walked = transpose_walk(song, cli_transpose, &mut Vec::new());
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
-        let chord_names: Vec<String> = song
+        let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
@@ -765,8 +753,8 @@ fn render_song_body_into(
 
         if instrument == "piano" {
             // Keyboard instrument: use the piano voicing database.
-            let kbd_defines = song.keyboard_defines();
-            let displays = song.define_displays();
+            let kbd_defines = walked.song.keyboard_defines();
+            let displays = walked.song.define_displays();
             let voicings: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
@@ -794,8 +782,8 @@ fn render_song_body_into(
             }
         } else {
             // Fretted instruments (guitar, ukulele, etc.).
-            let defines = song.fretted_defines();
-            let displays = song.define_displays();
+            let defines = walked.song.fretted_defines();
+            let displays = walked.song.define_displays();
             let diagrams: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
@@ -1413,16 +1401,9 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, html: &mut St
 /// via `inline-flex; flex-direction: column-reverse`.
 /// Formatting directives (font, size, color) are applied via
 /// inline CSS as before.
-// `prefer_flat` is the song-wide flat/sharp spelling preference
-// computed at the call site from
-// `transposed_key_prefers_flat(&song.metadata, transpose_offset)`.
-// Passing it here keeps every chord's re-spelling consistent
-// with the song's transposed key signature — no mixed `D#` /
-// `Ab` in an Eb-major song.
 fn render_lyrics(
     lyrics_line: &LyricsLine,
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &FormattingState,
     html: &mut String,
 ) {
@@ -1432,12 +1413,7 @@ fn render_lyrics(
         html.push_str("<span class=\"chord-block\">");
 
         if let Some(chord) = &segment.chord {
-            let raw_display = if transpose_offset != 0 {
-                let transposed = transpose_chord_with_style(chord, transpose_offset, prefer_flat);
-                transposed.display_name().to_string()
-            } else {
-                chord.display_name().to_string()
-            };
+            let raw_display = at.chord(chord).display_name().to_string();
             // Typeset `Bb` as `B♭` and `F#` as `F♯` — matches the
             // React JSX walker's `unicodeAccidentals` so the same
             // chord renders identically in the static HTML and the
@@ -2258,8 +2234,7 @@ fn strum_class_and_glyph(raw: &str) -> (String, String) {
 /// resorting to a per-call `#[allow]`.
 struct ChorusRecallCtx<'a> {
     chorus_body: &'a [Line],
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &'a FormattingState,
     show_diagrams: bool,
     diagram_frets: usize,
@@ -2268,8 +2243,7 @@ struct ChorusRecallCtx<'a> {
 
 fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html: &mut String) {
     let chorus_body = ctx.chorus_body;
-    let transpose_offset = ctx.transpose_offset;
-    let prefer_flat = ctx.prefer_flat;
+    let at = ctx.at;
     let fmt_state = ctx.fmt_state;
     let show_diagrams = ctx.show_diagrams;
     let diagram_frets = ctx.diagram_frets;
@@ -2286,8 +2260,7 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html:
     replay_chorus_body(
         chorus_body,
         &mut HtmlReplay {
-            transpose_offset,
-            prefer_flat,
+            at,
             fmt_state: fmt_state.clone(),
             show_diagrams,
             diagram_frets,
@@ -2300,8 +2273,7 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html:
 
 /// [`ChorusReplay`] sink that appends the recalled chorus as HTML.
 struct HtmlReplay<'a> {
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: FormattingState,
     show_diagrams: bool,
     diagram_frets: usize,
@@ -2311,13 +2283,7 @@ struct HtmlReplay<'a> {
 
 impl ChorusReplay for HtmlReplay<'_> {
     fn lyrics(&mut self, line: &LyricsLine) {
-        render_lyrics(
-            line,
-            self.transpose_offset,
-            self.prefer_flat,
-            &self.fmt_state,
-            self.html,
-        );
+        render_lyrics(line, self.at, &self.fmt_state, self.html);
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {
@@ -3177,13 +3143,12 @@ mod transpose_tests {
     }
 
     #[test]
-    fn test_transpose_directive_replaces_previous() {
-        let input = "{transpose: 2}\n[G]First\n{transpose: 0}\n[G]Second";
+    fn test_transpose_directive_adds_to_previous() {
+        let input = "{transpose: 2}\n[G]First\n{transpose: 3}\n[G]Second";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let html = render_song(&song);
-        // First G transposed +2 = A, second G at 0 = G
         assert!(html.contains("<span class=\"chord\">A</span>"));
-        assert!(html.contains("<span class=\"chord\">G</span>"));
+        assert!(html.contains("<span class=\"chord\">C</span>"));
     }
 
     #[test]

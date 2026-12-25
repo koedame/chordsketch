@@ -437,18 +437,30 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 ///
 /// - `String` — the AST JSON document.
 /// - `Vec<String>` — recoverable lenient-parser warnings.
-/// - `Option<String>` — transposed song-primary `{key}` value;
-///   `None` when transpose is zero or the primary key cannot be
-///   parsed.
-/// - `BTreeMap<String, String>` — per-directive transposed `{key}`
-///   map for every `{key:}` directive in the song (primary +
-///   mid-song), keyed by the authored value.
-pub(crate) type ParseChordproPayload = (
-    String,
-    Vec<String>,
-    Option<String>,
-    std::collections::BTreeMap<String, String>,
-);
+/// - `Option<String>` — the song-primary `{key}` as it sounds where it is
+///   declared; `None` when that is the authored key or it cannot be parsed.
+pub(crate) type ParseChordproPayload = (String, Vec<String>, Option<String>);
+
+/// The song-primary `{key}` as displayed at the position that declares it.
+fn sounding_primary_key(
+    song: &chordsketch_chordpro::ast::Song,
+    walked: &chordsketch_chordpro::internal::song_walk::TransposedSong,
+    cli_transpose: i8,
+) -> Option<String> {
+    use chordsketch_chordpro::ast::{DirectiveKind, Line};
+    let declaration = song.lines.iter().rposition(
+        |line| matches!(line, Line::Directive(d) if d.kind == DirectiveKind::Key && d.value.is_some()),
+    );
+    if let Some(index) = declaration {
+        return walked.sounding_keys.get(&index).cloned();
+    }
+    let top =
+        chordsketch_chordpro::internal::song_walk::SongTranspose::new(song, cli_transpose, &mut Vec::new())
+            .at(&song.metadata);
+    let authored = song.metadata.key.as_deref()?;
+    top.key(authored)
+        .filter(|sounding| !top.is_identity() && sounding != authored)
+}
 
 /// Normalise every `{key}` directive value — and the `metadata.key` / `keys`
 /// views — to its canonical spelling for the React AST.
@@ -492,9 +504,10 @@ fn canonicalize_key_directives(song: &mut chordsketch_chordpro::ast::Song) {
 ///      always returns an AST plus a warnings vector, so the only
 ///      `Err` paths are pre-parser preconditions enforced by
 ///      `parse_lenient_with_options` itself.
-///   2. Optional transpose, applied AFTER parse so the AST mirrors
-///      the rendering pipeline used by the Rust HTML / PDF / text
-///      renderers.
+///   2. `chordsketch_chordpro::internal::song_walk::transpose_walk`, applied AFTER
+///      parse, so capo, the requested transpose and the song's own
+///      `{transpose}` directives reach the AST exactly as they reach the
+///      Rust HTML / PDF / text renderers.
 ///   3. `chordsketch_chordpro::json::ToJson::to_json_string` — the
 ///      hand-rolled, zero-dep serialiser the
 ///      `@chordsketch/react` AST → JSX walker consumes.
@@ -502,12 +515,7 @@ pub(crate) fn do_parse_chordpro(
     input: &str,
     options: Option<&RenderOptions>,
 ) -> Result<ParseChordproPayload, String> {
-    use chordsketch_chordpro::ast::{CapoValidation, DirectiveKind, Line};
     use chordsketch_chordpro::json::ToJson;
-    use chordsketch_chordpro::transpose::{
-        canonical_transposed_key, canonical_transposed_key_with_style, effective_transpose,
-        transposed_key_prefers_flat,
-    };
 
     let parse_options = chordsketch_chordpro::ParseOptions::default();
     let parse_result = chordsketch_chordpro::parse_lenient_with_options(input, &parse_options);
@@ -529,14 +537,6 @@ pub(crate) fn do_parse_chordpro(
     // per-directive map) agrees.
     canonicalize_key_directives(&mut song);
     let cli_transpose = options.map(|o| o.transpose).unwrap_or(0);
-    // Fold `{capo: N}` into the transpose offset so the
-    // React JSX walker (which renders from the transposed AST it
-    // receives here) agrees with the Rust renderers on what `{capo}`
-    // does to the displayed chord names.
-    let song_capo = match song.metadata.capo_validated() {
-        CapoValidation::Valid(n) => n,
-        _ => 0,
-    };
     // Mirror the Rust renderers' validate_capo invocation so the
     // React preview surfaces the same "{capo} value N out of range"
     // diagnostic instead of going silent. The renderer code path emits this
@@ -555,117 +555,10 @@ pub(crate) fn do_parse_chordpro(
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
     // loaded from elsewhere may carry them.
     chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
-    // The wasm path has no `{+config.settings.transpose}` extraction
-    // (renderers fold that in via `Config::song_transpose_delta`
-    // before reaching their own `effective_transpose` call). Pass
-    // `cli_transpose` in the `cli_offset` slot so the saturation
-    // warning's text matches the helper's argument naming, and so
-    // any future addition of a file-side override has a clean slot
-    // to fill.
-    let composed = effective_transpose(0, cli_transpose, song_capo);
-    let transpose_steps = composed.offset;
-    if composed.saturated {
-        warnings.push(format!(
-            "transpose offset {cli_transpose} - capo {song_capo} exceeds i8 range, clamped to {transpose_steps}"
-        ));
-    }
-
-    // Compute the transposed `{key}` directive string for the
-    // React preview's "Original Key X · Play Key Y" header.
-    // `transpose::transpose` only touches `lines` and clones
-    // metadata as-is, so the original key string stays on the
-    // emitted AST. Emit the transposed counterpart through the
-    // separate `transposed_key` field below so the JSX walker
-    // does not have to re-do the music-theory inside JS (the
-    // library owns the maths).
-    let transposed_key = if transpose_steps != 0 {
-        // Canonical-spelling lookup: e.g. C +1 → Db (not C#),
-        // C +10 → Bb (not A#). Matches `transpose(song, …)`'s
-        // chord-line spelling so the header chip and the lyric
-        // chord row agree on which side of the circle of fifths
-        // the song landed on. Returns `None` for a malformed key
-        // ({key: G minor}, {key: G7}) AND for a modal key
-        // ({key: C dorian}) — this bare-label variant can't carry
-        // a mode, so the walker falls back to showing the authored
-        // key in those cases (mid-song modal `{key:}` chips still
-        // get their transposed `D dorian` spelling from
-        // `transposed_key_directives` via the `_with_style` helper).
-        canonical_transposed_key(song.metadata.key.as_deref(), transpose_steps)
-    } else {
-        None
-    };
-
-    // Build a map of `original {key} value → transposed value`
-    // covering every `{key:}` directive in the song (primary +
-    // mid-song). This lets the React JSX walker (#2525) render
-    // every `{key:}` chip — not just the song-primary one —
-    // through the same canonical-spelling pipeline as the Rust
-    // text / HTML / PDF renderers, closing the four-way parity
-    // gap left by #2524.
-    //
-    // Uses the song-wide `prefer_flat` derived from
-    // `transposed_key_prefers_flat(metadata, transpose)`, so a
-    // mid-song `{key: D}` spells consistently with the chord
-    // lines (which all carry the same prefer-flat decision).
-    // Sister-site to the inline computations in
-    // `crates/render-{text,html,pdf}/src/lib.rs`.
-    //
-    // BTreeMap (instead of HashMap) keeps the serialised JSON
-    // key order deterministic across runs — useful for test
-    // snapshots and easier diffs.
-    let mut transposed_key_directives = std::collections::BTreeMap::<String, String>::new();
-    if transpose_steps != 0 {
-        let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose_steps);
-        for line in &song.lines {
-            let Line::Directive(directive) = line else {
-                continue;
-            };
-            if directive.kind != DirectiveKind::Key {
-                continue;
-            }
-            let Some(value) = directive
-                .value
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            else {
-                continue;
-            };
-            if transposed_key_directives.contains_key(value) {
-                continue;
-            }
-            let Some(transposed) =
-                canonical_transposed_key_with_style(Some(value), transpose_steps, prefer_flat)
-            else {
-                continue;
-            };
-            // Skip entries where the transpose is a no-op so the
-            // walker can treat presence-in-map as "show the pair".
-            if transposed == value {
-                continue;
-            }
-            transposed_key_directives.insert(value.to_string(), transposed);
-        }
-    }
-
-    // Apply transpose if requested. Mirrors the renderer entry
-    // points which do this same step before rendering — keeps the
-    // React preview's chord labels in sync with the canonical
-    // render path's semantics. `transpose::transpose` returns a
-    // new `Song` rather than mutating in place; pass `0` (the
-    // default) through unchanged so the no-op case skips the
-    // allocation.
-    let song = match transpose_steps {
-        0 => song,
-        steps => chordsketch_chordpro::transpose::transpose(&song, steps),
-    };
-
-    Ok((
-        song.to_json_string(),
-        warnings,
-        transposed_key,
-        transposed_key_directives,
-    ))
+    let walked =
+        chordsketch_chordpro::internal::song_walk::transpose_walk(&song, cli_transpose, &mut warnings);
+    let transposed_key = sounding_primary_key(&song, &walked, cli_transpose);
+    Ok((walked.to_json_string(), warnings, transposed_key))
 }
 
 // ---- iReal Pro conversion bindings (#2067 Phase 1) ----
@@ -1190,7 +1083,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_emits_ast_json() {
-        let (json, warnings, _transposed_key, _transposed_key_directives) =
+        let (json, warnings, _transposed_key) =
             do_parse_chordpro("{title: My Song}\n[Am]Hello [G]world", None).unwrap();
         assert!(json.starts_with('{'), "expected JSON object, got: {json}");
         assert!(
@@ -1213,7 +1106,7 @@ mod tests {
         // The AST JSON carries each chord's real source column (#2634) so the
         // React chord editor does not re-derive it from escape-stripped text.
         // `[Am]` after the escaped `\[` sits at the true column 6, not 5.
-        let (json, _, _, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
+        let (json, _, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
         assert!(
             json.contains("\"sourceColumn\":6"),
             "escape-safe chord column must reach the wasm payload, got: {json}"
@@ -1226,8 +1119,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, _transposed_key, _transposed_key_directives) =
-            do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         // C transposed up 2 semitones lands on D.
         assert!(
             json.contains("\"name\":\"D\""),
@@ -1241,8 +1133,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, _, _transposed_key, _transposed_key_directives) =
-            do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "transpose=0 must not alter chord names, got: {json}"
@@ -1251,8 +1142,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_empty_input_returns_empty_song() {
-        let (json, warnings, _transposed_key, _transposed_key_directives) =
-            do_parse_chordpro("", None).unwrap();
+        let (json, warnings, _transposed_key) = do_parse_chordpro("", None).unwrap();
         assert!(
             json.contains("\"lines\":[]"),
             "empty input must yield an empty lines array, got: {json}"
@@ -1270,7 +1160,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, transposed_key, transposed_key_directives) =
+        let (json, _warnings, transposed_key) =
             do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"key\":\"G major\""),
@@ -1281,14 +1171,9 @@ mod tests {
             Some("A major"),
             "transpose +2 from G should land on A major"
         );
-        // The {key: G} directive appears in song.lines too, so the
-        // mid-song-key map (#2525) carries the same G→A mapping
-        // that the walker uses for the body chip. The map is keyed by
-        // the canonicalised directive value (`G major`).
-        assert_eq!(
-            transposed_key_directives.get("G major").map(String::as_str),
-            Some("A major"),
-            "{{key: G}} directive must surface in transposed_key_directives, got: {transposed_key_directives:?}"
+        assert!(
+            json.contains("\"soundingKey\":\"A major\""),
+            "the {{key}} directive must carry its sounding key, got: {json}"
         );
     }
 
@@ -1301,14 +1186,14 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key, transposed_key_directives) =
+        let (json, warnings, transposed_key) =
             do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
         assert!(
             warnings.iter().any(|w| w.contains("not a valid key")),
             "non-key `G7` must emit a validation warning; got: {warnings:?}"
         );
         assert_eq!(transposed_key, None);
-        assert!(transposed_key_directives.is_empty());
+        assert!(!json.contains("soundingKey"), "got: {json}");
         // Verbatim in the AST (not canonicalised, since it isn't a key).
         assert!(
             json.contains("\"key\":\"G7\""),
@@ -1325,7 +1210,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key, directives) =
+        let (json, warnings, transposed_key) =
             do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
         assert!(
             !warnings.iter().any(|w| w.contains("not a valid key")),
@@ -1336,11 +1221,7 @@ mod tests {
             "the React AST must carry the canonical `G minor`; got: {json}"
         );
         assert_eq!(transposed_key.as_deref(), Some("A minor"));
-        // The per-directive map is keyed by the canonical authored value.
-        assert_eq!(
-            directives.get("G minor").map(String::as_str),
-            Some("A minor")
-        );
+        assert!(json.contains("\"soundingKey\":\"A minor\""), "got: {json}");
     }
 
     #[test]
@@ -1348,7 +1229,7 @@ mod tests {
         // The `{meta: key …}` long form is canonicalised
         // for the React AST too, while a non-key directive (`{title}`) is left
         // alone.
-        let (json, _warnings, _transposed_key, _directives) =
+        let (json, _warnings, _transposed_key) =
             do_parse_chordpro("{title: T}\n{meta: key G minor}\n[Gm]Hi", None).unwrap();
         assert!(
             json.contains("\"key\":\"G minor\""),
@@ -1361,29 +1242,63 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_chordpro_transposed_key_directives_covers_mid_song_keys() {
-        // The walker (#2525) needs the transposed value for every
-        // {key:} directive in the song, not just the primary, so
-        // mid-song key chips render with the canonical transposed
-        // spelling matching the Rust text / HTML / PDF surfaces.
+    fn test_parse_chordpro_sounding_key_covers_mid_song_keys() {
         let opts = RenderOptions {
             transpose: 2,
             config: None,
         };
-        let (_json, _warnings, _transposed_key, transposed_key_directives) =
+        let (json, _warnings, _transposed_key) =
             do_parse_chordpro("{key: G}\n[G]Hello\n{key: D}\n[D]world", Some(&opts)).unwrap();
-        // Both directives must surface: primary G→A and mid-song
-        // D→E. The walker keys lookups by the canonicalised directive
-        // value (`G major` / `D major`) so each unique original maps to
-        // its transposed counterpart.
-        assert_eq!(
-            transposed_key_directives.get("G major").map(String::as_str),
-            Some("A major"),
+        assert!(json.contains("\"soundingKey\":\"A major\""), "got: {json}");
+        assert!(json.contains("\"soundingKey\":\"E major\""), "got: {json}");
+    }
+
+    #[test]
+    fn test_parse_chordpro_applies_the_in_file_transpose_with_its_spelling() {
+        for (suffix, names) in [("f", ["Eb", "Ab", "Bb"]), ("s", ["D#", "G#", "A#"])] {
+            let source = format!("{{key: C}}\n{{transpose: 3{suffix}}}\n[C]one [F]two [G]three");
+            let (json, warnings, transposed_key) = do_parse_chordpro(&source, None).unwrap();
+            for name in names {
+                assert!(
+                    json.contains(&format!("\"name\":\"{name}\"")),
+                    "3{suffix} must give {name}, got: {json}"
+                );
+            }
+            assert!(warnings.is_empty(), "got: {warnings:?}");
+            assert_eq!(
+                transposed_key, None,
+                "a {{transpose}} after {{key}} leaves that key as authored"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_chordpro_reports_the_key_declared_after_a_transpose_as_it_sounds() {
+        let (json, _warnings, transposed_key) =
+            do_parse_chordpro("{transpose: 3f}\n{key: C}\n[C]one", None).unwrap();
+        assert_eq!(transposed_key.as_deref(), Some("Eb major"));
+        assert!(json.contains("\"soundingKey\":\"Eb major\""), "got: {json}");
+    }
+
+    #[test]
+    fn test_parse_chordpro_applies_the_config_transpose_override() {
+        let (json, _warnings, _transposed_key) =
+            do_parse_chordpro("{+config.settings.transpose: 2}\n[C]one", None).unwrap();
+        assert!(json.contains("\"name\":\"D\""), "got: {json}");
+    }
+
+    #[test]
+    fn test_parse_chordpro_carries_the_recalled_chorus_when_it_sounds_different() {
+        let (json, _warnings, _transposed_key) = do_parse_chordpro(
+            "{start_of_chorus}\n[C]La\n{end_of_chorus}\n{transpose: 2}\n{chorus}",
+            None,
+        )
+        .unwrap();
+        assert!(
+            json.contains("\"recall\":{\"startLine\":2,\"lines\":["),
+            "got: {json}"
         );
-        assert_eq!(
-            transposed_key_directives.get("D major").map(String::as_str),
-            Some("E major"),
-        );
+        assert!(json.contains("\"name\":\"D\""), "got: {json}");
     }
 
     #[test]
@@ -1401,7 +1316,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _, _) =
+        let (json, warnings, _) =
             do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"Bb\""),
@@ -1428,7 +1343,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, transposed_key, _) =
+        let (json, _, transposed_key) =
             do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
@@ -1453,7 +1368,7 @@ mod tests {
             transpose: i8::MIN,
             config: None,
         };
-        let (_, warnings, _, _) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
+        let (_, warnings, _) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             warnings.iter().any(|w| w.contains("exceeds i8 range")),
             "saturation must emit a warning, got: {warnings:?}"
@@ -1472,7 +1387,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _, _) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
+        let (json, warnings, _) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "out-of-range capo must fall back to a no-op offset, got: {json}"
@@ -1486,67 +1401,17 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_chordpro_transposed_key_directives_empty_when_transpose_zero() {
-        // transpose=0 means original and transposed are identical
-        // for every {key:} directive; emit an empty map so the
-        // serialised result drops the field entirely (via
-        // skip_serializing_if).
-        let opts = RenderOptions {
-            transpose: 0,
-            config: None,
-        };
-        let (_json, _warnings, _transposed_key, transposed_key_directives) =
-            do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
-        assert!(
-            transposed_key_directives.is_empty(),
-            "transpose=0 must not emit any directive transpositions, got: {transposed_key_directives:?}"
-        );
-    }
-
-    #[test]
-    fn test_parse_chordpro_transposed_key_directives_deduplicates_same_key() {
-        // The same {key:} value appearing more than once (e.g. an
-        // opening directive and a section repeat) must produce only
-        // one map entry — the transposed value is identical for both
-        // occurrences and the first wins. Exercises the
-        // `contains_key` deduplication branch in
-        // `do_parse_chordpro`.
-        let opts = RenderOptions {
-            transpose: 2,
-            config: None,
-        };
-        let (_json, _warnings, _transposed_key, transposed_key_directives) =
-            do_parse_chordpro("{key: G}\n[G]verse\n{key: G}\n[G]chorus", Some(&opts)).unwrap();
-        assert_eq!(
-            transposed_key_directives.len(),
-            1,
-            "duplicate {{key: G}} must not produce two map entries, got: {transposed_key_directives:?}"
-        );
-        assert_eq!(
-            transposed_key_directives.get("G major").map(String::as_str),
-            Some("A major"),
-            "{{key: G}} +2 must transpose to A major, got: {transposed_key_directives:?}"
-        );
-    }
-
-    #[test]
-    fn test_parse_chordpro_transposed_key_directives_identity_at_octave() {
-        // transpose=+12 is an octave — the key lands on the same
-        // pitch class (C → C) so the identity-skip guard prevents
-        // the no-op entry from entering the map. The walker treats
-        // presence-in-map as "show the pair", so an identity entry
-        // would incorrectly trigger the pair display for unchanged
-        // keys.
-        let opts = RenderOptions {
-            transpose: 12,
-            config: None,
-        };
-        let (_json, _warnings, _transposed_key, transposed_key_directives) =
-            do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
-        assert!(
-            transposed_key_directives.is_empty(),
-            "transpose+12 (identity) must not produce a map entry for C→C, got: {transposed_key_directives:?}"
-        );
+    fn test_parse_chordpro_omits_sounding_key_when_the_key_does_not_move() {
+        for transpose in [0, 12] {
+            let opts = RenderOptions {
+                transpose,
+                config: None,
+            };
+            let (json, _warnings, transposed_key) =
+                do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
+            assert!(!json.contains("soundingKey"), "got: {json}");
+            assert_eq!(transposed_key, None);
+        }
     }
 
     #[test]
@@ -1555,7 +1420,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (_json, _warnings, transposed_key, _transposed_key_directives) =
+        let (_json, _warnings, transposed_key) =
             do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
         assert!(
             transposed_key.is_none(),
@@ -1576,19 +1441,13 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (_json, _warnings, transposed_key, transposed_key_directives) =
+        let (json, _warnings, transposed_key) =
             do_parse_chordpro("{key: ???}", Some(&opts)).unwrap();
         assert!(
             transposed_key.is_none(),
             "unparseable key must surface as `None` so the React surface can fall back, got: {transposed_key:?}"
         );
-        // The directive-map loop must also skip non-note-letter
-        // values (the `canonical_transposed_key_with_style` → None
-        // branch), so the map stays empty for the same input.
-        assert!(
-            transposed_key_directives.is_empty(),
-            "unparseable key must not appear in transposed_key_directives, got: {transposed_key_directives:?}"
-        );
+        assert!(!json.contains("soundingKey"), "got: {json}");
     }
 
     #[test]
@@ -2176,81 +2035,11 @@ mod wasm_tests {
         render_pdf_with_warnings, render_pdf_with_warnings_and_options,
     };
 
-    use js_sys::{Array, Map, Reflect};
+    use js_sys::{Array, Reflect};
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_test::wasm_bindgen_test;
 
     const MINIMAL_INPUT: &str = "{title: Test}\n[C]Hello";
-
-    /// Regression for the multi-`{key}` transpose bug: every
-    /// `{key:}` directive in a transposed song must reach JS in the
-    /// `transposedKeyDirectives` field as a **plain object**, not an
-    /// ES `Map`.
-    ///
-    /// `serde_wasm_bindgen` serializes Rust maps as ES `Map` by
-    /// default, but the React JSX walker reads
-    /// `transposedKeyDirectives[keyName]` with plain-object bracket
-    /// access — which returns `undefined` on a `Map`. The symptom
-    /// was that a multi-`{key}` song showed the "Original → Playing"
-    /// pair for only the song-primary key (the one that still
-    /// resolved via the `soundingKey` fallback) and left every
-    /// other `{key:}` chip unpaired. The native unit tests in this
-    /// crate never caught it because they call `do_parse_chordpro`
-    /// directly and the React unit tests hand-build the map as a
-    /// plain JS object literal — only the real wasm boundary, under
-    /// `wasm-pack test --node`, exercises the serialization. See the
-    /// `to_js_value` helper in `bindings.rs`.
-    #[wasm_bindgen_test]
-    fn parse_chordpro_transposed_key_directives_is_plain_object() {
-        let opts = js_sys::Object::new();
-        Reflect::set(&opts, &"transpose".into(), &JsValue::from(2)).unwrap();
-        let v =
-            parse_chordpro_with_warnings_and_options("{key: G}\n[G]a\n{key: D}\n[D]b", opts.into())
-                .unwrap();
-        let map = Reflect::get(&v, &"transposedKeyDirectives".into()).unwrap();
-        assert!(
-            map.is_object(),
-            "transposedKeyDirectives must be a JS object (got {map:?})"
-        );
-        assert!(
-            !map.is_instance_of::<Map>(),
-            "transposedKeyDirectives must NOT be an ES Map — the React walker \
-             indexes it with object-bracket access, which is undefined on a Map"
-        );
-        // `Reflect::get` mirrors the `obj[key]` access the walker
-        // performs. The map is keyed by the canonicalised directive
-        // value (`G major` / `D major`). Every transposed `{key:}`
-        // value must resolve: G + 2 = A major, D + 2 = E major.
-        let g = Reflect::get(&map, &"G major".into()).unwrap();
-        assert_eq!(
-            g.as_string().as_deref(),
-            Some("A major"),
-            "transposedKeyDirectives['G major'] must be A major"
-        );
-        let d = Reflect::get(&map, &"D major".into()).unwrap();
-        assert_eq!(
-            d.as_string().as_deref(),
-            Some("E major"),
-            "transposedKeyDirectives['D major'] must be E major (the mid-song key the \
-             Map-vs-object bug silently dropped)"
-        );
-    }
-
-    /// Same guarantee for the no-options entry point. The lean
-    /// `@chordsketch/wasm` bundle's `parseChordproWithWarnings`
-    /// never carries a transpose offset, so the map is empty and the
-    /// field is omitted entirely — assert it is absent (or, if
-    /// present, still a plain object) rather than an ES `Map`.
-    #[wasm_bindgen_test]
-    fn parse_chordpro_with_warnings_no_transpose_omits_key_directives() {
-        let v = parse_chordpro_with_warnings("{key: G}\n[G]a\n{key: D}\n[D]b").unwrap();
-        let map = Reflect::get(&v, &"transposedKeyDirectives".into()).unwrap();
-        // No transpose → no pairs to surface → field omitted.
-        assert!(
-            map.is_undefined(),
-            "transposedKeyDirectives must be omitted with no transpose (got {map:?})"
-        );
-    }
 
     /// `render_html_with_options` accepts a real JS object and produces
     /// HTML containing the rendered title. Exercises the

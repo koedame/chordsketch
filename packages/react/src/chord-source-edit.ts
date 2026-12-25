@@ -151,27 +151,46 @@ export function capoTransposeOffset(source: string): number {
   return n;
 }
 
+const TRANSPOSE_DIRECTIVE_RE = /\{\s*transpose(?:-[^\s:{}]+)?(?![\w-])\s*:?([^{}]*)\}/gi;
+const CONFIG_TRANSPOSE_RE = /\{\s*\+config\.settings\.transpose(?![\w.])\s*:?([^{}]*)\}/gi;
+const TRANSPOSE_VALUE_RE = /^([+-]?\d+)(s|#|♯|f|b|♭|k)?$/;
+
+function configTransposeOffset(source: string): number {
+  const last = [...source.matchAll(CONFIG_TRANSPOSE_RE)].pop();
+  const n = Math.trunc(Number(last?.[1].trim() ?? 0));
+  return Number.isNaN(n) ? 0 : clampInt(n, -128, 127);
+}
+
+/** A `{transpose}` value as the core reads it: unreadable counts as 0. */
+function readTransposeValue(raw: string): { semitones: number; forced: boolean } {
+  const match = raw.trim().match(TRANSPOSE_VALUE_RE);
+  const semitones = match ? Number(match[1]) : 0;
+  if (!match || semitones < -128 || semitones > 127) return { semitones: 0, forced: false };
+  return { semitones, forced: match[2] !== undefined && match[2] !== 'k' };
+}
+
 /**
  * Whether source-coordinate chord editing is safe for `source` under a
  * given CLI `transpose`. Editing rewrites the raw `[chord]` tokens by
- * source column, but the wasm parse path transposes the AST in place —
- * folding `{capo}` into the effective transpose — so under a
- * non-zero **effective** transpose the rendered chord names are the
- * transposed spelling, not the raw source, and editing by source
- * coordinates would corrupt the song.
+ * source column, but the wasm parse path transposes the AST in place, so
+ * wherever chords are moved or respelled the rendered names are not the
+ * raw source, and editing by source coordinates would corrupt the song.
  *
- * Effective transpose mirrors the core's `effective_transpose(0, cli,
- * capo)`: `cli_transpose − capoTransposeOffset(source)`. Editing is safe
- * exactly when that is `0` (including coincidental cancellation such as
- * `transpose +2` with `{capo: 2}`, a genuine no-op transpose). The file
- * `{transpose}` directive is intentionally excluded because the wasm
- * parse path itself does not fold it (see `do_parse_chordpro`).
+ * Editing is safe when no position of the song is transposed:
+ * `{+config.settings.transpose}` plus `transpose` minus the capo comes to
+ * `0`, and every `{transpose}` value, which stacks on top of that, is `0`
+ * without an `s` / `f` suffix.
  */
 export function chordSourceEditableUnderTranspose(
   source: string,
   transpose: number | undefined,
 ): boolean {
-  return (transpose ?? 0) - capoTransposeOffset(source) === 0;
+  const shift = (transpose ?? 0) - capoTransposeOffset(source);
+  if (configTransposeOffset(source) + shift !== 0) return false;
+  return [...source.matchAll(TRANSPOSE_DIRECTIVE_RE)].every((match) => {
+    const { semitones, forced } = readTransposeValue(match[1]);
+    return !forced && semitones === 0;
+  });
 }
 
 /**

@@ -66,23 +66,10 @@ pub fn start() {
 /// (`BTreeMap` / `HashMap`) as **plain JS objects** (`{ k: v }`)
 /// rather than `serde_wasm_bindgen`'s default ES `Map`.
 ///
-/// Every React / TS consumer of this surface indexes map fields
-/// with `obj[key]` — e.g. `transposedKeyDirectives[keyName]` in
-/// `packages/react/src/chordpro-jsx.tsx`. Object-bracket access
-/// returns `undefined` on an ES `Map`, which silently dropped the
-/// transposed pairing for every non-primary `{key:}` directive: a
-/// multi-`{key}` song that was transposed showed the
-/// "Original → Playing" pair for only the song-primary key and
-/// left every other `{key:}` chip unpaired (the bug this helper
-/// fixes). The unit tests never caught it because they hand-build
-/// the map as a plain JS object literal, stubbing the real wasm
-/// boundary.
-///
-/// The flag is behaviour-preserving for map-free payloads (Vecs,
-/// Options, structs are serialized identically either way), so
-/// every JS-object-returning entry point routes through this
-/// helper to keep the surface uniform and to stop the footgun from
-/// silently reappearing the next time a map field is added.
+/// Every React / TS consumer of this surface reads payloads with
+/// `obj[key]`, which returns `undefined` on an ES `Map`. Every
+/// JS-object-returning entry point routes through this helper so a
+/// map field added to any payload cannot arrive as an ES `Map`.
 fn to_js_value<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize + ?Sized,
@@ -1168,35 +1155,12 @@ export function directiveValueOptions(name: string): string[] | null;
 struct ParseChordproResult {
     ast: String,
     warnings: Vec<String>,
-    /// Transposed `{key}` directive value, present only when
-    /// `transpose != 0` AND the source carried a `{key}` directive
-    /// whose value parses as a chord (`Chord::detail.is_some()`).
-    /// `null` otherwise — the React surface should fall back to
-    /// rendering only the original key string in that case. See
-    /// `do_parse_chordpro` for the source-of-truth computation.
+    /// The song-primary `{key}` as it sounds where it is declared,
+    /// present only when that differs from the authored value.
+    /// `null` otherwise. Every other `{key}` carries its own
+    /// `soundingKey` inside `ast`.
     #[serde(rename = "transposedKey", skip_serializing_if = "Option::is_none")]
     transposed_key: Option<String>,
-    /// Map of `original {key:} directive value → transposed
-    /// value`, covering every `{key:}` directive in the song
-    /// (primary + mid-song). Present only when `transpose != 0`
-    /// AND at least one `{key:}` value parsed as a chord.
-    ///
-    /// Lets the React JSX walker render mid-song `{key:}` chips
-    /// with the canonically-transposed value too — without this
-    /// channel the walker only knew the song-primary's
-    /// transposition and fell back to the authored value for
-    /// every other directive, diverging from the Rust text /
-    /// HTML / PDF renderers (#2525).
-    ///
-    /// Entries where transpose is a no-op (e.g. modal `{key: C
-    /// dorian}` values that don't parse) are intentionally
-    /// omitted so the walker can treat presence-in-map as
-    /// "show the pair".
-    #[serde(
-        rename = "transposedKeyDirectives",
-        skip_serializing_if = "std::collections::BTreeMap::is_empty"
-    )]
-    transposed_key_directives: std::collections::BTreeMap<String, String>,
 }
 
 /// Parse a ChordPro source string into an AST JSON document.
@@ -1217,7 +1181,7 @@ struct ParseChordproResult {
 #[wasm_bindgen(js_name = parseChordpro)]
 pub fn parse_chordpro(input: &str) -> Result<String, JsValue> {
     do_parse_chordpro(input, None)
-        .map(|(json, _, _, _)| json)
+        .map(|(json, _, _)| json)
         .map_err(|e| JsValue::from_str(&e))
 }
 
@@ -1232,7 +1196,7 @@ pub fn parse_chordpro(input: &str) -> Result<String, JsValue> {
 pub fn parse_chordpro_with_options(input: &str, options: JsValue) -> Result<String, JsValue> {
     let opts = deserialize_options(options)?;
     do_parse_chordpro(input, Some(&opts))
-        .map(|(json, _, _, _)| json)
+        .map(|(json, _, _)| json)
         .map_err(|e| JsValue::from_str(&e))
 }
 
@@ -1254,13 +1218,12 @@ pub fn parse_chordpro_with_options(input: &str, options: JsValue) -> Result<Stri
 #[must_use = "callers must handle parse errors"]
 #[wasm_bindgen(js_name = parseChordproWithWarnings)]
 pub fn parse_chordpro_with_warnings(input: &str) -> Result<JsValue, JsValue> {
-    let (ast, warnings, transposed_key, transposed_key_directives) =
+    let (ast, warnings, transposed_key) =
         do_parse_chordpro(input, None).map_err(|e| JsValue::from_str(&e))?;
     to_js_value(&ParseChordproResult {
         ast,
         warnings,
         transposed_key,
-        transposed_key_directives,
     })
 }
 
@@ -1275,13 +1238,12 @@ pub fn parse_chordpro_with_warnings_and_options(
     options: JsValue,
 ) -> Result<JsValue, JsValue> {
     let opts = deserialize_options(options)?;
-    let (ast, warnings, transposed_key, transposed_key_directives) =
+    let (ast, warnings, transposed_key) =
         do_parse_chordpro(input, Some(&opts)).map_err(|e| JsValue::from_str(&e))?;
     to_js_value(&ParseChordproResult {
         ast,
         warnings,
         transposed_key,
-        transposed_key_directives,
     })
 }
 

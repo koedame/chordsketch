@@ -874,6 +874,28 @@ describe('chordSourceEditableUnderTranspose', () => {
     // And the genuine no-op at capo 18 / transpose 18 stays editable.
     expect(chordSourceEditableUnderTranspose('{capo: 18}\nLa', 18)).toBe(true);
   });
+
+  test('NOT editable when the file transposes or respells any part', () => {
+    for (const source of [
+      '{transpose: 2}\n[C]La',
+      '{transpose 2}\n[C]La',
+      '[C]La\n{Transpose: -1}\n[C]La',
+      '{transpose: 0f}\n[C#]La',
+      '{transpose: 3s}\n[C]La',
+      '{+config.settings.transpose: 2}\n[C]La',
+    ]) {
+      expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
+    }
+    // Cancels only the part of the song the directive covers.
+    expect(chordSourceEditableUnderTranspose('[C]La\n{transpose: -2}\n[C]La', 2)).toBe(false);
+  });
+
+  test('editable when the file transpose never moves or respells a chord', () => {
+    expect(chordSourceEditableUnderTranspose('{transpose}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: 0}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: up}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: 2}\n[C]La', -2)).toBe(false);
+  });
 });
 
 describe('chordLayoutForLine', () => {

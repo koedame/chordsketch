@@ -25,6 +25,7 @@ use crate::ast::{
 };
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
 use crate::inline_markup::{SpanAttributes, TextSpan};
+use crate::song_walk::{ChorusRecall, TransposedSong};
 
 mod sealed {
     /// Keeps the JSON traits implementable only inside this crate, so
@@ -210,6 +211,73 @@ impl ToJson for Metadata {
         write_pair_array(out, &self.custom);
         out.push('}');
     }
+}
+
+impl ToJson for TransposedSong {
+    /// The shape of [`Song`], with the display data that depends on a line's
+    /// position added to directive lines: `soundingKey` on a `{key}` that
+    /// sounds in another key, and `recall` on a `{chorus}` that sounds
+    /// different from its definition.
+    fn to_json(&self, out: &mut String) {
+        out.push('{');
+        out.push_str("\"metadata\":");
+        self.song.metadata.to_json(out);
+        out.push_str(",\"lines\":[");
+        for (index, line) in self.song.lines.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            write_walked_line(
+                out,
+                line,
+                self.sounding_keys.get(&index),
+                self.chorus_recalls.get(&index),
+            );
+        }
+        out.push_str("]}");
+    }
+}
+
+fn write_walked_line(
+    out: &mut String,
+    line: &Line,
+    sounding_key: Option<&String>,
+    recall: Option<&ChorusRecall>,
+) {
+    let Line::Directive(directive) = line else {
+        line.to_json(out);
+        return;
+    };
+    out.push_str("{\"kind\":\"directive\",\"value\":{");
+    write_directive_fields(out, directive);
+    if let Some(key) = sounding_key {
+        out.push_str(",\"soundingKey\":");
+        write_str(out, key);
+    }
+    if let Some(recall) = recall {
+        out.push_str(",\"recall\":{\"startLine\":");
+        out.push_str(&(recall.start + 1).to_string());
+        out.push_str(",\"lines\":[");
+        for (index, line) in recall.lines.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            write_walked_line(out, line, recall.sounding_keys.get(&index), None);
+        }
+        out.push_str("]}");
+    }
+    out.push_str("}}");
+}
+
+fn write_directive_fields(out: &mut String, directive: &Directive) {
+    out.push_str("\"name\":");
+    write_str(out, &directive.name);
+    out.push_str(",\"value\":");
+    write_opt_str(out, &directive.value);
+    out.push_str(",\"kind\":");
+    directive.kind.to_json(out);
+    out.push_str(",\"selector\":");
+    write_opt_str(out, &directive.selector);
 }
 
 // ---------------------------------------------------------------------------
@@ -497,14 +565,7 @@ impl ToJson for ChordDefinition {
 impl ToJson for Directive {
     fn to_json(&self, out: &mut String) {
         out.push('{');
-        out.push_str("\"name\":");
-        write_str(out, &self.name);
-        out.push_str(",\"value\":");
-        write_opt_str(out, &self.value);
-        out.push_str(",\"kind\":");
-        self.kind.to_json(out);
-        out.push_str(",\"selector\":");
-        write_opt_str(out, &self.selector);
+        write_directive_fields(out, self);
         out.push('}');
     }
 }
@@ -943,5 +1004,17 @@ mod tests {
             def.to_json_string(),
             r#"{"name":"Am","keys":null,"copy":null,"copyall":null,"display":null,"format":null,"raw":null,"transposable":true}"#
         );
+    }
+
+    #[test]
+    fn a_transposed_song_carries_the_keys_and_recalls_that_depend_on_position() {
+        let song = crate::parse(
+            "{start_of_chorus}\n{key: C}\n[C]La\n{end_of_chorus}\n{transpose: 3f}\n{chorus}",
+        )
+        .unwrap();
+        let json = crate::song_walk::transpose_walk(&song, 0, &mut Vec::new()).to_json_string();
+        assert!(json.contains("\"recall\":{\"startLine\":2,\"lines\":["));
+        assert!(json.contains("\"soundingKey\":\"Eb major\""));
+        assert!(json.contains("\"name\":\"Eb\""));
     }
 }

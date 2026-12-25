@@ -24,13 +24,12 @@ use chordsketch_chordpro::internal::formatting::{
     StyleElement, StyleProperty, parse_font_size, style_target,
 };
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
+    transpose_walk,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::transpose::{
-    canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
-};
+use chordsketch_chordpro::transpose::{canonical_key_for_display, transpose_chord_with_style};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{
@@ -983,12 +982,9 @@ fn render_song_into_doc(
         match line {
             Line::Lyrics(lyrics) => {
                 chorus.record(line);
-                let transpose_offset = transpose.offset();
-                let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose_offset);
                 render_lyrics(
                     lyrics,
-                    transpose_offset,
-                    prefer_flat,
+                    transpose.at(&song.metadata),
                     &fmt_state,
                     doc,
                     in_verbatim_section,
@@ -1039,15 +1035,10 @@ fn render_song_into_doc(
                             // input, canonical `Gm` / `G` / `C dorian` output,
                             // with the song-wide flat/sharp side applied under
                             // transpose. Verbatim fallback when not a key.
-                            let transpose_offset = transpose.offset();
-                            let prefer_flat =
-                                transposed_key_prefers_flat(&song.metadata, transpose_offset);
-                            let displayed = canonical_key_for_display(
-                                Some(value),
-                                transpose_offset,
-                                prefer_flat,
-                            )
-                            .unwrap_or_else(|| value.to_string());
+                            let displayed = transpose
+                                .at(&song.metadata)
+                                .key(value)
+                                .unwrap_or_else(|| value.to_string());
                             format!("Key: {}", unicode_accidentals(&displayed))
                         }
                         DirectiveKind::Tempo => {
@@ -1116,15 +1107,11 @@ fn render_song_into_doc(
                     }
                     DirectiveKind::Chorus => {
                         if chorus.try_recall(warnings) {
-                            let transpose_offset = transpose.offset();
-                            let prefer_flat =
-                                transposed_key_prefers_flat(&song.metadata, transpose_offset);
                             render_chorus_recall(
                                 &d.value,
                                 &ChorusRecallCtx {
                                     chorus_body: chorus.body(),
-                                    transpose_offset,
-                                    prefer_flat,
+                                    at: transpose.at(&song.metadata),
                                     fmt_state: &fmt_state,
                                     show_diagrams,
                                     diagram_frets,
@@ -1217,16 +1204,17 @@ fn render_song_into_doc(
 
     // Auto-inject diagram block when {diagrams} (or {diagrams: piano/guitar/ukulele/charango}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
+        let walked = transpose_walk(song, cli_transpose, &mut Vec::new());
         // Skip chords rendered inline via {define} while show_diagrams was true.
-        let chord_names: Vec<String> = song
+        let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
 
         if instrument == "piano" {
-            let kbd_defines = song.keyboard_defines();
-            let displays = song.define_displays();
+            let kbd_defines = walked.song.keyboard_defines();
+            let displays = walked.song.define_displays();
             for name in chord_names {
                 if let Some(mut voicing) =
                     chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)
@@ -1238,8 +1226,8 @@ fn render_song_into_doc(
                 }
             }
         } else {
-            let defines = song.fretted_defines();
-            let displays = song.define_displays();
+            let defines = walked.song.fretted_defines();
+            let displays = walked.song.define_displays();
             for name in chord_names {
                 if let Some(mut diagram) =
                     chordsketch_chordpro::lookup_diagram(&name, &defines, instrument, diagram_frets)
@@ -1267,8 +1255,7 @@ pub fn try_render(input: &str) -> Result<Vec<u8>, chordsketch_chordpro::ParseErr
 
 fn render_lyrics(
     lyrics: &LyricsLine,
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &PdfFormattingState,
     doc: &mut PdfDocument,
     verbatim: bool,
@@ -1306,15 +1293,10 @@ fn render_lyrics(
     for seg in &lyrics.segments {
         // Compute the display name once per segment, reusing it for both
         // rendering and width measurement to avoid duplicate transposition.
-        let chord_display: Option<String> = seg.chord.as_ref().map(|c| {
-            if transpose_offset != 0 {
-                unicode_accidentals(
-                    transpose_chord_with_style(c, transpose_offset, prefer_flat).display_name(),
-                )
-            } else {
-                unicode_accidentals(c.display_name())
-            }
-        });
+        let chord_display: Option<String> = seg
+            .chord
+            .as_ref()
+            .map(|c| unicode_accidentals(at.chord(c).display_name()));
         if let Some(ref name) = chord_display {
             doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
         }
@@ -2369,8 +2351,7 @@ fn render_keyboard_diagram_pdf(
 /// equivalent `ChorusRecallCtx` in `crates/render-html`.
 struct ChorusRecallCtx<'a> {
     chorus_body: &'a [Line],
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &'a PdfFormattingState,
     show_diagrams: bool,
     diagram_frets: usize,
@@ -2398,14 +2379,7 @@ struct PdfReplay<'a, 'b> {
 
 impl ChorusReplay for PdfReplay<'_, '_> {
     fn lyrics(&mut self, line: &LyricsLine) {
-        render_lyrics(
-            line,
-            self.ctx.transpose_offset,
-            self.ctx.prefer_flat,
-            self.ctx.fmt_state,
-            self.doc,
-            false,
-        );
+        render_lyrics(line, self.ctx.at, self.ctx.fmt_state, self.doc, false);
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {

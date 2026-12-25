@@ -244,7 +244,8 @@ After `{transpose: N}` ChordSketch spells the chords for the flat or sharp
 side of the circle of fifths that the transposed `{key}` is on (`Eb`, `Ab`,
 `Bb` for a song now in Eb). In `multi-song/04-song-with-transpose.cho` Perl
 spells the same chords with sharps (`D#`, `G#`, `A#`). The pitches are the
-same.
+same. An `s` or `f` after the value (`{transpose: 3s}`) picks the spelling in
+both programs.
 
 ### Delegate Blocks
 

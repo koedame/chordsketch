@@ -320,18 +320,7 @@ pub fn transpose(song: &Song, semitones: i8) -> Song {
     let new_lines = song
         .lines
         .iter()
-        .map(|line| match line {
-            Line::Lyrics(lyrics_line) => Line::Lyrics(transpose_lyrics_with_style(
-                lyrics_line,
-                semitones,
-                prefer_flat,
-            )),
-            Line::Directive(directive) => Line::Directive(
-                transpose_transposable_define_with_style(directive, semitones, prefer_flat)
-                    .unwrap_or_else(|| directive.clone()),
-            ),
-            other => other.clone(),
-        })
+        .map(|line| transpose_line_with_style(line, semitones, prefer_flat))
         .collect();
 
     // Leave `metadata` untouched — the AST's `{key}` holds the
@@ -343,6 +332,23 @@ pub fn transpose(song: &Song, semitones: i8) -> Song {
     Song {
         metadata: song.metadata.clone(),
         lines: new_lines,
+    }
+}
+
+/// `line` with its chords, or its transposable `{define}` / `{chord}` name,
+/// shifted by `semitones` and spelled on the given side.
+pub(crate) fn transpose_line_with_style(line: &Line, semitones: i8, prefer_flat: bool) -> Line {
+    match line {
+        Line::Lyrics(lyrics_line) => Line::Lyrics(transpose_lyrics_with_style(
+            lyrics_line,
+            semitones,
+            prefer_flat,
+        )),
+        Line::Directive(directive) => Line::Directive(
+            transpose_transposable_define_with_style(directive, semitones, prefer_flat)
+                .unwrap_or_else(|| directive.clone()),
+        ),
+        other => other.clone(),
     }
 }
 

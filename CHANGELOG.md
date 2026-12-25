@@ -22,12 +22,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   modules are not public API. The bindings and the CLI behave as before. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
+
+- **The parse-to-AST result carries sounding keys and chorus recalls on the
+  lines they belong to** (breaking for `@chordsketch/wasm` and
+  `@chordsketch/react`). A `{key}` directive line has `soundingKey` when its key
+  sounds different from what is written, and a `{chorus}` line has `recall` when
+  the replayed chorus differs from the definition. The
+  `transposedKeyDirectives` field of `parseChordproWithWarnings*` is removed, as
+  are the `transposedKey` and `transposedKeyDirectives` options of
+  `renderChordproAst`. See [the migration note](docs/migration/v0.12.md).
+
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
   removed upstream. `docs/known-deviations.md` lists the differences.
 
 ### Fixed
+
+- **`{transpose}` directives stack** (changes the output of songs that use more
+  than one). A later value now adds to the one in force instead of replacing it,
+  `{transpose}` without a value goes back to the transposition before the latest
+  one instead of to none, and `{transpose: 0}` or an unreadable value changes
+  nothing instead of resetting. `{transpose}` also adds to
+  `{+config.settings.transpose}` instead of replacing it. This matches the Perl
+  reference implementation and the specification's "possibly restoring a
+  preceding transposition". See
+  [the migration note](docs/migration/v0.12.md).
+
+- **`{transpose: 3f}` and `{transpose: 3s}` transpose the song.** The `f` or `s`
+  suffix that the ChordPro specification allows was rejected with a warning and
+  the song was not transposed. The value now transposes, and the suffix spells
+  the result with flats or sharps (`b`, `♭`, `#`, `♯` and `k` are accepted too).
+- **Chord diagrams follow the transposition.** Diagrams from `{diagrams}` showed
+  the written chords while the lyrics showed the transposed ones, and a guitar
+  or ukulele diagram for `Bb` was titled `A#`.
+- **React preview: `{transpose}` in the file is applied.** The parse-to-AST
+  entry points ignored `{transpose}` and `+config.settings.transpose`, so only
+  the host's `transpose` option moved the chords. While the file itself
+  transposes, chords cannot be repositioned from the preview.
 
 - **MusicXML: minor keys no longer shift by three sharps or flats.** The
   `<fifths>` value of a minor key was read and written as the position of the
