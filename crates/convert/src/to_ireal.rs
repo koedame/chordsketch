@@ -181,8 +181,13 @@ fn populate_extras_from_directives(
                             ));
                 }
                 ireal.transpose = clamped;
-            } else if d.kind == DirectiveKind::Transpose && d.value.is_none() {
+            } else if d.kind == DirectiveKind::Transpose
+                && matches!(d.value.as_deref(), None | Some(""))
+            {
+                // A value-less `{transpose}` cancels the latest value, so the
+                // stored transpose follows the stack back.
                 transposed.pop();
+                ireal.transpose = transposed.semitones().clamp(-11, 11) as i8;
             }
         }
     }
