@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MusicXML: minor keys no longer shift by three sharps or flats.** The
+  `<fifths>` value of a minor key was read and written as the position of the
+  tonic on the circle of fifths. MusicXML defines it as "the number of flats
+  or sharps in a traditional key signature", so A minor is 0 and C minor is
+  -3. Importing a score from another program now gives `Am` for fifths 0 and
+  `Cm` for fifths -3 (it gave `Cm` for fifths 0 before), and
+  exporting `{key: Am}` writes fifths 0 (it wrote 3, which other programs
+  show as F♯ minor). Major keys are unchanged. This changes the output for
+  every minor key: a MusicXML file written by an earlier version is read as a
+  different key by this version. Export such songs again from the ChordPro
+  source; see [the migration note](docs/migration/v0.12.md).
+
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the
   title, and the text after `{columns: 1}` was drawn over the first column.
