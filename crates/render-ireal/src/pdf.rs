@@ -23,7 +23,7 @@
 //! The current renderer emits one page. Multi-page support is
 //! deferred because the SVG renderer itself is single-page; an
 //! overflow path needs SVG-side pagination first. Charts longer
-//! than [`crate::page::MAX_BARS`] (256 bars) are truncated by the
+//! than the SVG renderer's 4096-bar cap are truncated by the
 //! SVG renderer well before any PDF page would overflow.
 
 use crate::{RenderOptions, render_svg};

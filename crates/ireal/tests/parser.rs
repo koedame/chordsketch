@@ -23,7 +23,7 @@
 //!
 //! [1]: https://github.com/pianosnake/ireal-reader
 
-use chordsketch_ireal::{ParseError, ToJson, parse, parse_collection};
+use chordsketch_ireal::{ParseError, json::ToJson, parse, parse_collection};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -158,7 +158,7 @@ fn rejects_truncated_percent_escape() {
 fn rejects_oversized_input() {
     let big = format!(
         "irealb://{}",
-        "x".repeat(chordsketch_ireal::parser::MAX_INPUT_BYTES)
+        "x".repeat(chordsketch_ireal::MAX_INPUT_BYTES)
     );
     let err = parse(&big).expect_err("must reject");
     assert!(matches!(err, ParseError::InputTooLarge(_)));

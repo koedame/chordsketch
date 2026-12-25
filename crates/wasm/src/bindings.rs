@@ -151,7 +151,7 @@ fn render_string_inner(
         &[chordsketch_chordpro::ast::Song],
         i8,
         &chordsketch_chordpro::config::Config,
-    ) -> chordsketch_chordpro::render_result::RenderResult<String>,
+    ) -> chordsketch_chordpro::RenderResult<String>,
 ) -> Result<String, JsValue> {
     let config = resolve_config(&opts)?;
     Ok(do_render_string(input, &config, opts.transpose, render_fn))
@@ -169,7 +169,7 @@ fn render_bytes_inner(
         &[chordsketch_chordpro::ast::Song],
         i8,
         &chordsketch_chordpro::config::Config,
-    ) -> chordsketch_chordpro::render_result::RenderResult<Vec<u8>>,
+    ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<Vec<u8>, JsValue> {
     let config = resolve_config(&opts)?;
     Ok(do_render_bytes(input, &config, opts.transpose, render_fn))
@@ -415,7 +415,7 @@ fn render_string_with_warnings_inner(
         &[chordsketch_chordpro::ast::Song],
         i8,
         &chordsketch_chordpro::config::Config,
-    ) -> chordsketch_chordpro::render_result::RenderResult<String>,
+    ) -> chordsketch_chordpro::RenderResult<String>,
 ) -> Result<JsValue, JsValue> {
     let (output, warnings) = render_string_with_warnings_core(input, &opts, render_fn)
         .map_err(|e| JsValue::from_str(&e))?;
@@ -443,7 +443,7 @@ fn render_bytes_with_warnings_inner(
         &[chordsketch_chordpro::ast::Song],
         i8,
         &chordsketch_chordpro::config::Config,
-    ) -> chordsketch_chordpro::render_result::RenderResult<Vec<u8>>,
+    ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<JsValue, JsValue> {
     let (bytes, warnings) = render_bytes_with_warnings_core(input, &opts, render_fn)
         .map_err(|e| JsValue::from_str(&e))?;
@@ -463,7 +463,7 @@ fn render_bytes_with_warnings_inner(
         &[chordsketch_chordpro::ast::Song],
         i8,
         &chordsketch_chordpro::config::Config,
-    ) -> chordsketch_chordpro::render_result::RenderResult<Vec<u8>>,
+    ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<JsValue, JsValue> {
     // On native test targets, js_sys types are unavailable. Fall back to
     // a serde serialization so the unit tests can at least round-trip
@@ -705,7 +705,7 @@ pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<Option<String>
 /// `<ChordDiagram>` exactly the way they do in the Rust HTML
 /// renderer's `<section class="chord-diagrams">` block.
 ///
-/// Mirrors `chordsketch_chordpro::voicings::lookup_diagram`'s
+/// Mirrors `chordsketch_chordpro::lookup_diagram`'s
 /// "song-level defines take priority" rule. Sister-site to the
 /// Rust HTML renderer's `lookup_diagram` call inside
 /// `render-html`'s chord-diagrams emission.

@@ -34,10 +34,7 @@ use crate::{ConversionError, ConversionOutput};
 
 /// Converts an [`IrealSong`] to a ChordPro [`Song`].
 ///
-/// Pure function — the [`crate::ireal::IrealToChordPro`] marker
-/// struct delegates to this. Returning a free function rather
-/// than a method on the marker keeps the call sites short and
-/// preserves the pattern in `chordsketch-convert-musicxml`.
+/// Pure function behind [`crate::ireal_to_chordpro`].
 ///
 /// # Errors
 ///

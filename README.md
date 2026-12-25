@@ -416,7 +416,7 @@ The core parsers and renderers are available as separate library crates,
 one set per format. ChordPro:
 
 ```rust
-use chordsketch_chordpro::parser::parse;
+use chordsketch_chordpro::parse;
 use chordsketch_render_text::render_song;
 
 let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
@@ -579,9 +579,9 @@ reference and additional examples.
 
 ## Migration Guides
 
+- [v0.12.0 — Rust API without internals, MusicXML minor-key `<fifths>` values](docs/migration/v0.12.md)
 - [v0.10.0 — external notation tools off by default, exit codes](docs/migration/v0.10.md)
 - [v0.3.0 — `chordsketch-core` → `chordsketch-chordpro` rename](docs/migration/v0.3.md)
-- [v0.12.0 — MusicXML minor-key `<fifths>` values](docs/migration/v0.12.md)
 
 ## Links
 

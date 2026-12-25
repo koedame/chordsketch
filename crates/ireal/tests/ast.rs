@@ -8,8 +8,9 @@
 
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, Ending, FromJson, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section,
-    SectionLabel, TimeSignature, ToJson,
+    ChordSize, Ending, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
+    TimeSignature,
+    json::{FromJson, ToJson},
 };
 
 #[test]
@@ -414,7 +415,7 @@ fn json_rejects_recursion_depth_overflow() {
     // that so the test fails when the cap is removed.
     let depth = chordsketch_ireal::json::MAX_DEPTH as usize + 16;
     let nested = "[".repeat(depth) + &"]".repeat(depth);
-    let err = chordsketch_ireal::parse_json(&nested).expect_err("must reject deep nesting");
+    let err = chordsketch_ireal::json::parse_json(&nested).expect_err("must reject deep nesting");
     assert!(err.message.contains("MAX_DEPTH"), "unexpected error: {err}");
 }
 
@@ -423,7 +424,7 @@ fn json_rejects_oversized_input() {
     // Inputs above `MAX_INPUT_BYTES` are rejected up-front, before any
     // parser allocation runs.
     let oversized = String::from("[") + &"0,".repeat(chordsketch_ireal::json::MAX_INPUT_BYTES);
-    assert!(chordsketch_ireal::parse_json(&oversized).is_err());
+    assert!(chordsketch_ireal::json::parse_json(&oversized).is_err());
 }
 
 #[test]
@@ -431,11 +432,11 @@ fn json_rejects_leading_zeros_and_negative_zero() {
     // RFC 8259 §6 forbids leading zeros. The serializer never emits
     // them, so accepting them would let hand-written snapshots round-
     // trip through paths the serializer cannot produce.
-    assert!(chordsketch_ireal::parse_json("01").is_err());
-    assert!(chordsketch_ireal::parse_json("-01").is_err());
-    assert!(chordsketch_ireal::parse_json("-0").is_err());
-    assert!(chordsketch_ireal::parse_json("0").is_ok());
-    assert!(chordsketch_ireal::parse_json("10").is_ok());
+    assert!(chordsketch_ireal::json::parse_json("01").is_err());
+    assert!(chordsketch_ireal::json::parse_json("-01").is_err());
+    assert!(chordsketch_ireal::json::parse_json("-0").is_err());
+    assert!(chordsketch_ireal::json::parse_json("0").is_ok());
+    assert!(chordsketch_ireal::json::parse_json("10").is_ok());
 }
 
 #[test]
@@ -443,8 +444,8 @@ fn json_rejects_surrogate_pair_escapes() {
     // The serializer never emits surrogate pairs (only C0-control
     // escapes). Rejecting them makes the round-trip-only contract
     // explicit.
-    assert!(chordsketch_ireal::parse_json("\"\\uD800\"").is_err());
-    assert!(chordsketch_ireal::parse_json("\"\\uDFFF\"").is_err());
+    assert!(chordsketch_ireal::json::parse_json("\"\\uD800\"").is_err());
+    assert!(chordsketch_ireal::json::parse_json("\"\\uDFFF\"").is_err());
 }
 
 #[test]
@@ -460,7 +461,7 @@ fn json_rejects_oversized_array() {
     s.push(']');
     // Rejected by MAX_ARRAY_LEN (the string fits within MAX_INPUT_BYTES at
     // current constants — both caps are independent rejection paths anyway).
-    assert!(chordsketch_ireal::parse_json(&s).is_err());
+    assert!(chordsketch_ireal::json::parse_json(&s).is_err());
 }
 
 #[test]

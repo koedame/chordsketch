@@ -32,7 +32,7 @@
 //! a matching pair in `crates/napi/src/{lib.rs, bindings.rs}` and
 //! `crates/ffi/src/lib.rs`.
 
-use chordsketch_chordpro::render_result::RenderResult;
+use chordsketch_chordpro::RenderResult;
 use serde::{Deserialize, Serialize};
 
 pub mod bindings;
@@ -92,7 +92,7 @@ pub(crate) fn flush_warnings<T>(result: RenderResult<T>) -> T {
 ///
 /// `parse_multi_lenient` always returns at least one `ParseResult`
 /// (`split_at_new_song` unconditionally pushes the trailing segment, even
-/// for empty input — see `chordsketch_chordpro::parser`), so the resulting
+/// for empty input — see the `chordsketch-chordpro` parser), so the resulting
 /// `Vec<Song>` is never empty and the previous `is_empty()` guard was
 /// dead code (#1083).
 pub(crate) fn do_render_string(
@@ -198,7 +198,7 @@ pub(crate) fn chord_diagram_svg_inner(
 /// `None` falls back to the project default (vertical layout).
 /// Unrecognised strings are silently treated as the default —
 /// the same lenient behaviour as
-/// [`resolve_orientation`](chordsketch_chordpro::chord_diagram::resolve_orientation).
+/// [`resolve_orientation`](chordsketch_chordpro::internal::chord_diagram::resolve_orientation).
 pub(crate) fn chord_diagram_svg_inner_with_orientation(
     chord: &str,
     instrument: &str,
@@ -259,7 +259,7 @@ pub(crate) fn chord_pitches_inner(chord: &str) -> Option<Vec<u8>> {
 /// numbers **sounded** by the chord diagram drawn for `(chord, instrument)`,
 /// or `None` when no diagram is available.
 ///
-/// Routes through [`chordsketch_chordpro::voicings::diagram_pitches`], which
+/// Routes through [`chordsketch_chordpro::diagram_pitches`], which
 /// runs the same lookup chain as the SVG renderer, so the audited pitches are
 /// exactly the pitches of the drawn shape (per-string for fretted instruments,
 /// highlighted keys for keyboard). `frets_shown` is fixed at `5` to match the
@@ -542,19 +542,19 @@ pub(crate) fn do_parse_chordpro(
     // diagnostic instead of going silent. The renderer code path emits this
     // warning at the top of render_song_impl; the wasm parse path
     // is the React surface's equivalent entry point.
-    chordsketch_chordpro::render_result::validate_capo(&song.metadata, &mut warnings);
+    chordsketch_chordpro::internal::render_result::validate_capo(&song.metadata, &mut warnings);
     // Mirror the Rust renderers' validate_keys invocation so the React preview
     // surfaces the same "{key} value … is not a valid key" diagnostic.
     // The lenient key
     // spellings (`G minor`, `Gmin`, …) are accepted and canonicalised above, so
     // this warns only for values that are not keys at all (chord extensions
     // like `{key: G7}`, non-note roots like `{key: H}`), which render verbatim.
-    chordsketch_chordpro::render_result::validate_keys(&song.metadata, &mut warnings);
+    chordsketch_chordpro::internal::render_result::validate_keys(&song.metadata, &mut warnings);
     // Mirror the Rust renderers' validate_ambiguous_chords invocation so the
     // React preview flags ambiguous chord notation (`G13`, `C(9)`) and points
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
     // loaded from elsewhere may carry them.
-    chordsketch_chordpro::render_result::validate_ambiguous_chords(&song, &mut warnings);
+    chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
     // The wasm path has no `{+config.settings.transpose}` extraction
     // (renderers fold that in via `Config::song_transpose_delta`
     // before reaching their own `effective_transpose` call). Pass
@@ -724,7 +724,7 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, String> {
 /// Run the iReal URL → AST JSON pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_parse_irealb(input: &str) -> Result<String, String> {
-    use chordsketch_ireal::ToJson;
+    use chordsketch_ireal::json::ToJson;
     let song = chordsketch_ireal::parse(input).map_err(|e| format!("parse failed: {e}"))?;
     Ok(song.to_json_string())
 }
@@ -732,7 +732,7 @@ pub(crate) fn do_parse_irealb(input: &str) -> Result<String, String> {
 /// Run the AST JSON → iReal URL pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, String> {
-    use chordsketch_ireal::FromJson;
+    use chordsketch_ireal::json::FromJson;
     let song = chordsketch_ireal::IrealSong::from_json_str(input)
         .map_err(|e| format!("invalid AST JSON: {e}"))?;
     Ok(chordsketch_ireal::irealb_serialize(&song))
@@ -747,7 +747,7 @@ pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, String> {
 ///
 /// The shorthand-to-glyph translation (`^→Δ`, `h→ø`, `o→°`, `-→−`,
 /// `b→♭`, `#→♯`) lives inside
-/// [`chordsketch_render_ireal::chord_typography`] so every
+/// [`chordsketch_render_ireal::chord_to_typography`] so every
 /// consumer (the SVG renderer, the React playground, future
 /// non-Rust hosts) sees the same result. The wasm export is the
 /// vehicle for hosts that don't link the renderer crate directly.
@@ -763,7 +763,7 @@ pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, String> {
         .map_err(|e| format!("invalid chord JSON: {e}"))?;
     let chord = chordsketch_ireal::Chord::from_json_value(&value)
         .map_err(|e| format!("invalid chord shape: {e}"))?;
-    let typography = chordsketch_render_ireal::chord_typography::chord_to_typography(&chord);
+    let typography = chordsketch_render_ireal::chord_to_typography(&chord);
     let mut out = String::with_capacity(64);
     out.push_str("{\"spans\":[");
     for (i, span) in typography.spans.iter().enumerate() {
@@ -1164,7 +1164,7 @@ mod tests {
     #[test]
     fn test_serialize_irealb_round_trip() {
         // parse → serialize → parse must yield byte-equal JSON. The
-        // first → JSON edge is `chordsketch_ireal::ToJson`; the JSON
+        // first → JSON edge is `chordsketch_ireal::json::ToJson`; the JSON
         // → URL → JSON loop pins the wire-format contract advertised
         // in the public docstring.
         let json1 = do_parse_irealb(TINY_IREAL_URL).unwrap();

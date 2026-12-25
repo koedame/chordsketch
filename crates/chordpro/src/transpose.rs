@@ -170,7 +170,7 @@ pub fn key_prefers_flat(root: Note, accidental: Option<Accidental>, is_minor: bo
 /// Returns a new `ChordDetail` with the root and bass note shifted.
 /// Quality and extensions are preserved.
 #[must_use]
-pub fn transpose_detail(detail: &ChordDetail, semitones: i8) -> ChordDetail {
+pub(crate) fn transpose_detail(detail: &ChordDetail, semitones: i8) -> ChordDetail {
     let prefer_flat = detail.root_accidental == Some(Accidental::Flat);
 
     let root_semitone = note_to_semitone(detail.root, detail.root_accidental);
@@ -250,7 +250,7 @@ pub fn transpose_chord_with_style(chord: &Chord, semitones: i8, prefer_flat: boo
 /// flat/sharp spelling on root + bass. See
 /// [`transpose_chord_with_style`].
 #[must_use]
-pub fn transpose_detail_with_style(
+pub(crate) fn transpose_detail_with_style(
     detail: &ChordDetail,
     semitones: i8,
     prefer_flat: bool,

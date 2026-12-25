@@ -16,25 +16,28 @@
 use chordsketch_chordpro::ast::{
     CommentStyle, Directive, DirectiveKind, ImageAttributes, Line, LyricsLine, Song,
 };
-use chordsketch_chordpro::canonical_chord_name;
+use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::formatting::{
+use chordsketch_chordpro::inline_markup::TextSpan;
+use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::formatting::{
     StyleElement, StyleProperty, parse_font_size, style_target,
 };
-use chordsketch_chordpro::inline_markup::TextSpan;
-use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::render_result::{
-    RenderResult, push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
-    validate_multiple_capo, validate_strict_key,
-};
-use chordsketch_chordpro::resolve_diagrams_instrument;
-use chordsketch_chordpro::song_walk::{
+use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
 };
+use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
-use chordsketch_chordpro::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::{
+    RenderResult,
+    internal::render_result::{
+        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        validate_multiple_capo, validate_strict_key,
+    },
+};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -614,7 +617,7 @@ const MAX_IMAGES: usize = 1_000;
 /// Re-exported from `chordsketch-chordpro::render_result` so callers can
 /// keep importing `chordsketch_render_pdf::MAX_WARNINGS` unchanged
 /// (issue #1874).
-pub use chordsketch_chordpro::render_result::MAX_WARNINGS;
+pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -883,7 +886,7 @@ fn render_song_into_doc(
 
     // Read configurable frets_shown for chord diagrams.
     let diagram_frets = config.get_path("diagrams.frets").as_f64().map_or(
-        chordsketch_chordpro::chord_diagram::DEFAULT_FRETS_SHOWN,
+        chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
         |n| (n as usize).max(1),
     );
 
@@ -894,7 +897,8 @@ fn render_song_into_doc(
     let raw_orientation = config.get_path("diagrams.orientation").as_str();
     if let Some(s) = raw_orientation
         && !s.trim().is_empty()
-        && chordsketch_chordpro::chord_diagram::try_parse_orientation_value(Some(s)).is_none()
+        && chordsketch_chordpro::internal::chord_diagram::try_parse_orientation_value(Some(s))
+            .is_none()
     {
         push_warning(
             warnings,
@@ -905,7 +909,7 @@ fn render_song_into_doc(
         );
     }
     let diagram_orientation =
-        chordsketch_chordpro::chord_diagram::resolve_orientation(raw_orientation);
+        chordsketch_chordpro::internal::chord_diagram::resolve_orientation(raw_orientation);
 
     validate_capo(&song.metadata, warnings);
     validate_keys(&song.metadata, warnings);
@@ -1511,7 +1515,7 @@ fn is_safe_image_path(path: &str) -> bool {
     // Reject Windows-style absolute paths on all platforms.  On Unix,
     // `Path::is_absolute()` does not flag `C:\…` or `\\…` as absolute,
     // so we perform string-level checks for drive letters and UNC paths.
-    if chordsketch_chordpro::image_path::is_windows_absolute(path) {
+    if chordsketch_chordpro::internal::image_path::is_windows_absolute(path) {
         return false;
     }
 
@@ -1529,7 +1533,7 @@ fn is_safe_image_path(path: &str) -> bool {
     // backslash-separated traversal like `images\..\..\etc\passwd` is
     // also caught on Unix (where `Path::components()` treats `\` as a
     // literal character).
-    if chordsketch_chordpro::image_path::has_traversal(path) {
+    if chordsketch_chordpro::internal::image_path::has_traversal(path) {
         return false;
     }
 
@@ -1620,7 +1624,7 @@ fn render_image(attrs: &ImageAttributes, doc: &mut PdfDocument) {
     // behaviours (issue #1832).
     // `is_safe_image_src` blocks dangerous URI schemes (`javascript:`,
     // `file:`, `data:`, `blob:`, `vbscript:`, `mhtml:`) up front.
-    if !chordsketch_chordpro::image_path::is_safe_image_src(&attrs.src) {
+    if !chordsketch_chordpro::internal::image_path::is_safe_image_src(&attrs.src) {
         return;
     }
 
@@ -1799,7 +1803,7 @@ fn compute_image_dimensions(
 /// Resolved layout for a (possibly stacked) PDF chord-diagram title (#2719).
 ///
 /// Mirrors the SVG renderer's stacked-title behaviour
-/// (`chordsketch_chordpro::chord_diagram::decompose_diagram_title`): a long
+/// (`chordsketch_chordpro::internal::chord_diagram::decompose_diagram_title`): a long
 /// name like `Dmaj7(9,11,13)` is split into a base drawn at full size plus a
 /// small column of tensions, stacked ascending bottom-to-top inside
 /// parentheses. The tension column and the bracketing parentheses are drawn
@@ -1826,7 +1830,7 @@ struct PdfTitleLayout {
 
 impl PdfTitleLayout {
     fn new(title: &str, base_font: f32) -> Self {
-        let d = chordsketch_chordpro::chord_diagram::decompose_diagram_title(title);
+        let d = chordsketch_chordpro::internal::chord_diagram::decompose_diagram_title(title);
         if d.tensions.is_empty() {
             return Self {
                 base: d.base,
@@ -1935,12 +1939,12 @@ fn render_chord_diagram_pdf(
     // Guard: mirror render_svg bounds checks for strings, frets_shown, and
     // base_fret (a public field a direct caller can set out of range, which
     // would otherwise produce a negative or absurd fret-axis label).
-    if data.strings < chordsketch_chordpro::chord_diagram::MIN_STRINGS
-        || data.strings > chordsketch_chordpro::chord_diagram::MAX_STRINGS
-        || data.frets_shown < chordsketch_chordpro::chord_diagram::MIN_FRETS_SHOWN
-        || data.frets_shown > chordsketch_chordpro::chord_diagram::MAX_FRETS_SHOWN
+    if data.strings < chordsketch_chordpro::internal::chord_diagram::MIN_STRINGS
+        || data.strings > chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS
+        || data.frets_shown < chordsketch_chordpro::internal::chord_diagram::MIN_FRETS_SHOWN
+        || data.frets_shown > chordsketch_chordpro::internal::chord_diagram::MAX_FRETS_SHOWN
         || data.base_fret < 1
-        || data.base_fret > chordsketch_chordpro::chord_diagram::MAX_BASE_FRET
+        || data.base_fret > chordsketch_chordpro::internal::chord_diagram::MAX_BASE_FRET
     {
         return;
     }
@@ -2247,7 +2251,7 @@ fn render_keyboard_diagram_pdf(
     }
 
     // Normalise pitch-class keys (0–11) to octave 4.
-    let (keys, root) = chordsketch_chordpro::chord_diagram::normalise_keyboard_keys(
+    let (keys, root) = chordsketch_chordpro::internal::chord_diagram::normalise_keyboard_keys(
         &voicing.keys,
         voicing.root_key,
     );
@@ -6278,7 +6282,10 @@ mod chord_diagram_pdf_tests {
         // nothing (early return) rather than emit a negative/absurd fret-axis
         // label. The cursor y is the observable: the guard returns before
         // `advance_y`, so it stays put.
-        use chordsketch_chordpro::chord_diagram::{DiagramData, MAX_BASE_FRET, Orientation};
+        use chordsketch_chordpro::{
+            chord_diagram::{DiagramData, Orientation},
+            internal::chord_diagram::MAX_BASE_FRET,
+        };
         let make = |base_fret: u32| DiagramData {
             name: "X".to_string(),
             display_name: None,
@@ -6466,10 +6473,10 @@ mod chord_diagram_pdf_tests {
         let data = chordsketch_chordpro::chord_diagram::DiagramData {
             name: "X".to_string(),
             display_name: None,
-            strings: chordsketch_chordpro::chord_diagram::MAX_STRINGS + 1,
+            strings: chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1,
             frets_shown: 5,
             base_fret: 1,
-            frets: vec![0; chordsketch_chordpro::chord_diagram::MAX_STRINGS + 1],
+            frets: vec![0; chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1],
             fingers: vec![],
         };
         let mut doc = PdfDocument::new();
@@ -6507,7 +6514,7 @@ mod chord_diagram_pdf_tests {
             name: "X".to_string(),
             display_name: None,
             strings: 6,
-            frets_shown: chordsketch_chordpro::chord_diagram::MAX_FRETS_SHOWN + 1,
+            frets_shown: chordsketch_chordpro::internal::chord_diagram::MAX_FRETS_SHOWN + 1,
             base_fret: 1,
             frets: vec![0; 6],
             fingers: vec![],

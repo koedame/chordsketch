@@ -479,7 +479,7 @@ pub fn chord_diagram_svg(chord: String, instrument: String) -> Result<Option<Str
 /// voicing database. `defines` is a list of `[name, raw]`
 /// tuples — `raw` is the directive body (e.g.
 /// `"base-fret 1 frets 3 3 0 0 1 3"`). Mirrors
-/// `chordsketch_chordpro::voicings::lookup_diagram`'s
+/// `chordsketch_chordpro::lookup_diagram`'s
 /// "song-level defines take priority" rule so user-defined
 /// chords show up here exactly like the Rust HTML renderer's
 /// `<section class="chord-diagrams">` block. Sister-site to

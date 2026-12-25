@@ -7,8 +7,8 @@
 //! and what an unknown name is reported as. This module is that decision, so
 //! changing the accepted set is one edit here instead of one per entry point.
 //! (The `{diagrams: <instrument>}` directive resolves names separately, in
-//! [`resolve_diagrams_instrument`](crate::chord_diagram::resolve_diagrams_instrument),
-//! and the voicing lookup in [`crate::voicings`] has its own dispatch.)
+//! the renderers, and the voicing lookup behind
+//! `lookup_diagram` has its own dispatch.)
 //!
 //! `{define}` overrides reach the fretted instruments only: the keyboard
 //! voicing lookup takes its defines in a different shape and is called with
@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use crate::chord_diagram::{
+use crate::chord_diagram_impl::{
     DEFAULT_FRETS_SHOWN, DiagramSize, render_keyboard_svg_with_size, render_svg_with_options,
     resolve_orientation,
 };

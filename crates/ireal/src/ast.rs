@@ -963,7 +963,7 @@ impl MusicalSymbol {
     /// as the literal `"Break"` word; the renderer paints it as
     /// italic staff text alongside the D.C. / D.S. / Fine family.
     ///
-    /// Used by [`crate::serialize`], `chordsketch_render_ireal`,
+    /// Used by the URL serializers, `chordsketch_render_ireal`,
     /// and `chordsketch-convert` so the four sister sites (URL
     /// serializer, SVG renderer, PDF renderer, ChordPro converter)
     /// share one canonical spelling table.

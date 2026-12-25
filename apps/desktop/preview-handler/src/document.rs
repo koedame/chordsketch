@@ -10,7 +10,7 @@
 //! in `quicklook` and shows the HTML that comes back.
 
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::escape::escape_xml;
+use chordsketch_chordpro::internal::escape::escape_xml;
 use chordsketch_chordpro::parse_multi_lenient;
 use chordsketch_render_html::{render_html_css, render_songs_body_with_transpose};
 

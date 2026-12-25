@@ -12,7 +12,7 @@
 //! the AST produced by the first `parse`.
 
 use chordsketch_ireal::{
-    IrealSong, ToJson, irealb_serialize, irealbook_serialize, parse, parse_collection,
+    IrealSong, irealb_serialize, irealbook_serialize, json::ToJson, parse, parse_collection,
 };
 use std::fs;
 use std::path::Path;

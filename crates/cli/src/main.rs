@@ -790,7 +790,7 @@ fn run_mcp() -> ExitCode {
 /// * [`Failure::Unformatted`] — at least one file needs formatting
 ///   (`--check` mode).
 fn run_fmt(files: &[String], check: bool) -> ExitCode {
-    let options = chordsketch_chordpro::formatter::FormatOptions::default();
+    let options = chordsketch_chordpro::FormatOptions::default();
     let mut first_failure: Option<Failure> = None;
     let mut needs_format = false;
 
@@ -805,7 +805,7 @@ fn run_fmt(files: &[String], check: bool) -> ExitCode {
                     continue;
                 }
             };
-            let formatted = chordsketch_chordpro::formatter::format(&input, &options);
+            let formatted = chordsketch_chordpro::format_chordpro(&input, &options);
             if check {
                 if formatted != input {
                     eprintln!("error: <stdin> is not formatted");
@@ -824,7 +824,7 @@ fn run_fmt(files: &[String], check: bool) -> ExitCode {
                     continue;
                 }
             };
-            let formatted = chordsketch_chordpro::formatter::format(&input, &options);
+            let formatted = chordsketch_chordpro::format_chordpro(&input, &options);
             if check {
                 if formatted != input {
                     eprintln!("error: {file}: not formatted");

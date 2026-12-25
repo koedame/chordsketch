@@ -8,10 +8,10 @@
 //! # Usage
 //!
 //! ```
-//! use chordsketch_chordpro::formatter::{FormatOptions, format};
+//! use chordsketch_chordpro::{FormatOptions, format_chordpro};
 //!
 //! let input = "{soc}\n[am]Hello\n{eoc}\n";
-//! let output = format(input, &FormatOptions::default());
+//! let output = format_chordpro(input, &FormatOptions::default());
 //! assert_eq!(output, "{start_of_chorus}\n[Am]Hello\n{end_of_chorus}\n");
 //! ```
 

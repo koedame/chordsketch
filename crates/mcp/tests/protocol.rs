@@ -10,7 +10,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use rmcp::service::{RunningService, ServiceExt};
 use rmcp::{RoleClient, RoleServer};
 
-use chordsketch_mcp::ChordSketchServer;
+use chordsketch_mcp::internal::ChordSketchServer;
 
 const SONG: &str = "{title: Scarborough Fair}\nAre you [Em]going to [G]Scarborough [Em]Fair\n";
 
@@ -288,7 +288,7 @@ async fn an_oversized_argument_is_refused_before_the_parser_sees_it() {
     let result = call(
         &client,
         "chord_diagram_svg",
-        serde_json::json!({ "chord": "A".repeat(chordsketch_mcp::ops::MAX_CHORD_BYTES + 1) }),
+        serde_json::json!({ "chord": "A".repeat(chordsketch_mcp::internal::MAX_CHORD_BYTES + 1) }),
     )
     .await;
     assert_eq!(result.is_error, Some(true));

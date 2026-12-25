@@ -5,26 +5,23 @@
 //! Both directions are now implemented:
 //!
 //! - **iReal → ChordPro** ([#2053](https://github.com/koedame/chordsketch/issues/2053))
-//!   — near-lossless; lives in [`crate::from_ireal`].
+//!   — near-lossless; implemented by [`ireal_to_chordpro`].
 //! - **ChordPro → iReal** ([#2061](https://github.com/koedame/chordsketch/issues/2061))
-//!   — lossy (lyrics drop, fonts / colours / capo dropped); lives
-//!   in [`crate::to_ireal`]. Every drop surfaces as a
+//!   — lossy (lyrics drop, fonts / colours / capo dropped); implemented
+//!   by [`chordpro_to_ireal`]. Every drop surfaces as a
 //!   [`ConversionWarning`] so callers never silently lose data.
 //!
 //! # Layout
 //!
-//! - [`Converter`] is the generic trait every direction implements.
-//!   Free functions [`chordpro_to_ireal`] and [`ireal_to_chordpro`]
-//!   wrap the trait implementations for ergonomics. New formats
-//!   (MusicXML, Guitar Pro, etc.) plug in as additional `Converter`
-//!   implementations or as their own crates that depend on this one
-//!   for the warning / error vocabulary.
+//! - [`chordpro_to_ireal`] and [`ireal_to_chordpro`] are the two
+//!   directions. New formats (MusicXML, Guitar Pro, etc.) plug in as
+//!   further free functions or as their own crates that depend on
+//!   this one for the warning / error vocabulary.
 //! - [`ConversionOutput`] pairs the converted value with a
 //!   [`ConversionWarning`] list so callers can surface lossy
 //!   transformations without parsing the error type.
 //! - [`ConversionError`] enumerates the reasons a conversion can
-//!   fail. The `NotImplemented` variant is the placeholder every
-//!   pre-implementation function currently returns.
+//!   fail.
 //!
 //! # Why a separate crate from `chordsketch-convert-musicxml`
 //!
@@ -40,9 +37,9 @@
 //!
 //! # Stability
 //!
-//! Pre-1.0 — the trait surface is intentionally narrow so the
-//! follow-up issues can fill in implementations without breaking
-//! the bindings or CLI. [`ConversionError`] and [`WarningKind`]
+//! Pre-1.0 — the public surface is intentionally narrow so the
+//! follow-up issues can change the mapping without breaking the
+//! bindings or CLI. [`ConversionError`] and [`WarningKind`]
 //! are both `#[non_exhaustive]`, so adding a new variant is
 //! non-breaking for downstream `match` expressions; renaming an
 //! existing variant remains breaking.
@@ -63,14 +60,14 @@
 
 #![forbid(unsafe_code)]
 
-pub mod error;
-pub mod from_ireal;
-pub mod ireal;
+mod error;
+mod from_ireal;
+mod ireal;
 pub mod strings;
-pub mod to_ireal;
+mod to_ireal;
 
 pub use error::{ConversionError, ConversionWarning, WarningKind};
-pub use ireal::{ChordProToIreal, IrealToChordPro, chordpro_to_ireal, ireal_to_chordpro};
+pub use ireal::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// Result of a successful conversion.
 ///
@@ -103,51 +100,6 @@ impl<T> ConversionOutput<T> {
     pub fn with_warnings(output: T, warnings: Vec<ConversionWarning>) -> Self {
         Self { output, warnings }
     }
-}
-
-/// A converter that transforms `Source` into `Target`.
-///
-/// Implementations live alongside the source / target types — the
-/// ChordPro ↔ iReal pair is in [`crate::ireal`]. Adding a new
-/// direction means implementing `Converter<S, T>` for a new unit
-/// struct (or extending an existing one) and re-exporting an
-/// ergonomic free function from this crate's root.
-///
-/// # Why a trait in addition to free functions
-///
-/// The free functions in [`crate::ireal`] are the ergonomic entry
-/// point for a known direction. The trait exists for two callers
-/// the free functions cannot serve:
-///
-/// - **Generic dispatch.** A future pipeline that runs the same
-///   ChordSketch `Song` through several converters
-///   (`Vec<Box<dyn Converter<Song, MusicXml>>>` etc.) needs a
-///   uniform type to hold them. The CLI auto-detect path (#2066)
-///   is the first concrete consumer.
-/// - **Configurable converters.** Once #2053 / #2061 land, an
-///   implementation may need configuration (strictness level,
-///   warning thresholds). A marker struct with fields holds that
-///   state; the free function then becomes a thin wrapper around
-///   the default-configured marker. Keeping the trait in place
-///   from day one avoids a breaking re-shape later.
-///
-/// # Errors
-///
-/// Implementations return [`ConversionError`]; see that type for the
-/// failure-mode taxonomy. Lossy but successful conversions return
-/// `Ok(ConversionOutput { warnings: [...], .. })`, not `Err` — the
-/// caller decides whether warnings should be promoted to errors.
-pub trait Converter<Source, Target> {
-    /// Converts `source` into `Target`, accumulating any
-    /// information lost in `ConversionOutput::warnings`.
-    ///
-    /// # Errors
-    ///
-    /// See [`ConversionError`] for the documented failure modes.
-    /// While the scaffold is in place every implementation returns
-    /// [`ConversionError::NotImplemented`].
-    #[must_use = "ignoring a conversion result drops both warnings and errors"]
-    fn convert(&self, source: &Source) -> Result<ConversionOutput<Target>, ConversionError>;
 }
 
 /// Returns the library version (the workspace `Cargo.toml`

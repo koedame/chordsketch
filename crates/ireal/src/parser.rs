@@ -1540,7 +1540,7 @@ fn label_for(c: char) -> SectionLabel {
     }
 }
 
-/// Same rule as `chordsketch_chordpro::chord::find_bass_slash` (this crate
+/// Same rule as `chordsketch_chordpro::internal::chord::find_bass_slash` (this crate
 /// does not depend on the ChordPro crate).
 fn find_bass_slash(body: &str) -> Option<usize> {
     let bytes = body.as_bytes();

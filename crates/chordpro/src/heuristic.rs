@@ -57,7 +57,7 @@ pub enum InputFormat {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::heuristic::{PlainTextImporter, InputFormat};
+/// use chordsketch_chordpro::{PlainTextImporter, InputFormat};
 ///
 /// let importer = PlainTextImporter::new();
 /// let format = importer.detect_format("Am  G  C\nHello world here\n");
@@ -121,7 +121,7 @@ impl PlainTextImporter {
     /// # Examples
     ///
     /// ```
-    /// use chordsketch_chordpro::heuristic::PlainTextImporter;
+    /// use chordsketch_chordpro::PlainTextImporter;
     ///
     /// // Valid mid-range value.
     /// let importer = PlainTextImporter::with_thresholds(0.75, 3).unwrap();
@@ -367,7 +367,7 @@ impl PlainTextImporter {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::heuristic::{detect_format, InputFormat};
+/// use chordsketch_chordpro::{detect_format, InputFormat};
 ///
 /// assert_eq!(
 ///     detect_format("{title: My Song}\n[Am]Hello"),
@@ -389,7 +389,7 @@ pub fn detect_format(input: &str) -> InputFormat {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::heuristic::convert_plain_text;
+/// use chordsketch_chordpro::convert_plain_text;
 ///
 /// let song = convert_plain_text("Am  G\nHello world\n");
 /// assert!(!song.lines.is_empty());
@@ -860,7 +860,7 @@ fn sanitize_chord_name(s: &str) -> std::borrow::Cow<'_, str> {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::heuristic::{convert_plain_text, song_to_chordpro};
+/// use chordsketch_chordpro::{convert_plain_text, song_to_chordpro};
 ///
 /// let song = convert_plain_text("[Verse]\nAm  G\nHello world\n");
 /// let chordpro = song_to_chordpro(&song);

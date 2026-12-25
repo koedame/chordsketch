@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// # Examples
 ///
 /// ```no_run
-/// use chordsketch_chordpro::external_tool::is_available;
+/// use chordsketch_chordpro::internal::external_tool::is_available;
 ///
 /// if is_available("lilypond") {
 ///     println!("Lilypond is installed");

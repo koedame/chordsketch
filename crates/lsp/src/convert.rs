@@ -72,7 +72,7 @@ fn lsp_character_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chordsketch_chordpro::token::{Position as CsPosition, Span as CsSpan};
+    use chordsketch_chordpro::{Position as CsPosition, Span as CsSpan};
 
     #[test]
     fn span_to_range_converts_1based_to_0based_utf8_ascii() {

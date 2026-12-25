@@ -1,45 +1,75 @@
 //! ChordPro parser, AST definitions, and transforms.
+//!
+//! # Public API layout
+//!
+//! Every public name has one path:
+//!
+//! - Parsing, importing, formatting, chord and key analysis and voicing
+//!   lookup are at the crate root.
+//! - Types that form a family of their own are in a module: [`ast`],
+//!   [`chord_diagram`], [`config`], [`transpose`] and so on. The root does
+//!   not re-export them.
+//!
+//! `internal` (hidden from these docs) holds helpers that the other
+//! ChordSketch crates share. It is not part of the public API and changes in
+//! any release, which is why those crates depend on this one with an exact
+//! version requirement.
 
-pub mod abc_importer;
+mod abc_importer;
 pub mod ast;
-pub mod chord;
-pub mod chord_diagram;
+mod chord;
+#[path = "chord_diagram.rs"]
+mod chord_diagram_impl;
 pub mod config;
 pub mod diagram_instrument;
 pub mod directive_catalog;
-pub mod escape;
+mod escape;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod external_tool;
-pub mod formatter;
-pub mod formatting;
-pub mod grid;
-pub mod heuristic;
-pub mod image_path;
+mod external_tool;
+mod formatter;
+mod formatting;
+mod grid;
+mod heuristic;
+mod image_path;
 pub mod inline_markup;
 pub mod input_limit;
 pub mod json;
-pub mod key;
-pub mod lexer;
+mod key;
+mod lexer;
 pub mod notation;
-pub mod parser;
-pub mod render_result;
-pub mod rrjson;
+mod parser;
+mod render_result;
+#[path = "rrjson.rs"]
+mod rrjson_impl;
 pub mod selector;
-pub mod song_walk;
-pub mod token;
+mod song_walk;
+mod token;
 pub mod transpose;
-pub mod typography;
+mod typography;
 mod voicing_synth;
-pub mod voicings;
+mod voicings;
 
-// Re-export key types for convenience.
+/// Chord diagrams: fretted and keyboard diagram data and their SVG and
+/// ASCII renderers.
+pub mod chord_diagram {
+    pub use crate::chord_diagram_impl::{
+        DiagramData, DiagramSize, KeyboardVoicing, Orientation, canonical_chord_name, render_ascii,
+        render_keyboard_svg, render_keyboard_svg_with_size, render_svg, render_svg_with_options,
+        render_svg_with_orientation,
+    };
+}
+
+/// RRJSON values, as returned by [`config::Config::get`].
+pub mod rrjson {
+    pub use crate::rrjson_impl::{ParseError, Value};
+}
+
 pub use abc_importer::convert_abc;
 pub use chord::{
     Accidental, ChordDetail, ChordQuality, ChordSuggestion, ChordTones, Note, StaffNote,
     chord_pitches, chord_staff_notes, chord_tones, key_scale_pitches, key_tonic_triad, parse_chord,
     suggest_canonical_chord,
 };
-pub use chord_diagram::{canonical_chord_name, resolve_diagrams_instrument};
 pub use key::{ChurchMode, Key, KeyMode, parse_key};
 // Aliased as `format_chordpro` to avoid ambiguity with the `format!` macro at
 // call sites that use glob imports.
@@ -47,18 +77,66 @@ pub use formatter::{FormatOptions, format as format_chordpro};
 pub use heuristic::{
     InputFormat, PlainTextImporter, convert_plain_text, detect_format, song_to_chordpro,
 };
-pub use lexer::Lexer;
 pub use parser::{
-    MultiParseResult, ParseError, ParseOptions, ParseResult, Parser, parse, parse_image_attributes,
-    parse_lenient, parse_lenient_with_options, parse_multi, parse_multi_lenient,
-    parse_multi_lenient_with_options, parse_multi_with_options, parse_with_options,
+    MultiParseResult, ParseError, ParseOptions, ParseResult, parse, parse_lenient,
+    parse_lenient_with_options, parse_multi, parse_multi_lenient, parse_multi_lenient_with_options,
+    parse_multi_with_options, parse_with_options,
 };
 pub use render_result::RenderResult;
-pub use token::{Position, Span, Token, TokenKind};
+pub use token::{Position, Span};
 pub use voicings::{
-    diagram_pitches, guitar_voicing, keyboard_voicing, lookup_diagram, lookup_keyboard_voicing,
-    ukulele_voicing,
+    charango_voicing, diagram_pitches, guitar_voicing, keyboard_voicing, lookup_diagram,
+    lookup_keyboard_voicing, ukulele_voicing,
 };
+
+/// Helpers shared by the ChordSketch crates. **Not public API**: anything
+/// here may change or disappear in any release.
+#[doc(hidden)]
+pub mod internal {
+    pub mod chord {
+        pub use crate::chord::{canonicalize_detail, find_bass_slash};
+    }
+    pub mod chord_diagram {
+        pub use crate::chord_diagram_impl::{
+            DEFAULT_FRETS_SHOWN, DiagramTitle, DiagramsMode, DiagramsModeKind, MAX_BASE_FRET,
+            MAX_FRETS_SHOWN, MAX_RESOLVER_INPUT_LEN, MAX_STRINGS, MIN_FRETS_SHOWN, MIN_STRINGS,
+            OrientationKind, decompose_diagram_title, normalise_keyboard_keys,
+            resolve_diagrams_instrument, resolve_diagrams_mode, resolve_orientation,
+            try_parse_diagrams_mode, try_parse_orientation_value,
+        };
+    }
+    pub mod escape {
+        pub use crate::escape::escape_xml;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub mod external_tool {
+        pub use crate::external_tool::*;
+    }
+    pub mod formatting {
+        pub use crate::formatting::*;
+    }
+    pub mod grid {
+        pub use crate::grid::*;
+    }
+    pub mod image_path {
+        pub use crate::image_path::*;
+    }
+    pub mod render_result {
+        pub use crate::render_result::{
+            MAX_WARNINGS, push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+            validate_multiple_capo, validate_strict_key,
+        };
+    }
+    pub mod rrjson {
+        pub use crate::rrjson_impl::{ParseResult, parse_rrjson, parse_rrjson_with_warnings};
+    }
+    pub mod song_walk {
+        pub use crate::song_walk::*;
+    }
+    pub mod typography {
+        pub use crate::typography::*;
+    }
+}
 
 /// Returns the library version.
 #[must_use]
@@ -70,20 +148,8 @@ pub fn version() -> &'static str {
 ///
 /// Returns a new string with the first character uppercased and the
 /// rest unchanged. Returns an empty string for empty input.
-///
-/// # Examples
-///
-/// ```
-/// use chordsketch_chordpro::capitalize;
-///
-/// // Only the first character is uppercased.
-/// assert_eq!(capitalize("hello"), "Hello");
-///
-/// // Empty input returns an empty string.
-/// assert_eq!(capitalize(""), "");
-/// ```
 #[must_use]
-pub fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
         None => String::new(),
@@ -98,5 +164,11 @@ mod tests {
     #[test]
     fn test_version() {
         assert_eq!(version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn capitalize_uppercases_only_the_first_character() {
+        assert_eq!(capitalize("hello"), "Hello");
+        assert_eq!(capitalize(""), "");
     }
 }

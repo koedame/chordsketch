@@ -23,8 +23,8 @@
 //!
 //! - **Header band** — title (top), composer (right), style + key
 //!   (left, beneath the title).
-//! - **Bar grid** — bars laid out 4-per-row by the
-//!   [`layout::compute_layout`] engine. Each cell carries a
+//! - **Bar grid** — bars laid out 4-per-row by the crate's
+//!   layout engine. Each cell carries a
 //!   centred chord-name `<text>` with mixed `<tspan>` runs:
 //!   root + accidental at base size, quality / extensions
 //!   raised as superscript at a smaller size, slash + bass at
@@ -108,11 +108,11 @@
 
 mod barlines;
 mod bravura;
-pub mod chord_typography;
-pub mod layout;
+mod chord_typography;
+mod layout;
 mod markers;
 mod music_symbols;
-pub mod page;
+mod page;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 #[cfg(feature = "png")]
@@ -123,12 +123,19 @@ mod svg;
 use chordsketch_ireal::{BarChord, BarChordKind, ChordSize, IrealSong};
 
 pub use chord_typography::{ChordTypography, SpanKind, TypographySpan, chord_to_typography};
-pub use layout::{BarCoord, EmptyCell, Layout, compute_layout};
-pub use page::{
-    BAR_ROW_HEIGHT, BARS_PER_ROW, CHORD_FONT_SIZE_BASE, CHORD_FONT_SIZE_BASE_SMALL,
-    CHORD_FONT_SIZE_SUPERSCRIPT, GRID_TOP, HEADER_BAND_HEIGHT, MARGIN_X, MARGIN_Y, MAX_BARS,
-    MAX_CHORDS_PER_BAR, MAX_SECTIONS, PAGE_HEIGHT, PAGE_WIDTH,
-};
+use layout::{BarCoord, Layout, compute_layout};
+use page::{MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};
+
+/// Layout values the crate's own tests read. **Not public API**: anything
+/// here may change or disappear in any release.
+#[doc(hidden)]
+pub mod internal {
+    pub use crate::page::{
+        BAR_ROW_HEIGHT, BARS_PER_ROW, CHORD_FONT_SIZE_BASE, CHORD_FONT_SIZE_BASE_SMALL,
+        CHORD_FONT_SIZE_SUPERSCRIPT, GRID_TOP, HEADER_BAND_HEIGHT, MARGIN_X, MARGIN_Y, MAX_BARS,
+        MAX_CHORDS_PER_BAR, MAX_SECTIONS, PAGE_HEIGHT, PAGE_WIDTH,
+    };
+}
 
 /// Caller-supplied render configuration.
 ///
@@ -149,7 +156,7 @@ pub struct RenderOptions {}
 ///
 /// # Resource limits
 ///
-/// The bar count is clamped to [`MAX_BARS`] before any allocation;
+/// The bar count is clamped to 4096 before any allocation;
 /// surplus bars are silently truncated. This mirrors the input-
 /// bounds-check pattern in `chordsketch-chordpro`'s chord-diagram
 /// renderer and the `MAX_COLUMNS` clamp in the HTML renderer,

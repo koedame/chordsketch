@@ -32,7 +32,7 @@
 //! # Examples
 //!
 //! ```
-//! use chordsketch_chordpro::abc_importer::convert_abc;
+//! use chordsketch_chordpro::convert_abc;
 //!
 //! let input = "X:1\nT:Test Song\nK:Am\n\"Am\" CDEF \"G\" GABC|\nw:Hel-lo world how are you\n";
 //! let out = convert_abc(input);

@@ -276,10 +276,7 @@ pub fn validate(source: &str) -> Validation {
 /// and formatting it again changes nothing.
 #[must_use]
 pub fn format_source(source: &str) -> String {
-    chordsketch_chordpro::format_chordpro(
-        source,
-        &chordsketch_chordpro::formatter::FormatOptions::default(),
-    )
+    chordsketch_chordpro::format_chordpro(source, &chordsketch_chordpro::FormatOptions::default())
 }
 
 /// Renders a chord diagram for `chord` on `instrument` as an SVG

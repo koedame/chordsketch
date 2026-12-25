@@ -252,7 +252,7 @@ pub fn key_signature_svg(key: &str) -> String {
         vb_top = vb_top,
         w = w,
         h = h,
-        aria = chordsketch_chordpro::escape::escape_xml(&aria),
+        aria = chordsketch_chordpro::internal::escape::escape_xml(&aria),
     );
     // 5 staff lines.
     for i in 0..5 {
@@ -390,7 +390,7 @@ pub fn metronome_svg(bpm_raw: &str) -> String {
          <circle cx=\"9\" cy=\"9\" r=\"1.1\" fill=\"currentColor\"/>\
          </g></svg>",
         period,
-        chordsketch_chordpro::escape::escape_xml(&aria),
+        chordsketch_chordpro::internal::escape::escape_xml(&aria),
     );
     s
 }
@@ -408,7 +408,7 @@ pub fn time_signature_html(value: &str) -> String {
     if parts.len() != 2 {
         return format!(
             "<span class=\"music-glyph music-glyph--time\">{}</span>",
-            chordsketch_chordpro::escape::escape_xml(trimmed),
+            chordsketch_chordpro::internal::escape::escape_xml(trimmed),
         );
     }
     let num = parts[0].trim();
@@ -420,7 +420,7 @@ pub fn time_signature_html(value: &str) -> String {
     {
         return format!(
             "<span class=\"music-glyph music-glyph--time\">{}</span>",
-            chordsketch_chordpro::escape::escape_xml(trimmed),
+            chordsketch_chordpro::internal::escape::escape_xml(trimmed),
         );
     }
     let aria = format!("Time signature {num} over {den}");
@@ -431,9 +431,9 @@ pub fn time_signature_html(value: &str) -> String {
          <span class=\"music-glyph--time__bar\" aria-hidden=\"true\"></span>\
          <span class=\"music-glyph--time__den\" aria-hidden=\"true\">{den}</span>\
          </span>",
-        aria = chordsketch_chordpro::escape::escape_xml(&aria),
-        num = chordsketch_chordpro::escape::escape_xml(num),
-        den = chordsketch_chordpro::escape::escape_xml(den),
+        aria = chordsketch_chordpro::internal::escape::escape_xml(&aria),
+        num = chordsketch_chordpro::internal::escape::escape_xml(num),
+        den = chordsketch_chordpro::internal::escape::escape_xml(den),
     )
 }
 
@@ -571,7 +571,7 @@ mod tests {
     }
 
     // `tempo_marking_table` moved to
-    // `chordsketch_chordpro::typography::tests` together with
+    // `chordsketch_chordpro::internal::typography::tests` together with
     // the helper itself.
 
     #[test]

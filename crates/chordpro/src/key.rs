@@ -11,33 +11,6 @@
 //! The module enforces lenient input and canonical rendering: the common
 //! human spellings of a key all parse, and every surface prints one
 //! canonical form.
-//!
-//! # Grammar
-//!
-//! Input is **lenient** — the editor accepts the common human key spellings —
-//! but [`Key`]'s [`Display`](core::fmt::Display) is the single **canonical**
-//! form every render surface shows. A valid `{key}` value is one of:
-//!
-//! - **Tonal key**: a root note `A`–`G`, an optional accidental (`#` / `b`),
-//!   an optional quality qualifier, and an optional `/bass` note. The qualifier
-//!   tolerates a single internal space; the spelled-out words are matched
-//!   case-insensitively, but the single-letter marker is case-sensitive (the
-//!   lead-sheet convention `Cm` = minor, `CM` = major): minor ← `m` / `-` /
-//!   `mi` / `min` / `minor`; major ← *(empty)* / `M` / `maj` / `major`.
-//!   Examples: `C`, `Gm`, `G minor`, `Gminor`, `G min`, `G major`
-//!   (→ `G major`), `CM` (→ `C major`), `Cmin` (→ `C minor`), `G/B`.
-//! - **Modal key**: a root + optional accidental + one of the seven
-//!   church-mode names (`ionian`, `dorian`, `phrygian`, `lydian`,
-//!   `mixolydian`, `aeolian`, `locrian`), case-insensitive. Examples:
-//!   `C dorian`, `F# mixolydian`.
-//!
-//! Canonical [`Display`](core::fmt::Display): the quality is **spelled out** —
-//! minor → `G minor`, major → `G major`, modal → `G dorian` — with the
-//! slash-bass preserved (`G major/B`, `A minor/C`).
-//!
-//! A chord extension on a key (`G7`, `Gm7`, `Cmaj7`, `Gsus4`) is **not** a key
-//! — a key is a tonal centre, not a chord — and yields `None`, as does a value
-//! with no note-letter root. Callers render those verbatim.
 
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
 
@@ -133,7 +106,34 @@ pub fn quality_word(is_minor: bool) -> &'static str {
 /// A structurally-validated ChordPro `{key}` value.
 ///
 /// Produced only by [`parse_key`]; an instance is a guarantee that the source
-/// matched the [grammar](self#grammar).
+/// matched the [grammar](#grammar).
+///
+/// # Grammar
+///
+/// Input is **lenient** — the editor accepts the common human key spellings —
+/// but [`Key`]'s [`Display`](core::fmt::Display) is the single **canonical**
+/// form every render surface shows. A valid `{key}` value is one of:
+///
+/// - **Tonal key**: a root note `A`–`G`, an optional accidental (`#` / `b`),
+///   an optional quality qualifier, and an optional `/bass` note. The qualifier
+///   tolerates a single internal space; the spelled-out words are matched
+///   case-insensitively, but the single-letter marker is case-sensitive (the
+///   lead-sheet convention `Cm` = minor, `CM` = major): minor ← `m` / `-` /
+///   `mi` / `min` / `minor`; major ← *(empty)* / `M` / `maj` / `major`.
+///   Examples: `C`, `Gm`, `G minor`, `Gminor`, `G min`, `G major`
+///   (→ `G major`), `CM` (→ `C major`), `Cmin` (→ `C minor`), `G/B`.
+/// - **Modal key**: a root + optional accidental + one of the seven
+///   church-mode names (`ionian`, `dorian`, `phrygian`, `lydian`,
+///   `mixolydian`, `aeolian`, `locrian`), case-insensitive. Examples:
+///   `C dorian`, `F# mixolydian`.
+///
+/// Canonical [`Display`](core::fmt::Display): the quality is **spelled out** —
+/// minor → `G minor`, major → `G major`, modal → `G dorian` — with the
+/// slash-bass preserved (`G major/B`, `A minor/C`).
+///
+/// A chord extension on a key (`G7`, `Gm7`, `Cmaj7`, `Gsus4`) is **not** a key
+/// — a key is a tonal centre, not a chord — and yields `None`, as does a value
+/// with no note-letter root. Callers render those verbatim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     /// The tonic note letter.
@@ -232,7 +232,7 @@ fn take_root(
 }
 
 /// Parse a ChordPro `{key}` directive value leniently into its canonical
-/// [`Key`] (see the [module docs](self#grammar)).
+/// [`Key`] (see the [grammar](Key#grammar)).
 ///
 /// Accepts the common human key spellings (`Gm` / `G m` / `G minor` /
 /// `Gminor` / `G min`, `G` / `G major`, `C dorian`, `G/B`) and normalises

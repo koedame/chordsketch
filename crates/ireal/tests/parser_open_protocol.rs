@@ -26,7 +26,7 @@
 //! - `url.txt` — the spec's literal `irealbook://` URL.
 //! - `expected.json` — JSON snapshot of the parsed [`IrealSong`].
 
-use chordsketch_ireal::{IrealSong, ToJson, parse, serialize_open_protocol};
+use chordsketch_ireal::{IrealSong, json::ToJson, parse, serialize_open_protocol};
 use std::fs;
 use std::path::{Path, PathBuf};
 

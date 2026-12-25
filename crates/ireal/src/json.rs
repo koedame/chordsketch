@@ -31,11 +31,40 @@ use crate::ast::{
     Section, SectionLabel, StaffText, TimeSignature,
 };
 
+mod sealed {
+    /// Keeps the JSON traits implementable only inside this crate, so
+    /// methods can be added to them without a breaking change.
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for IrealSong {}
+impl sealed::Sealed for Section {}
+impl sealed::Sealed for SectionLabel {}
+impl sealed::Sealed for Bar {}
+impl sealed::Sealed for StaffText {}
+impl sealed::Sealed for BeatGrouping {}
+impl sealed::Sealed for BarLine {}
+impl sealed::Sealed for Ending {}
+impl sealed::Sealed for BarChord {}
+impl sealed::Sealed for BarChordKind {}
+impl sealed::Sealed for ChordSize {}
+impl sealed::Sealed for BeatPosition {}
+impl sealed::Sealed for Chord {}
+impl sealed::Sealed for ChordRoot {}
+impl sealed::Sealed for Accidental {}
+impl sealed::Sealed for ChordQuality {}
+impl sealed::Sealed for KeySignature {}
+impl sealed::Sealed for KeyMode {}
+impl sealed::Sealed for TimeSignature {}
+impl sealed::Sealed for MusicalSymbol {}
+
 /// Anything that knows how to write itself as JSON into a `String`
 /// buffer. Implementors append; the caller decides what the buffer
 /// is for (a `String::new()` for one-off serialisation, a shared
 /// buffer for a multi-song collection).
-pub trait ToJson {
+///
+/// This trait is sealed: only the AST types of this crate implement it.
+pub trait ToJson: sealed::Sealed {
     /// Append this value's JSON form to `out`. The format is
     /// documented at the module level.
     fn to_json(&self, out: &mut String);
@@ -1190,7 +1219,9 @@ impl<'a> Parser<'a> {
 /// [`parse_json`], but every required field is read by name, so reordering
 /// only matters for the byte-stable property of the serialiser, not for
 /// `from_json` itself.
-pub trait FromJson: Sized {
+///
+/// This trait is sealed: only the AST types of this crate implement it.
+pub trait FromJson: Sized + sealed::Sealed {
     /// Reads a JSON string produced by [`ToJson::to_json_string`] and
     /// returns the corresponding AST node.
     ///

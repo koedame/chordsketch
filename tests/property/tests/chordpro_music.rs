@@ -7,10 +7,8 @@ mod common;
 
 use chords::chord_name;
 use chordsketch_chordpro::ast::{Line, Song};
-use chordsketch_chordpro::chord_diagram::{canonical_chord_name, normalise_keyboard_keys};
-use chordsketch_chordpro::grid::tokenize_grid_line;
 use chordsketch_chordpro::inline_markup::{parse_inline_markup, spans_to_plain_text};
-use chordsketch_chordpro::rrjson::{Value, parse_rrjson};
+use chordsketch_chordpro::internal::grid::tokenize_grid_line;
 use chordsketch_chordpro::transpose::{
     canonical_key_spelling_for_mode, canonical_transposed_key, combine_transpose,
     effective_transpose, transpose_chord, transpose_chord_with_style,
@@ -19,6 +17,10 @@ use chordsketch_chordpro::{
     Accidental, Note, convert_abc, convert_plain_text, parse_chord, parse_key, parse_lenient,
     song_to_chordpro,
 };
+use chordsketch_chordpro::{
+    chord_diagram::canonical_chord_name, internal::chord_diagram::normalise_keyboard_keys,
+};
+use chordsketch_chordpro::{internal::rrjson::parse_rrjson, rrjson::Value};
 use common::chordpro_text;
 use proptest::prelude::*;
 

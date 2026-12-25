@@ -16,7 +16,7 @@
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::escape::escape_xml;
+/// use chordsketch_chordpro::internal::escape::escape_xml;
 ///
 /// assert_eq!(escape_xml("A&B"), "A&amp;B");
 /// assert_eq!(escape_xml("it's"), "it&apos;s");

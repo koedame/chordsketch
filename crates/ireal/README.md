@@ -36,10 +36,7 @@ cargo add chordsketch-ireal
 ## Quick start
 
 ```rust
-use chordsketch_ireal::{
-    Chord, ChordQuality, ChordRoot, FromJson, IrealSong, Section,
-    SectionLabel, ToJson,
-};
+use chordsketch_ireal::{Chord, ChordQuality, ChordRoot, IrealSong, Section, SectionLabel, json::{FromJson, ToJson}};
 
 let mut song = IrealSong::new();
 song.title = "Sample Chart".to_string();
@@ -65,9 +62,9 @@ assert_eq!(parsed, song);
 | `Chord`, `ChordRoot`, `ChordQuality`, `Accidental` | structs + enums | Root, quality (12 named + `Custom`), optional bass note, accidental. |
 | `KeySignature`, `KeyMode`, `TimeSignature` | structs + enum | Key (C major default) and time signature (4/4 default). |
 | `MusicalSymbol`, `JumpTarget` | enum + 4-variant enum (`Unspecified`, `AlCoda`, `AlFine`, `AlEnding(NonZeroU8)`) | Bar-attached navigation symbols. `DaCapo` / `DalSegno` carry a `JumpTarget` so the eleven player-recognised `D.C. al ...` / `D.S. al ...` phrases ([#2427](https://github.com/koedame/chordsketch/issues/2427)) survive the round trip with their destination intact. |
-| `ToJson` | `fn to_json(&self, &mut String)` and `fn to_json_string(&self) -> String` | Hand-rolled, byte-stable, compact JSON. |
-| `FromJson` | `fn from_json_str(&str) -> Result<Self, JsonError>` and `fn from_json_value(&JsonValue) -> Result<Self, JsonError>` | Round-trip-only deserializer; accepts only the subset `ToJson` emits. |
-| `parse_json` | `fn parse_json(&str) -> Result<JsonValue, JsonError>` | Free function for the underlying JSON value tree. |
+| `json::ToJson` (sealed) | `fn to_json(&self, &mut String)` and `fn to_json_string(&self) -> String` | Hand-rolled, byte-stable, compact JSON. |
+| `json::FromJson` (sealed) | `fn from_json_str(&str) -> Result<Self, JsonError>` and `fn from_json_value(&JsonValue) -> Result<Self, JsonError>` | Round-trip-only deserializer; accepts only the subset `ToJson` emits. |
+| `json::parse_json` | `fn parse_json(&str) -> Result<JsonValue, JsonError>` | Free function for the underlying JSON value tree. |
 | `parse` / `parse_collection` | `fn parse(url: &str) -> Result<IrealSong, ParseError>` and `fn parse_collection(url: &str) -> Result<(Vec<IrealSong>, Option<String>), ParseError>` | `irealb://` / `irealbook://` URL parser. |
 | `ParseError` | enum, `Debug + Display + Error` | Error variants from the URL parser. |
 | `irealb_serialize` / `irealbook_serialize` | `fn irealb_serialize(song: &IrealSong) -> String` and `fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String` | Inverse of `parse` / `parse_collection` — produces the iReal Pro app's `MUSIC_PREFIX` + `obfusc50` export form. AST-level round trip; URL bytes need not match the original. |

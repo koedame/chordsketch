@@ -209,7 +209,7 @@ fn grid_aligns_to_right_margin() {
     // the row is full — partial rows end at the last bar's right
     // barline (intentional in the engraved chart; trailing empties
     // are no longer drawn).
-    use chordsketch_render_ireal::{BARS_PER_ROW, MARGIN_X, PAGE_WIDTH};
+    use chordsketch_render_ireal::internal::{BARS_PER_ROW, MARGIN_X, PAGE_WIDTH};
     let mut song = IrealSong::new();
     let bars = (0..BARS_PER_ROW).map(|_| Bar::new()).collect();
     song.sections.push(Section {
@@ -262,7 +262,7 @@ fn render_clamps_bar_count_to_max_bars() {
     // an unbounded number of barlines; surplus bars are silently
     // truncated. This keeps the renderer's memory cost bounded
     // and the y-coordinate arithmetic safe.
-    use chordsketch_render_ireal::{BARS_PER_ROW, MAX_BARS};
+    use chordsketch_render_ireal::internal::{BARS_PER_ROW, MAX_BARS};
     let mut song = IrealSong::new();
     let bar_count = MAX_BARS + 100;
     let mut bars = Vec::with_capacity(bar_count);
@@ -514,7 +514,7 @@ fn excess_chords_per_bar_render_at_most_max_chords_per_bar_root_spans() {
     // produce exactly `MAX_CHORDS_PER_BAR` chord-root spans —
     // surplus chords are truncated to keep the renderer's
     // allocation bounded.
-    use chordsketch_render_ireal::MAX_CHORDS_PER_BAR;
+    use chordsketch_render_ireal::internal::MAX_CHORDS_PER_BAR;
     let mut chords = Vec::with_capacity(MAX_CHORDS_PER_BAR + 100);
     for _ in 0..(MAX_CHORDS_PER_BAR + 100) {
         chords.push(BarChord {

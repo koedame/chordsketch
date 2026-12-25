@@ -11,7 +11,7 @@
 //! contract: **never silently lose data**.
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line, LyricsLine, Song};
-use chordsketch_chordpro::chord::find_bass_slash;
+use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord as IrealChord,
     ChordQuality, ChordRoot, ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
@@ -23,8 +23,7 @@ use crate::{ConversionError, ConversionOutput};
 
 /// Converts a ChordPro [`Song`] to an [`IrealSong`].
 ///
-/// Pure function — the [`crate::ireal::ChordProToIreal`] marker
-/// struct delegates to this. Returns
+/// Pure function behind [`crate::chordpro_to_ireal`]. Returns
 /// [`ConversionOutput::warnings`] populated with one entry per
 /// dropped or approximated item; the main `output` is the
 /// best-effort iReal AST.

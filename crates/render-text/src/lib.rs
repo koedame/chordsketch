@@ -5,19 +5,22 @@
 
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::render_result::{
-    RenderResult, push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
-    validate_multiple_capo, validate_strict_key,
-};
-use chordsketch_chordpro::resolve_diagrams_instrument;
-use chordsketch_chordpro::song_walk::{
+use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
 };
+use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
-use chordsketch_chordpro::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::{
+    RenderResult,
+    internal::render_result::{
+        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        validate_multiple_capo, validate_strict_key,
+    },
+};
 use unicode_width::UnicodeWidthStr;
 
 /// Maximum number of warnings the renderer will accumulate for a single
@@ -25,7 +28,7 @@ use unicode_width::UnicodeWidthStr;
 /// `chordsketch-chordpro::render_result` so existing downstream callers can
 /// keep importing `chordsketch_render_text::MAX_WARNINGS` unchanged
 /// (issue #1874).
-pub use chordsketch_chordpro::render_result::MAX_WARNINGS;
+pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 
 /// Render a [`Song`] AST to plain text.
 ///
@@ -344,7 +347,7 @@ fn render_song_impl(
             }
         } else {
             let frets_shown = _config.get_path("diagrams.frets").as_f64().map_or(
-                chordsketch_chordpro::chord_diagram::DEFAULT_FRETS_SHOWN,
+                chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
                 |n| (n as usize).max(1),
             );
             let defines = song.fretted_defines();
@@ -635,7 +638,7 @@ fn render_directive(
             // never belong in rendered output — text output is not
             // executed, but embedding such strings would mislead any
             // tool or human that copies them downstream.
-            if !chordsketch_chordpro::image_path::is_safe_image_src(&attrs.src) {
+            if !chordsketch_chordpro::internal::image_path::is_safe_image_src(&attrs.src) {
                 push_warning(
                     warnings,
                     format!(
@@ -1720,7 +1723,7 @@ Second chorus
         let recall_count = output.matches("[Chorus]\nChorus").count() - 1; // subtract original
         assert_eq!(
             recall_count,
-            chordsketch_chordpro::song_walk::MAX_CHORUS_RECALLS,
+            chordsketch_chordpro::internal::song_walk::MAX_CHORUS_RECALLS,
             "should stop at MAX_CHORUS_RECALLS"
         );
     }

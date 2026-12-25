@@ -4,7 +4,7 @@
 //! classifies directives, populates metadata, and handles short aliases.
 
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
-use chordsketch_chordpro::parser::parse;
+use chordsketch_chordpro::parse;
 
 /// Reads a fixture file relative to the fixtures directory.
 fn fixture(name: &str) -> String {

@@ -10,8 +10,10 @@
 //! innermost open delimiter and determines whether the cursor sits on a chord
 //! name or a directive name.
 
-use chordsketch_chordpro::chord_diagram::{DEFAULT_FRETS_SHOWN, render_ascii};
-use chordsketch_chordpro::voicings::lookup_diagram;
+use chordsketch_chordpro::lookup_diagram;
+use chordsketch_chordpro::{
+    chord_diagram::render_ascii, internal::chord_diagram::DEFAULT_FRETS_SHOWN,
+};
 
 // ---------------------------------------------------------------------------
 // Hover context detection
