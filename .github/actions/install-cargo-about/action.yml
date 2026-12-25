@@ -16,7 +16,7 @@ runs:
       # `.github/dependabot.yml`). install-action can only download the
       # `cargo-about` releases baked into the pinned commit's manifest, so
       # when bumping the version below, check that this commit ships it.
-      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
       with:
         # To move to another release: change the version here, run
         # `python3 scripts/third-party-licenses.py --install` with that
