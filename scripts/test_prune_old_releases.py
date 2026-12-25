@@ -29,11 +29,12 @@ LIBRARY = ["v0.1.0", "v0.2.2", "v0.8.0", "v0.9.0", "v0.10.0"]
 DESKTOP = ["desktop-v0.3.0", "desktop-v0.8.0", "desktop-v0.9.0"]
 
 
+CAUGHT_UP = "caught up"
 WINGET_API = ["api", "repos/microsoft/winget-pkgs/contents/manifests/k/koedame/chordsketch"]
 
 
 class FakeGh:
-    def __init__(self, tags, fail_on=(), winget=None, winget_error=False):
+    def __init__(self, tags, fail_on=(), winget=CAUGHT_UP, winget_error=False):
         self.tags = tags
         self.fail_on = set(fail_on)
         self.winget = winget
@@ -48,7 +49,10 @@ class FakeGh:
                 raise subprocess.CalledProcessError(1, "gh", stderr="gh: Bad Gateway (HTTP 502)")
             if self.winget is None:
                 raise subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)")
-            return json.dumps([{"name": v, "type": "dir"} for v in self.winget])
+            versions = self.winget
+            if versions == CAUGHT_UP:
+                versions = [t[1:] for t in self.tags if t.startswith("v")]
+            return json.dumps([{"name": v, "type": "dir"} for v in versions])
         if args[:2] == ["release", "list"]:
             return json.dumps([{"tagName": t} for t in self.tags])
         if args[:2] == ["release", "delete"]:
@@ -60,8 +64,8 @@ class FakeGh:
 
 
 class FakeChocolatey:
-    def __init__(self, published=(), pending=(), error=False):
-        self.published = set(published)
+    def __init__(self, published=CAUGHT_UP, pending=(), error=False):
+        self.published = published
         self.pending = set(pending)
         self.error = error
         self.urls = []
@@ -70,8 +74,9 @@ class FakeChocolatey:
         self.urls.append(url)
         if self.error:
             raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
-        for version in self.published:
-            if f"Version='{version}'" in url:
+        asked = url.split("Version='")[1].split("'")[0]
+        for version in [asked] if self.published == CAUGHT_UP else self.published:
+            if version == asked:
                 return "<entry><d:Published m:type='Edm.DateTime'>2026-12-01T00:00:00</d:Published></entry>"
         for version in self.pending:
             if f"Version='{version}'" in url:
@@ -213,16 +218,21 @@ class StillDistributedTest(unittest.TestCase):
         run(["--tag", "v0.11.0"], gh)
         self.assertEqual(sorted(gh.deleted), ["v0.2.0", "v0.9.0"])
 
-    def test_when_winget_serves_a_version_whose_release_is_already_gone_nothing_extra_is_kept(self):
+    def test_when_winget_serves_a_version_older_than_every_release_all_of_them_are_kept(self):
         gh = FakeGh(["v0.10.0", "v0.11.0"], winget=["0.8.0"])
         run(["--tag", "v0.11.0"], gh)
-        self.assertEqual(gh.deleted, ["v0.10.0"])
+        self.assertEqual(gh.deleted, [])
 
-    def test_when_winget_has_no_directory_for_the_package_it_serves_nothing(self):
+    def test_when_winget_skipped_a_release_that_release_is_kept_until_winget_moves_past_it(self):
+        gh = FakeGh(["v0.8.0", *NEXT], winget=["0.8.0", "0.9.0"])
+        run(["--tag", "v0.11.0"], gh)
+        self.assertEqual(gh.deleted, ["v0.8.0"])
+
+    def test_when_winget_serves_no_version_yet_every_release_is_kept(self):
         gh = FakeGh(NEXT, winget=None)
         code, _, _ = run(["--tag", "v0.11.0"], gh)
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(gh.deleted), ["v0.10.0", "v0.9.0"])
+        self.assertEqual(gh.deleted, [])
 
     def test_when_winget_cannot_be_asked_nothing_is_deleted_and_it_fails(self):
         gh = FakeGh(NEXT, winget_error=True)
@@ -251,11 +261,17 @@ class StillDistributedTest(unittest.TestCase):
         run(["--tag", "v0.11.0"], gh, choco)
         self.assertEqual(sorted(gh.deleted), ["v0.10.0", "v0.9.0"])
 
-    def test_when_chocolatey_is_stuck_for_two_releases_the_newest_published_one_is_kept(self):
-        gh = FakeGh(NEXT, winget=["0.11.0"])
-        choco = FakeChocolatey(published=["0.9.0"], pending=["0.10.0", "0.11.0"])
+    def test_when_two_versions_wait_for_chocolatey_the_older_waiting_one_is_kept_too(self):
+        gh = FakeGh(["v0.8.0", *NEXT], winget=["0.11.0"])
+        choco = FakeChocolatey(published=["0.8.0", "0.9.0"], pending=["0.10.0", "0.11.0"])
         run(["--tag", "v0.11.0"], gh, choco)
-        self.assertEqual(gh.deleted, ["v0.10.0"])
+        self.assertEqual(gh.deleted, ["v0.8.0"])
+
+    def test_when_every_existing_release_waits_for_chocolatey_none_is_deleted(self):
+        gh = FakeGh(["v0.10.0", "v0.11.0"], winget=["0.11.0"])
+        choco = FakeChocolatey(published=[], pending=["0.10.0", "0.11.0"])
+        run(["--tag", "v0.11.0"], gh, choco)
+        self.assertEqual(gh.deleted, [])
 
     def test_when_winget_and_chocolatey_serve_different_releases_both_are_kept(self):
         gh = FakeGh(["v0.8.0", "v0.9.0", "v0.10.0", "v0.11.0"], winget=["0.10.0"])
