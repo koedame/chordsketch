@@ -8,7 +8,7 @@
 #                    (the layout `actions/download-artifact` gives ruby.yml's
 #                    build artifacts)
 #
-# Run by ruby.yml's `publish` job and by publishable.yml, so the gem a pull
+# Run by ruby.yml's `build-gem` job and by publishable.yml, so the gem a pull
 # request checks is laid out the way the released gem is.
 
 set -euo pipefail

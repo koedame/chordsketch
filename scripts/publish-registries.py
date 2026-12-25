@@ -19,21 +19,25 @@ Subcommands:
           package.
   crates  Run the pull-request publish checks (`scripts/_publish_checks.py`)
           over the pending crates, including one `cargo publish --dry-run`
-          over all of them, so the real publish that follows is not the
-          first build and fits in the 30 minutes its token lives.
+          over all of them. This builds them, so it runs in a job with no
+          OIDC token; the job that holds the token uploads with
+          `--no-verify`.
   npm-check
           Build, pack and check every pending npm package — the napi
           resolver and platform packages from the tarballs on the tag's
           GitHub Release, after verifying that `napi.yml` built them. This
           installs and runs the packed code, so it runs in a job with no
           OIDC token, and leaves the checked tarballs in `--out`.
-  npm     In the job that holds the OIDC token, run none of that code: with
-          `--mode check`, exchange the token for every package the release
-          publishes (`--all-packages`), published or not, which fails for a
-          package whose trusted publisher does not name this workflow and
-          environment; with `--mode publish`, publish the tarballs
-          `npm-check` left (verifying the napi ones again) and wait until
-          the registry serves them.
+  npm     In the job that holds the OIDC token, run none of that code. Each
+          tarball `npm-check` left must hold one manifest, whose name,
+          version and `publishConfig` are those of the package it is staged
+          as: npm publishes what the manifest says, not the file name. With
+          `--mode check`, also exchange the token for every package the
+          release publishes (`--all-packages`), published or not, which fails
+          for a package whose trusted publisher does not name this workflow
+          and environment; with `--mode publish`, publish those tarballs
+          (verifying the napi ones again) and wait until the registry serves
+          them.
 
 Only pending packages are built and dry-run: npm 11's `publish --dry-run`
 refuses a version that is already published.
@@ -49,13 +53,16 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NoReturn
@@ -76,6 +83,13 @@ STAGED_LIST = "staged.txt"
 USER_AGENT = "chordsketch-publish-registries (+https://github.com/koedame/chordsketch)"
 HTTP_TIMEOUT = 30
 NPM_REGISTRY = "https://registry.npmjs.org"
+NPM_MANIFEST_SCRIPT = """
+const { createRequire } = require("node:module");
+const pacote = createRequire(process.argv[1])("pacote");
+pacote.manifest("file:" + process.argv[2], { fullMetadata: true, fullReadJson: true }).then((m) => {
+  process.stdout.write(JSON.stringify({ name: m.name, version: m.version, publishConfig: m.publishConfig ?? null }));
+});
+"""
 
 # `cargo publish` with several `-p` flags verifies every package against a
 # local overlay registry before uploading any, then uploads in dependency
@@ -114,9 +128,13 @@ def crate_versions(tree: Path) -> dict[str, str]:
     return versions
 
 
-def npm_version(tree: Path, package: str) -> str:
+def npm_manifest_in_repo(tree: Path, package: str) -> dict:
     directory = tree / checks.NPM_PACKAGES[package].directory
-    return json.loads((directory / "package.json").read_text())["version"]
+    return json.loads((directory / "package.json").read_text())
+
+
+def npm_version(tree: Path, package: str) -> str:
+    return npm_manifest_in_repo(tree, package)["version"]
 
 
 def npm_publish_order(packages: list[str]) -> list[str]:
@@ -458,14 +476,84 @@ def staged_problems(packages: list[str], out: Path) -> list[str]:
     return [f"{name} was not checked and staged by npm-check" for name in wanted if name not in listed or not (out / name).is_file()]
 
 
+def tarball_layout_problems(file: Path) -> list[str]:
+    """Entries of `file` that `npm pack` does not write.
+
+    It writes regular files under `package/`, each path once. A second entry
+    that unpacks to the same place would leave which `package.json` counts to
+    whoever reads the tarball. `ignore_zeros` reads on past an end-of-archive
+    block, as npm does.
+    """
+    try:
+        with tarfile.open(file, "r:gz", ignore_zeros=True) as archive:
+            members = archive.getmembers()
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as exc:
+        return [f"{file.name} cannot be read as a gzipped tar: {exc}"]
+    problems = []
+    seen = set()
+    for member in members:
+        parts = member.name.split("/")
+        if not (member.isfile() or member.isdir()) or parts[0] != "package" or {"", ".", ".."} & set(parts):
+            problems.append(f"{file.name} holds an entry npm pack does not write: {member.name!r}")
+        elif member.name.casefold() in seen:
+            problems.append(f"{file.name} holds {member.name!r} more than once")
+        seen.add(member.name.casefold())
+    if "package/package.json" not in seen:
+        problems.append(f"{file.name} has no package/package.json")
+    return problems
+
+
+def manifest_problems(package: str, file: Path) -> list[str]:
+    """How what `npm publish` would upload from `file` differs from `package`.
+
+    The manifest is read by the pacote npm bundles, with the options
+    `npm publish` passes it, so this sees what the upload would.
+    """
+    layout = tarball_layout_problems(file)
+    if layout:
+        return layout
+    npm = shutil.which("npm")
+    if npm is None:
+        fail("npm is not on PATH")
+    read = subprocess.run(
+        ["node", "-e", NPM_MANIFEST_SCRIPT, os.path.realpath(npm), str(file.resolve())],
+        capture_output=True,
+        text=True,
+    )
+    if read.returncode != 0 or not read.stdout:
+        return [f"npm cannot read the manifest of {file.name}\n{read.stderr.strip()}"]
+    staged = json.loads(read.stdout)
+    repo = npm_manifest_in_repo(REPO_ROOT, package)
+    expected = {"name": package, "version": repo["version"], "publishConfig": repo.get("publishConfig")}
+    return [
+        f"{file.name}: {key} in its package.json is {staged.get(key)!r}, expected {value!r}; it is not published"
+        for key, value in expected.items()
+        if staged.get(key) != value
+    ]
+
+
+def staged_manifest_problems(packages: list[str], out: Path) -> list[str]:
+    """`manifest_problems` of every package that has a tarball in `out`."""
+    problems = []
+    for package in packages:
+        file = out / checks.npm_tarball_name(package, npm_version(REPO_ROOT, package))
+        if file.is_file():
+            problems += manifest_problems(package, file)
+    return problems
+
+
 def cmd_npm(args: argparse.Namespace) -> int:
     """Exchange tokens or publish. Runs none of the packages' code."""
     packages = npm_publish_order(json.loads(args.packages))
     if args.mode == "check":
+        problems = staged_manifest_problems(packages, args.out)
         print("\n==> trusted publisher of every package", flush=True)
         id_token = github_id_token("npm:registry.npmjs.org")
-        return report([problem for p in json.loads(args.all_packages) if (problem := npm_exchange_problem(p, id_token))])
+        problems += [problem for p in json.loads(args.all_packages) if (problem := npm_exchange_problem(p, id_token))]
+        return report(problems)
     problems = staged_problems(packages, args.out)
+    if not problems:
+        problems = staged_manifest_problems(packages, args.out)
     if not problems:
         # The artifact crossed a job boundary; what npm receives is still
         # what napi.yml built.

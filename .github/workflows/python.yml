@@ -289,9 +289,74 @@ jobs:
       - name: Run smoke test
         run: python scripts/smoke-test-python.py
 
+  # The digests of what this run built, taken before any job installs
+  # something to check it. The later jobs accept only these files.
+  record-dists:
+    name: Record the distributions
+    needs: [build-sdist, build-wheels-ubuntu, build-wheels-macos, build-wheels-windows]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    outputs:
+      digests: ${{ steps.record.outputs.digests }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+
+      - name: Record the digests
+        id: record
+        shell: bash
+        working-directory: dist
+        env:
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          digests=$(sha256sum -- *)
+          printf 'digests<<END_OF_DIGESTS\n%s\nEND_OF_DIGESTS\n' "$digests" >> "$GITHUB_OUTPUT"
+
+  # Installs twine and the built wheel, so it holds no OIDC token and no
+  # environment.
+  check-dists:
+    name: Check the distributions
+    needs: [record-dists]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+
+      - name: Require the recorded distributions
+        shell: bash
+        working-directory: dist
+        env:
+          DIGESTS: ${{ needs.record-dists.outputs.digests }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGESTS") <(sha256sum -- *)
+
+      # The check publishable.yml runs before every merge, now against every
+      # wheel the release built.
+      - name: Check the distributions
+        shell: bash
+        run: python3 scripts/check-publishable.py python --dist dist
+
   publish:
     name: Publish to PyPI
-    # Wait for all per-OS builds and tests; publish only on release tags.
+    # Wait for all per-OS builds, tests and checks; publish only on release
+    # tags.
     needs:
       [
         build-sdist,
@@ -301,6 +366,8 @@ jobs:
         test-ubuntu,
         test-macos,
         test-windows,
+        record-dists,
+        check-dists,
       ]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
@@ -398,14 +465,24 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Check the distributions before uploading
-        # The check publishable.yml runs before every merge, now against
-        # every wheel the release built.
+      # The distributions were checked in `check-dists`. This job installs
+      # nothing to check them again: it uploads them only if they are the
+      # files recorded before that check ran.
+      - name: Require the recorded distributions
         if: steps.oidc.outputs.available == 'true'
-        run: python3 scripts/check-publishable.py python --dist dist
+        shell: bash
+        working-directory: dist
+        env:
+          DIGESTS: ${{ needs.record-dists.outputs.digests }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGESTS") <(sha256sum -- *)
 
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         if: steps.oidc.outputs.available == 'true'
         with:
           command: upload
+          # The uploader runs in the job that holds the token.
+          maturin-version: v1.16.0
           args: --non-interactive --skip-existing dist/*
