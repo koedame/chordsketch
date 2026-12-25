@@ -84,6 +84,9 @@ Breaking changes are named in the [CHANGELOG](CHANGELOG.md), and larger
 ones get a guide under [`docs/migration/`](docs/migration/). Pin an exact
 version if you depend on this crate today.
 
+What the `1.0.0` compatibility promise will cover, and what is still open, is
+written down in [`docs/compatibility.md`](docs/compatibility.md).
+
 ## Try it Online
 
 The [Playground](https://koedame.github.io/chordsketch/) runs the engine
