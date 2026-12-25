@@ -184,10 +184,11 @@ fn populate_extras_from_directives(
             } else if d.kind == DirectiveKind::Transpose
                 && matches!(d.value.as_deref(), None | Some(""))
             {
-                // A value-less `{transpose}` cancels the latest value, so the
-                // stored transpose follows the stack back.
                 transposed.pop();
-                ireal.transpose = transposed.semitones().clamp(-11, 11) as i8;
+                let outer = transposed.semitones();
+                if outer != 0 {
+                    ireal.transpose = outer.clamp(-11, 11) as i8;
+                }
             }
         }
     }
@@ -814,6 +815,29 @@ mod tests {
             ),
             "out-of-range transpose must warn"
         );
+    }
+
+    fn stored_transpose(values: &[Option<&str>]) -> i8 {
+        let mut song = song_with_metadata("T", None, None, None, None);
+        for value in values {
+            song.lines.push(Line::Directive(match value {
+                Some(value) => Directive::with_value("transpose", *value),
+                None => Directive::name_only("transpose"),
+            }));
+        }
+        convert(&song).unwrap().output.transpose
+    }
+
+    #[test]
+    fn transpose_closed_by_a_value_less_directive_is_kept() {
+        assert_eq!(stored_transpose(&[Some("2"), None]), 2);
+        assert_eq!(stored_transpose(&[Some("2"), Some("")]), 2);
+    }
+
+    #[test]
+    fn value_less_transpose_returns_to_the_outer_transposition() {
+        assert_eq!(stored_transpose(&[Some("2"), Some("3")]), 5);
+        assert_eq!(stored_transpose(&[Some("2"), Some("3"), None]), 2);
     }
 
     #[test]
