@@ -21,13 +21,15 @@ Selection, given the tag that was just published (`--tag`):
 * A release older than `--tag` is deleted. When `--tag` is itself a
   prerelease (`-rc.1`), only older prereleases go: publishing a
   prerelease never removes the newest stable release.
-* A library / CLI release that a package channel still serves is kept even
-  though it is older. winget and Chocolatey install from the release's zip,
-  and both lag the release (a winget-pkgs PR waits for review, a Chocolatey
-  version waits 28-54 days for moderation), so deleting the previous
-  release at publication would turn `winget install` / `choco install`
-  into a 404 until the channel catches up. The kept release is deleted by
-  a later run, once the channel serves a newer version. If a channel
+* A library / CLI release is kept while a package channel serves it or an
+  older one. winget and Chocolatey install from the release's zip, and
+  both lag the release (a winget-pkgs PR waits for review, a Chocolatey
+  version waits for moderation), so deleting the previous release at
+  publication would turn `winget install` / `choco install` into a 404
+  until the channel catches up. A release newer than the served one is
+  kept too: its version may be waiting for review, and the channel starts
+  serving it the moment it is approved. The kept releases are deleted by
+  a later run, once the channel serves the newest version. If a channel
   cannot be asked, nothing is deleted and the run fails: a deletion
   cannot be undone.
 
@@ -172,16 +174,27 @@ def still_distributed(
     stale: list[str], current: str, gh: Runner, fetch: Fetcher
 ) -> dict[str, str]:
     kept: dict[str, str] = {}
-    if not stale or parse_tag(current) is None or parse_tag(current)[0] != "":
+    parsed_current = parse_tag(current)
+    if not stale or parsed_current is None or parsed_current[0] != "":
         return kept
-    winget = winget_latest(gh)
-    if winget in stale:
-        kept[winget] = "winget"
+    served = {"winget": winget_latest(gh)}
     if not is_prerelease(current):
-        choco = chocolatey_latest(fetch, [current, *library_tags(stale)])
-        if choco in stale:
-            kept.setdefault(choco, "Chocolatey")
+        served["Chocolatey"] = chocolatey_latest(fetch, [current, *library_tags(stale)])
+    for channel, tag in served.items():
+        for candidate in installable_later(stale, current, tag):
+            kept.setdefault(candidate, channel)
     return kept
+
+
+def installable_later(stale: list[str], current: str, served: Optional[str]) -> list[str]:
+    """Return the stale releases a channel serves now or may still start serving."""
+    stable = library_tags(stale)
+    if served is None:
+        return stable
+    served_key = parse_tag(served)[1]
+    if served_key >= parse_tag(current)[1]:
+        return []
+    return [tag for tag in stable if parse_tag(tag)[1] >= served_key]
 
 
 def _gh(args: list[str]) -> str:
@@ -246,7 +259,7 @@ def main(argv: Optional[list[str]] = None, gh: Runner = _gh, fetch: Fetcher = _f
     for tag in stale:
         if tag in kept:
             verb = "would keep" if args.dry_run else "keeping"
-            print(f"{verb} release {tag}: {kept[tag]} still serves it")
+            print(f"{verb} release {tag}: {kept[tag]} has not moved past it")
     stale = [tag for tag in stale if tag not in kept]
     if not stale:
         print(f"No release older than {current} to delete.")

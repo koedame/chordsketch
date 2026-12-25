@@ -13,9 +13,10 @@ name: Prune old releases
 # release stays until the channel is repaired and this workflow is
 # re-dispatched.
 #
-# A release that winget or Chocolatey still serves is kept (both install
-# from the release's zip, and both lag the release by days to weeks). The
-# daily schedule below deletes it once the channel serves a newer version.
+# A release is kept until winget and Chocolatey serve a newer version (both
+# install from the release's zip, and a version waiting for review starts
+# being served the moment it is approved). The daily schedule below deletes
+# it once both have moved past it.
 on:
   schedule:
     - cron: "23 3 * * *"
