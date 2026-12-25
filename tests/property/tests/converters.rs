@@ -7,7 +7,7 @@ mod common;
 
 use chords::chord_name;
 use chordsketch_chordpro::{parse_lenient, parse_multi_lenient};
-use chordsketch_convert_musicxml::{MAX_INPUT_BYTES, from_musicxml, to_musicxml};
+use chordsketch_convert::musicxml::{MAX_INPUT_BYTES, from_musicxml, to_musicxml};
 use common::chordpro_text;
 use proptest::prelude::*;
 

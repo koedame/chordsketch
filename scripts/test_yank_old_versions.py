@@ -150,6 +150,34 @@ class BuildPlanTest(unittest.TestCase):
         self.assertTrue(any("unsupported requirement" in n for n in notes))
 
 
+class RetiredPlanTest(unittest.TestCase):
+    RETIRED = {"old": "new"}
+
+    def plan(self, successor_versions, old_versions, current="0.12.0"):
+        table = {"new": Package("new", successor_versions, {})}
+        return yank.build_retired_plan(self.RETIRED, current, info_from(table), lambda name: old_versions)
+
+    def test_when_the_successor_is_served_every_older_unyanked_version_is_planned(self):
+        plan, notes = self.plan({"0.12.0": False}, {"0.11.0": False, "0.10.0": False, "0.9.0": True})
+        self.assertEqual(plan, [("old", "0.10.0"), ("old", "0.11.0")])
+        self.assertEqual(notes, [])
+
+    def test_when_the_successor_is_not_served_the_retired_crate_is_left_alone(self):
+        plan, notes = self.plan({"0.11.0": False}, {"0.11.0": False})
+        self.assertEqual(plan, [])
+        self.assertTrue(notes[0].startswith("old: the registry does not serve new 0.12.0"))
+
+    def test_when_an_earlier_release_is_run_again_the_retired_version_of_that_release_is_kept(self):
+        plan, _ = self.plan({"0.11.0": False}, {"0.11.0": False, "0.10.0": False}, current="0.11.0")
+        self.assertEqual(plan, [("old", "0.10.0")])
+
+    def test_when_a_crate_is_retired_it_is_not_published_but_its_successor_is(self):
+        names = yank.release_packages("crates-io")
+        for retired, successor in yank.RETIRED_CRATES.items():
+            self.assertNotIn(retired, names)
+            self.assertIn(successor, names)
+
+
 def result(code, out=""):
     return subprocess.CompletedProcess([], code, stdout=out, stderr="")
 

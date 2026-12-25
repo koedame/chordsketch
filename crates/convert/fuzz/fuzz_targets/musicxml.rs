@@ -1,6 +1,6 @@
 #![no_main]
 
-use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

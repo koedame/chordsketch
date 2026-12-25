@@ -541,8 +541,7 @@ reference and additional examples.
 | [`chordsketch-render-pdf`](crates/render-pdf) | ChordPro PDF renderer |
 | [`chordsketch-ireal`](crates/ireal) | iReal Pro AST and `irealb://` URL parser / serializer (zero external dependencies) |
 | [`chordsketch-render-ireal`](crates/render-ireal) | iReal Pro chart renderer (SVG / PNG / PDF) |
-| [`chordsketch-convert`](crates/convert) | Bidirectional ChordPro ↔ iReal Pro converter |
-| [`chordsketch-convert-musicxml`](crates/convert-musicxml) | MusicXML ↔ ChordPro bidirectional converter |
+| [`chordsketch-convert`](crates/convert) | Converters between ChordPro, iReal Pro and MusicXML |
 | [`chordsketch-wasm`](crates/wasm) | WebAssembly bindings via wasm-bindgen |
 | [`chordsketch-ffi`](crates/ffi) | UniFFI bindings for Python, Ruby, Swift, and Kotlin |
 | [`chordsketch-napi`](crates/napi) | Native Node.js addon via napi-rs |

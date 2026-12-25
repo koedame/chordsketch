@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   modules are not public API. The bindings and the CLI behave as before. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
+- **Breaking: the MusicXML converter moved into `chordsketch-convert`.** The
+  `chordsketch-convert-musicxml` crate is no longer published; use
+  `chordsketch_convert::musicxml` for `from_musicxml`, `to_musicxml`,
+  `ImportError` and `MAX_INPUT_BYTES`. The functions behave as before, and the
+  `chordsketch` command is unchanged. See
+  [the migration guide](docs/migration/v0.12.md).
+- **Breaking: `ConversionError::NotImplemented` is removed.** No conversion
+  ever returned it.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
