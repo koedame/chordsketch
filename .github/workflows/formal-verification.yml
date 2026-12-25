@@ -21,14 +21,6 @@ on:
       - ".github/workflows/formal-verification.yml"
   push:
     branches: [main]
-    paths:
-      - "crates/chordpro/src/**"
-      - "crates/chordpro/Cargo.toml"
-      - "crates/ireal/src/**"
-      - "crates/ireal/Cargo.toml"
-      - "crates/convert-musicxml/src/**"
-      - "crates/convert-musicxml/Cargo.toml"
-      - ".github/workflows/formal-verification.yml"
   workflow_dispatch:
 
 concurrency:
