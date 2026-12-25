@@ -111,6 +111,14 @@ class ResolveVersionTests(unittest.TestCase):
                 rc, version, err = self._resolve(given, [])
                 self.assertEqual((rc, version), (0, given), err)
 
+    def test_when_the_version_is_not_a_known_form_the_step_fails_without_using_it(self) -> None:
+        for given in ("0.11.0", "v0.11", "../../v0.11.0", "desktop-v0.11.0", "v0.11.0\nX=1", ""):
+            with self.subTest(given=given):
+                rc, version, err = self._resolve(given, [])
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(version, "")
+                self.assertIn("Invalid version input", err)
+
 
 if __name__ == "__main__":
     unittest.main()
