@@ -95,6 +95,10 @@ runs:
             exit 1
           fi
         fi
+        if ! [[ "${VERSION}" =~ ^(source|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+          echo "::error::Invalid version input: expected a major series (v0), a release tag (vX.Y.Z) or latest." >&2
+          exit 1
+        fi
         echo "Using ChordSketch ${VERSION}"
         # `source` is an internal sentinel — the next step builds
         # from the workspace via `cargo install` instead of
