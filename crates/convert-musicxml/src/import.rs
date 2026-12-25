@@ -418,18 +418,27 @@ fn collect_lyric_text(note: &Element) -> String {
     out
 }
 
-/// Map a key signature (circle-of-fifths value + mode) to a key name string.
+/// Map a key signature (`<fifths>` value + `<mode>`) to a key name string.
+///
+/// MusicXML defines `<fifths>` as "the number of flats or sharps in a
+/// traditional key signature" (negative for flats, positive for sharps), so
+/// the value counts the accidentals of the key *signature*: A minor and
+/// C major are both 0, C minor and E♭ major are both -3.
 fn fifths_to_key(fifths: i32, mode: &str) -> String {
     let major_keys = [
         "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#",
     ];
-    // Index 7 = C (fifths=0), offset by +7
+    // The minor key sharing each signature (the relative minor, a minor third
+    // below the major tonic).
+    let minor_keys = [
+        "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#",
+    ];
+    // Index 7 = fifths 0, offset by +7
     let idx = (fifths.clamp(-7, 7) + 7) as usize;
-    let key = major_keys[idx];
     if mode.eq_ignore_ascii_case("minor") {
-        format!("{key}m")
+        format!("{}m", minor_keys[idx])
     } else {
-        key.to_string()
+        major_keys[idx].to_string()
     }
 }
 
@@ -504,8 +513,34 @@ mod tests {
 
     #[test]
     fn fifths_to_key_minor() {
-        assert_eq!(fifths_to_key(0, "minor"), "Cm");
-        assert_eq!(fifths_to_key(3, "minor"), "Am");
+        assert_eq!(fifths_to_key(0, "minor"), "Am");
+        assert_eq!(fifths_to_key(-3, "minor"), "Cm");
+        assert_eq!(fifths_to_key(3, "minor"), "F#m");
+    }
+
+    #[test]
+    fn when_fifths_spans_the_signature_range_every_minor_key_is_named_by_its_relative_major_count()
+    {
+        let expected = [
+            (-7, "Abm"),
+            (-6, "Ebm"),
+            (-5, "Bbm"),
+            (-4, "Fm"),
+            (-3, "Cm"),
+            (-2, "Gm"),
+            (-1, "Dm"),
+            (0, "Am"),
+            (1, "Em"),
+            (2, "Bm"),
+            (3, "F#m"),
+            (4, "C#m"),
+            (5, "G#m"),
+            (6, "D#m"),
+            (7, "A#m"),
+        ];
+        for (fifths, key) in expected {
+            assert_eq!(fifths_to_key(fifths, "minor"), key, "fifths {fifths}");
+        }
     }
 
     #[test]

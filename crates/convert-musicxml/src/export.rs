@@ -427,10 +427,10 @@ fn quality_ext_to_kind(
 /// major / minor colour). A value `parse_key` rejects (a non-key like `G7`, or
 /// `H`) falls back to C major, matching the historical `_ => 0` behaviour.
 ///
-/// `fifths` follows this crate's root-based convention (the root note's
-/// position on the circle of fifths, with `mode` carrying the major / minor
-/// distinction) so it round-trips with [`fifths_to_key`]; it is intentionally
-/// NOT the relative-major key-signature count.
+/// `fifths` is the MusicXML key-signature count ("the number of flats or
+/// sharps in a traditional key signature"), so a minor key uses its relative
+/// major's count: A minor is 0 and C minor is -3. It round-trips with
+/// [`fifths_to_key`].
 fn key_to_fifths(key: &str) -> (i32, &'static str) {
     use chordsketch_chordpro::chord::{Accidental, Note};
 
@@ -438,27 +438,48 @@ fn key_to_fifths(key: &str) -> (i32, &'static str) {
         return (0, "major");
     };
 
-    let fifths = match (parsed.root, parsed.accidental) {
-        (Note::C, Some(Accidental::Flat)) => -7,
-        (Note::G, Some(Accidental::Flat)) => -6,
-        (Note::D, Some(Accidental::Flat)) => -5,
-        (Note::A, Some(Accidental::Flat)) => -4,
-        (Note::E, Some(Accidental::Flat)) => -3,
-        (Note::B, Some(Accidental::Flat)) => -2,
-        (Note::F, None) => -1,
-        (Note::C, None) => 0,
-        (Note::G, None) => 1,
-        (Note::D, None) => 2,
-        (Note::A, None) => 3,
-        (Note::E, None) => 4,
-        (Note::B, None) => 5,
-        (Note::F, Some(Accidental::Sharp)) => 6,
-        (Note::C, Some(Accidental::Sharp)) => 7,
-        _ => 0,
+    let minor = parsed.is_minor();
+    let fifths = if minor {
+        match (parsed.root, parsed.accidental) {
+            (Note::A, Some(Accidental::Flat)) => -7,
+            (Note::E, Some(Accidental::Flat)) => -6,
+            (Note::B, Some(Accidental::Flat)) => -5,
+            (Note::F, None) => -4,
+            (Note::C, None) => -3,
+            (Note::G, None) => -2,
+            (Note::D, None) => -1,
+            (Note::A, None) => 0,
+            (Note::E, None) => 1,
+            (Note::B, None) => 2,
+            (Note::F, Some(Accidental::Sharp)) => 3,
+            (Note::C, Some(Accidental::Sharp)) => 4,
+            (Note::G, Some(Accidental::Sharp)) => 5,
+            (Note::D, Some(Accidental::Sharp)) => 6,
+            (Note::A, Some(Accidental::Sharp)) => 7,
+            _ => 0,
+        }
+    } else {
+        match (parsed.root, parsed.accidental) {
+            (Note::C, Some(Accidental::Flat)) => -7,
+            (Note::G, Some(Accidental::Flat)) => -6,
+            (Note::D, Some(Accidental::Flat)) => -5,
+            (Note::A, Some(Accidental::Flat)) => -4,
+            (Note::E, Some(Accidental::Flat)) => -3,
+            (Note::B, Some(Accidental::Flat)) => -2,
+            (Note::F, None) => -1,
+            (Note::C, None) => 0,
+            (Note::G, None) => 1,
+            (Note::D, None) => 2,
+            (Note::A, None) => 3,
+            (Note::E, None) => 4,
+            (Note::B, None) => 5,
+            (Note::F, Some(Accidental::Sharp)) => 6,
+            (Note::C, Some(Accidental::Sharp)) => 7,
+            _ => 0,
+        }
     };
 
-    let mode = if parsed.is_minor() { "minor" } else { "major" };
-    (fifths, mode)
+    (fifths, if minor { "minor" } else { "major" })
 }
 
 // ---------------------------------------------------------------------------
@@ -722,8 +743,10 @@ mod tests {
 
     #[test]
     fn key_to_fifths_minor() {
-        assert_eq!(key_to_fifths("Am"), (3, "minor"));
-        assert_eq!(key_to_fifths("Em"), (4, "minor"));
+        assert_eq!(key_to_fifths("Am"), (0, "minor"));
+        assert_eq!(key_to_fifths("Em"), (1, "minor"));
+        assert_eq!(key_to_fifths("Cm"), (-3, "minor"));
+        assert_eq!(key_to_fifths("F#m"), (3, "minor"));
     }
 
     #[test]
@@ -733,15 +756,15 @@ mod tests {
         // must export the same (fifths, mode) as its compact equivalent —
         // previously these fell through the string match to a wrong `(0, major)`.
         assert_eq!(key_to_fifths("G minor"), key_to_fifths("Gm"));
-        assert_eq!(key_to_fifths("G minor"), (1, "minor"));
+        assert_eq!(key_to_fifths("G minor"), (-2, "minor"));
         assert_eq!(key_to_fifths("G major"), key_to_fifths("G"));
         assert_eq!(key_to_fifths("G major"), (1, "major"));
         // Lenient aliases and Unicode accidentals.
-        assert_eq!(key_to_fifths("Gmin"), (1, "minor"));
+        assert_eq!(key_to_fifths("Gmin"), (-2, "minor"));
         assert_eq!(key_to_fifths("CM"), (0, "major"));
-        assert_eq!(key_to_fifths("B\u{266D} minor"), (-2, "minor"));
+        assert_eq!(key_to_fifths("B\u{266D} minor"), (-5, "minor"));
         // A church mode classifies by its parent colour (dorian = minor third).
-        assert_eq!(key_to_fifths("C dorian"), (0, "minor"));
+        assert_eq!(key_to_fifths("C dorian"), (-3, "minor"));
         // A non-key falls back to C major (historical `_ => 0` behaviour).
         assert_eq!(key_to_fifths("G7"), (0, "major"));
     }
@@ -771,18 +794,44 @@ mod tests {
         ];
         for (key, fifths) in expected {
             assert_eq!(key_to_fifths(key), (fifths, "major"), "major key {key}");
-            // The minor of the same root reuses the same fifths value (this
-            // crate's root-based convention) with the minor mode.
-            assert_eq!(
-                key_to_fifths(&format!("{key}m")),
-                (fifths, "minor"),
-                "minor key {key}m"
-            );
         }
-        // A parsed key whose root the table does not map (G# / D# enharmonics)
-        // hits the `_ => 0` arm.
+        // A parsed major key whose root the table does not map (G# / D#
+        // enharmonics) hits the `_ => 0` arm.
         assert_eq!(key_to_fifths("G#"), (0, "major"));
-        assert_eq!(key_to_fifths("D#m"), (0, "minor"));
+        assert_eq!(key_to_fifths("Dbm"), (0, "minor"));
+    }
+
+    #[test]
+    fn key_to_fifths_covers_every_minor_key_by_relative_major_count() {
+        let expected = [
+            ("Abm", -7),
+            ("Ebm", -6),
+            ("Bbm", -5),
+            ("Fm", -4),
+            ("Cm", -3),
+            ("Gm", -2),
+            ("Dm", -1),
+            ("Am", 0),
+            ("Em", 1),
+            ("Bm", 2),
+            ("F#m", 3),
+            ("C#m", 4),
+            ("G#m", 5),
+            ("D#m", 6),
+            ("A#m", 7),
+        ];
+        for (key, fifths) in expected {
+            assert_eq!(key_to_fifths(key), (fifths, "minor"), "minor key {key}");
+        }
+    }
+
+    #[test]
+    fn when_a_minor_key_is_exported_the_xml_has_the_signature_count() {
+        let mut song = Song::new();
+        song.metadata.key = Some("Am".to_string());
+        let xml = to_musicxml(&song);
+        assert!(xml.contains("<fifths>0</fifths>"), "{xml}");
+        assert!(xml.contains("<mode>minor</mode>"), "{xml}");
     }
 
     /// Regression test: section label must appear on the first measure of the

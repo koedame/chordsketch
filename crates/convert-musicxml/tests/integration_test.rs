@@ -461,3 +461,77 @@ fn round_trip_section_labels_preserved_and_ordered() {
         "StartOfVerse (pos {verse_pos}) must precede StartOfChorus (pos {chorus_pos})"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Minor keys: `<fifths>` is the key-signature count, not the tonic position
+// ---------------------------------------------------------------------------
+
+fn musicxml_with_key(fifths: i32, mode: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><key><fifths>{fifths}</fifths><mode>{mode}</mode></key></attributes>
+    </measure>
+  </part>
+</score-partwise>"#
+    )
+}
+
+#[test]
+fn when_a_score_has_no_accidentals_and_minor_mode_the_key_is_a_minor() {
+    let song = from_musicxml(&musicxml_with_key(0, "minor")).expect("import");
+    assert_eq!(song.metadata.key.as_deref(), Some("Am"));
+}
+
+#[test]
+fn when_a_score_has_three_flats_and_minor_mode_the_key_is_c_minor() {
+    let song = from_musicxml(&musicxml_with_key(-3, "minor")).expect("import");
+    assert_eq!(song.metadata.key.as_deref(), Some("Cm"));
+}
+
+#[test]
+fn when_a_minor_key_is_exported_the_fifths_is_the_signature_count() {
+    let expected = [
+        ("Abm", -7),
+        ("Ebm", -6),
+        ("Bbm", -5),
+        ("Fm", -4),
+        ("Cm", -3),
+        ("Gm", -2),
+        ("Dm", -1),
+        ("Am", 0),
+        ("Em", 1),
+        ("Bm", 2),
+        ("F#m", 3),
+        ("C#m", 4),
+        ("G#m", 5),
+        ("D#m", 6),
+        ("A#m", 7),
+    ];
+    for (key, fifths) in expected {
+        let mut song = chordsketch_chordpro::ast::Song::new();
+        song.metadata.key = Some(key.to_string());
+        let xml = to_musicxml(&song);
+        assert!(
+            xml.contains(&format!("<fifths>{fifths}</fifths>")),
+            "{key} should export fifths {fifths}"
+        );
+        assert!(xml.contains("<mode>minor</mode>"), "{key} should be minor");
+    }
+}
+
+#[test]
+fn when_any_minor_key_is_exported_and_imported_the_key_is_preserved() {
+    for key in [
+        "Abm", "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m", "C#m", "G#m", "D#m",
+        "A#m",
+    ] {
+        let mut song = chordsketch_chordpro::ast::Song::new();
+        song.metadata.key = Some(key.to_string());
+        let reimported = from_musicxml(&to_musicxml(&song)).expect("round-trip");
+        assert_eq!(reimported.metadata.key.as_deref(), Some(key), "{key}");
+    }
+}
