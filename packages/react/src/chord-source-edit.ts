@@ -151,19 +151,32 @@ export function capoTransposeOffset(source: string): number {
   return n;
 }
 
-const TRANSPOSE_DIRECTIVE_RE = /\{\s*transpose(?:-[^\s:{}]+)?(?![\w-])\s*:?([^{}]*)\}/gi;
-const CONFIG_TRANSPOSE_RE = /\{\s*\+config\.settings\.transpose(?![\w.])\s*:?([^{}]*)\}/gi;
+const DIRECTIVE_RE = /\{([^{}]*)\}/g;
 const TRANSPOSE_VALUE_RE = /^([+-]?\d+)(s|#|♯|f|b|♭|k)?$/;
 
+/** Every directive in `source`, split into name and value as the core does. */
+function directives(source: string): { name: string; value: string }[] {
+  return [...source.matchAll(DIRECTIVE_RE)].map(([, inner]) => {
+    const colon = inner.indexOf(':');
+    const head = (colon === -1 ? inner : inner.slice(0, colon)).trim();
+    const space = head.search(/\s/);
+    const name = space === -1 ? head : head.slice(0, space);
+    const value = colon === -1 ? head.slice(name.length) : inner.slice(colon + 1);
+    return { name: name.toLowerCase(), value: value.trim() };
+  });
+}
+
 function configTransposeOffset(source: string): number {
-  const last = [...source.matchAll(CONFIG_TRANSPOSE_RE)].pop();
-  const n = Math.trunc(Number(last?.[1].trim() ?? 0));
+  const last = directives(source)
+    .filter(({ name }) => name === '+config.settings.transpose')
+    .pop();
+  const n = Math.trunc(Number(last?.value ?? 0));
   return Number.isNaN(n) ? 0 : clampInt(n, -128, 127);
 }
 
 /** A `{transpose}` value as the core reads it: unreadable counts as 0. */
 function readTransposeValue(raw: string): { semitones: number; forced: boolean } {
-  const match = raw.trim().match(TRANSPOSE_VALUE_RE);
+  const match = raw.match(TRANSPOSE_VALUE_RE);
   const semitones = match ? Number(match[1]) : 0;
   if (!match || semitones < -128 || semitones > 127) return { semitones: 0, forced: false };
   return { semitones, forced: match[2] !== undefined && match[2] !== 'k' };
@@ -187,10 +200,12 @@ export function chordSourceEditableUnderTranspose(
 ): boolean {
   const shift = (transpose ?? 0) - capoTransposeOffset(source);
   if (configTransposeOffset(source) + shift !== 0) return false;
-  return [...source.matchAll(TRANSPOSE_DIRECTIVE_RE)].every((match) => {
-    const { semitones, forced } = readTransposeValue(match[1]);
-    return !forced && semitones === 0;
-  });
+  return directives(source)
+    .filter(({ name }) => name === 'transpose' || name.startsWith('transpose-'))
+    .every(({ value }) => {
+      const { semitones, forced } = readTransposeValue(value);
+      return !forced && semitones === 0;
+    });
 }
 
 /**

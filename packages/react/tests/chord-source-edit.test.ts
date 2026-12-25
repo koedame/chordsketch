@@ -883,6 +883,9 @@ describe('chordSourceEditableUnderTranspose', () => {
       '{transpose: 0f}\n[C#]La',
       '{transpose: 3s}\n[C]La',
       '{+config.settings.transpose: 2}\n[C]La',
+      '{+config.settings.transpose 2}\n[C]La',
+      '{transpose-guitar: 2}\n[C]La',
+      '{transpose : 2}\n[C]La',
     ]) {
       expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
     }
