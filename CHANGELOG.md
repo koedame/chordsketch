@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the GitHub Action no longer installs `latest` by default.** The
+  `version` input now defaults to the action's own major (`v0`): the newest
+  release of that major. A workflow that pins the action by tag will not move
+  to the next major CLI. Until 1.0.0, `v0` covers every 0.x release. `version`
+  accepts a major such as `v0`, an exact tag, or `latest` to follow every
+  release.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or

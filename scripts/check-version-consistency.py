@@ -65,6 +65,10 @@ Sources checked:
      `InstallerUrl`
  24. `packages/react/README.md` — the `^X.Y.Z` requirements its table gives
      for `@chordsketch/wasm` and `@chordsketch/wasm-export`
+ 25. `packages/github-action/action.yml` — the major in the `version` input's
+     default (`v<major>`), which keeps a tag-pinned action on its own major
+ 26. `README.md` and `docs/github-action.md` — the release tag the GitHub
+     Action usage examples pin, and the CLI `version:` one of them shows
 
 Beyond versions, the lockfile of every consumer in (10) that installs
 `@chordsketch/wasm` must install it from the in-tree `packages/npm` rather
@@ -631,6 +635,48 @@ def load_readme_pins(repo_root: Path) -> list[Source]:
     ]
 
 
+_ACTION_DEFAULT_RE = re.compile(r"^  version:\n(?:(?: {4}.*)?\n)*?    default: 'v([0-9]+)'", re.MULTILINE)
+_ACTION_EXAMPLE_FILES = ("README.md", "docs/github-action.md")
+_ACTION_EXAMPLE_RES = {
+    "action tag in usage example": re.compile(r"koedame/chordsketch/packages/github-action@v([0-9]+\.[0-9]+\.[0-9]+)"),
+    "CLI version in usage example": re.compile(r"^ +version: v([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE),
+}
+
+
+def _major(version: str, released: str) -> str:
+    return version.split(".")[0]
+
+
+def load_action_default(repo_root: Path) -> list[Source]:
+    relative = "packages/github-action/action.yml"
+    path = repo_root / relative
+    if not path.is_file():
+        return []
+    match = _ACTION_DEFAULT_RE.search(path.read_text(encoding="utf-8"))
+    if match is None:
+        raise SystemExit(
+            f"{relative}: the `version` input's default is not `'v<major>'`. A default "
+            f"that is not tied to a major installs the next major's CLI for workflows "
+            f"that pin the action by tag."
+        )
+    return [_found(relative, f"version input default {_MAJOR_FIELD_SUFFIX}", match, _major)]
+
+
+def load_action_examples(repo_root: Path) -> list[Source]:
+    sources: list[Source] = []
+    for relative in _ACTION_EXAMPLE_FILES:
+        path = repo_root / relative
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for label, pattern in _ACTION_EXAMPLE_RES.items():
+            sources.extend(
+                _found(relative, f"{label} {number}", match)
+                for number, match in enumerate(pattern.finditer(text), start=1)
+            )
+    return sources
+
+
 # The in-tree directory each consumer's lockfile installs a pinned sister
 # package from. `@chordsketch/wasm-export` is only an optional peer
 # of its consumers, so no lockfile installs it.
@@ -843,6 +889,8 @@ def load_all_sources(repo_root: Path) -> list[Source]:
     sources.extend(load_napi_optional_deps(repo_root))
     sources.extend(load_consumer_pin_constraints(repo_root))
     sources.extend(load_readme_pins(repo_root))
+    sources.extend(load_action_default(repo_root))
+    sources.extend(load_action_examples(repo_root))
     sources.extend(load_readme_smoke_pins(repo_root))
     # Pinned version strings inside packaging/<channel>/ files. See #1864:
     # these silently went stale across v0.2.0 → v0.2.2 and were only
@@ -929,9 +977,12 @@ def _source_key(source: Source) -> tuple[str, str]:
 # Every caret-pin field label ends in this suffix so `_expected_for` can
 # switch to `major.minor` comparison without hardcoding the labels.
 _CARET_FIELD_SUFFIX = "(^major.minor)"
+_MAJOR_FIELD_SUFFIX = "(major)"
 
 
 def _expected_for(source: Source, canonical: str) -> str:
+    if source.field.endswith(_MAJOR_FIELD_SUFFIX):
+        return canonical.split(".")[0]
     if source.field.endswith(_CARET_FIELD_SUFFIX):
         parts = canonical.split(".")
         if len(parts) < 2:

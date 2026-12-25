@@ -22,8 +22,16 @@ inputs:
     default: '0'
   version:
     description: |
-      ChordSketch release tag to install (e.g. "v0.2.0"). Defaults to
-      "latest" (resolves to the most recent published GitHub release).
+      Which ChordSketch CLI release to install:
+
+      * a major series (e.g. "v0"): the newest release of that major
+        version. This is the default, and it is the major version of the
+        action itself, so a workflow that pins the action by tag does not
+        move to the next major CLI.
+      * a release tag (e.g. "vX.Y.Z"): exactly that release. Before 1.0
+        only the newest release stays downloadable, so an exact tag stops
+        working after a later release is published.
+      * "latest": the most recent GitHub release, whatever its major.
 
       Internal-only sentinel: pass "source" to build chordsketch from
       the current checkout's `crates/cli` via `cargo install`. This
@@ -31,9 +39,9 @@ inputs:
       action's own self-test workflow (`github-action-ci.yml`) so
       regressions in the action's wiring against the current code
       are caught before the next release. External consumers should
-      always pin a real version tag.
+      not pass it.
     required: false
-    default: 'latest'
+    default: 'v0'
 
 outputs:
   output-path:
@@ -43,7 +51,7 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    # ---- resolve "latest" to a concrete version tag ---------------------------
+    # ---- resolve a series or "latest" to a concrete version tag ---------------
     # All user-supplied inputs are passed through env: (not interpolated
     # directly into run:) to prevent script injection via crafted values.
     # github.token is used to authenticate the GitHub API call and avoid
@@ -58,13 +66,36 @@ runs:
       run: |
         set -euo pipefail
         VERSION="${INPUT_VERSION}"
-        if [ "${VERSION}" = "latest" ]; then
-          VERSION=$(curl -fsSL \
+        api() {
+          curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GH_TOKEN}" \
-            "https://api.github.com/repos/koedame/chordsketch/releases/latest" \
-            | jq -r '.tag_name')
+            "https://api.github.com/repos/koedame/chordsketch/$1"
+        }
+        if [ "${VERSION}" = "latest" ]; then
+          VERSION=$(api releases/latest | jq -r '.tag_name')
+        elif [[ "${VERSION}" =~ ^v(0|[1-9][0-9]*)$ ]]; then
+          MAJOR="${BASH_REMATCH[1]}"
+          TAGS=""
+          page=1
+          while :; do
+            RELEASES=$(api "releases?per_page=100&page=${page}")
+            TAGS+=$(jq -r --arg major "${MAJOR}" '.[]
+              | select((.draft or .prerelease) | not)
+              | .tag_name
+              | select(test("^v" + $major + "[.][0-9]+[.][0-9]+$"))' <<< "${RELEASES}" | tr -d '\r')$'\n'
+            COUNT=$(jq 'length' <<< "${RELEASES}" | tr -d '\r')
+            [ "${COUNT}" -eq 100 ] || break
+            page=$((page + 1))
+          done
+          VERSION=$(jq -rRn '[inputs | select(. != "")]
+            | max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' <<< "${TAGS}" | tr -d '\r')
+          if [ -z "${VERSION}" ]; then
+            echo "::error::No published ChordSketch release in the v${MAJOR} series. Use the action tag of a newer major, or set the version input." >&2
+            exit 1
+          fi
         fi
+        echo "Using ChordSketch ${VERSION}"
         # `source` is an internal sentinel — the next step builds
         # from the workspace via `cargo install` instead of
         # downloading a published binary. The literal `source` string
