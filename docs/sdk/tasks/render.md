@@ -168,13 +168,18 @@ pdf  = Chordsketch.parse_and_render_pdf(input, nil, nil)  # binary string
 | Binding | Error type | Notes |
 |---|---|---|
 | Rust | `ParseError` (parse) / renderer infallible after parse | Carries `Span` (line + column) |
-| WASM / npm | thrown `JsError` | Render-path errors carry only `.message`. Use `validate(input)` for structured `{line, column, message}` records. |
-| NAPI / Node native | thrown `Error` | Same as WASM: render-path is `.message` only; `validate(input)` returns `ValidationError[]` with `line`, `column`, `message`. |
+| WASM / npm | thrown `Error` with `code` | See the codes below |
+| NAPI / Node native | thrown `Error` with `code` | Same codes as WASM |
 | CLI | non-zero exit + stderr | One exit code per kind of failure: `2` invalid command line, `65` invalid input (parse error), `66` input file missing or unreadable, `73` output file cannot be written, `74` stdin / stdout I/O error, `78` bad `--config` file. Full table: [CLI README, "Exit codes"](https://github.com/koedame/chordsketch/blob/main/crates/cli/README.md#exit-codes). |
-| Python | `chordsketch.ChordSketchError` exception | `.message` |
-| Swift | `ChordSketchError` enum (`.invalidConfig(reason:)`, `.noSongsFound`, …) | `.message`-equivalent on the variant payload |
-| Kotlin | `ChordSketchException` | `.message` |
-| Ruby | `Chordsketch::ChordSketchError` | `.message` |
+| Python | subclass of `chordsketch.ChordSketchError` | `.reason` |
+| Swift | `ChordSketchError` enum | `reason:` on each case |
+| Kotlin | subtype of `ChordSketchException` | `.reason` |
+| Ruby | class under `Chordsketch::ChordSketchError` (`rescue Chordsketch::ChordSketchError` catches all) | `.message` |
+
+The WebAssembly, Node.js and UniFFI bindings report a rejected call with the
+same codes (a variant of the error type in UniFFI languages):
+`InvalidArgument`, `InvalidConfig`, `UnknownInstrument` and
+`ConversionFailed`.
 
 To validate input without rendering, use the `validate(input)`
 function exposed by the WASM, NAPI, and UniFFI bindings (returns

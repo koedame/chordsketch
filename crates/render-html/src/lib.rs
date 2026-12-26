@@ -1,7 +1,7 @@
 //! HTML renderer for ChordPro documents.
 //!
 //! Converts a parsed ChordPro AST into either a self-contained HTML5 document
-//! (with embedded CSS) or a body-only `<div class="song">` fragment suitable
+//! (with embedded CSS) or a body-only `<article class="song">` fragment suitable
 //! for embedding in a host document. Use [`render_song`] / [`render_songs`]
 //! for the full-document API and [`render_song_body`] / [`render_songs_body`]
 //! for the fragment API. Pair the latter with [`render_html_css`] to obtain
@@ -203,7 +203,7 @@ pub fn render_song_with_warnings(
     RenderResult::with_warnings(html, warnings)
 }
 
-/// Render the `<div class="song">...</div>` body for a single song into `html`.
+/// Render the `<article class="song">...</article>` body for a single song into `html`.
 ///
 /// This is the shared implementation used by both single-song and multi-song
 /// rendering. It appends directly to the provided buffer without any document
@@ -915,7 +915,7 @@ pub fn render_songs_with_warnings(
 
 /// Render a [`Song`] AST to its body-only HTML fragment.
 ///
-/// Unlike [`render_song`], this returns just the `<div class="song">...</div>`
+/// Unlike [`render_song`], this returns just the `<article class="song">...</article>`
 /// markup — no `<!DOCTYPE>`, `<html>`, `<head>`, `<title>`, or embedded
 /// `<style>` block. Use this when the consumer is going to wrap the output
 /// in its own document (e.g. a VS Code WebView, a Tauri shell, or a static

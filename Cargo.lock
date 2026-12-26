@@ -823,6 +823,7 @@ dependencies = [
  "chordsketch-render-ireal",
  "chordsketch-render-pdf",
  "chordsketch-render-text",
+ "serde_json",
  "thiserror 2.0.21",
  "uniffi",
 ]

@@ -77,7 +77,7 @@ The tables below cover every `#[napi]`-exported `pub fn` in
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `renderHtmlBody(source)` | `string` | Body-only `<div class="song">…</div>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `renderHtmlCss` when the host supplies its own document envelope |
+| `renderHtmlBody(source)` | `string` | Body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `renderHtmlCss` when the host supplies its own document envelope |
 | `renderHtmlBodyWithOptions(source, options)` | `string` | Same as `renderHtmlBody`, with transposition / config |
 | `renderHtmlCss()` | `string` | Canonical chord-over-lyrics CSS that `renderHtml` embeds inside `<style>` (byte-stable; safe to hash for cache-busting) |
 | `renderHtmlCssWithOptions(options)` | `string` | Variant of `renderHtmlCss` that honours `settings.wraplines` from the supplied options (when `wraplines` is false, `.line` emits `flex-wrap: nowrap`) |
@@ -155,12 +155,12 @@ for (const { line, column, message } of errors) {
 |----------|---------|-------------|
 | `chordDiagramSvg(chord, instrument)` | `string \| null` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `null` when the chord is not in the built-in voicing database; throws on unknown instrument. |
 | `chordDiagramSvgWithDefines(chord, instrument, defines)` | `string \| null` | Like `chordDiagramSvg` but consults song-level `{define}` voicings first. `defines` is an array of `[name, raw]` tuples (e.g. `[["Gsus4", "base-fret 1 frets 3 3 0 0 1 3"]]`). |
-| `chordDiagramSvgWithOrientation(chord, instrument, orientation?)` | `string \| null` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Unrecognised strings fall back to vertical. |
+| `chordDiagramSvgWithOrientation(chord, instrument, orientation?)` | `string \| null` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. |
 | `chordDiagramSvgWithDefinesOrientation(chord, instrument, defines, orientation?)` | `string \| null` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
 | `chordPitches(chord)` | `Buffer \| null` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below) as a byte `Buffer`; `null` when the chord is not parseable. |
-| `diagramPitches(chord, instrument, defines)` | `Buffer \| null` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `[name, raw]` tuple list `chordDiagramSvgWithDefines` accepts. `null` when no diagram is available. Throws (`InvalidArg`) when `defines` is malformed. |
+| `diagramPitches(chord, instrument, defines)` | `Buffer \| null` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `[name, raw]` tuple list `chordDiagramSvgWithDefines` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` when `defines` is malformed. |
 | `keyScalePitches(key)` | `Buffer \| null` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight bytes; `null` when the key is not parseable. |
-| `keyTonicTriad(key)` | `Buffer \| null` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; extensions on the spelling are ignored. Three bytes; `null` when the key is not parseable. |
+| `keyTonicTriad(key)` | `Buffer \| null` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three bytes; `null` when the key is not parseable. |
 
 ### Utility
 
@@ -173,8 +173,8 @@ for (const { line, column, message } of errors) {
 ```ts
 interface RenderOptions {
   /** Semitone transposition offset. Default: 0.
-   *  Values outside -128..=127 cause the function to throw with an `InvalidArg`
-   *  error (matches CLI / UniFFI / WASM binding semantics — no silent clamping). */
+   *  Anything but a whole number in -128..=127 throws `InvalidArgument`;
+   *  nothing is rounded or clamped. */
   transpose?: number;
 
   /** Preset name ("guitar", "ukulele") or inline RRJSON configuration string. */
@@ -198,18 +198,29 @@ const text = renderTextWithOptions(source, {
 
 ## Error handling
 
-Functions throw a JavaScript `Error` if the `config` option is not a known
-preset name and is also not valid RRJSON.
-
 ```js
 const { renderHtml } = require('@chordsketch/node');
 
 try {
-  renderHtml(source);
+  renderHtml(source, { config: '{ bad json' });
 } catch (err) {
-  console.error(err.message);
+  console.error(err.code, err.message); // InvalidConfig invalid config: …
 }
 ```
+
+A rejected call throws a JavaScript `Error` with a `code` property. The codes
+are the same in every ChordSketch binding; `message` is meant for people and
+may change between releases.
+
+| `code` | Thrown when |
+|---|---|
+| `InvalidArgument` | An argument or option has a value the call does not accept: a `transpose` that is not a whole number in `-128..=127`, an unknown option key, options that are not an object, a `config` that is not a string, an unknown diagram orientation, or a malformed `defines` entry |
+| `InvalidConfig` | `config` is neither a preset name nor valid RRJSON |
+| `UnknownInstrument` | A diagram function was given an unsupported instrument |
+| `ConversionFailed` | An iReal Pro function could not convert, parse, or render its input |
+
+For the options object and each of its properties, `undefined` and `null` select
+the default.
 
 Parse errors in the ChordPro input are **not** thrown — the renderer is
 lenient and produces a best-effort result. Call `validate()` to surface

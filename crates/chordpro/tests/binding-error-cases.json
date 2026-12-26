@@ -1,0 +1,21 @@
+[
+  { "name": "config that is neither a preset nor RRJSON", "call": "renderTextWithOptions", "args": ["{title: T}", { "config": "{ not valid" }], "code": "InvalidConfig" },
+  { "name": "invalid config for the HTML stylesheet", "call": "renderHtmlCssWithOptions", "args": [{ "config": "{ not valid" }], "code": "InvalidConfig" },
+  { "name": "transpose outside the i8 range", "call": "renderTextWithOptions", "args": ["{title: T}", { "transpose": 300 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "transpose with a fraction", "call": "renderTextWithOptions", "args": ["{title: T}", { "transpose": 2.7 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "transpose that would wrap to a small integer", "call": "renderTextWithOptions", "args": ["{title: T}", { "transpose": 4294967298 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "transpose given as a string", "call": "renderTextWithOptions", "args": ["{title: T}", { "transpose": "2" }], "code": "InvalidArgument", "ffi": false },
+  { "name": "invalid transpose for the HTML stylesheet", "call": "renderHtmlCssWithOptions", "args": [{ "transpose": 300 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "unknown option key", "call": "renderTextWithOptions", "args": ["{title: T}", { "capo": 1 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "options that are not an object", "call": "renderTextWithOptions", "args": ["{title: T}", 5], "code": "InvalidArgument", "ffi": false },
+  { "name": "config that is not a string", "call": "renderTextWithOptions", "args": ["{title: T}", { "config": 5 }], "code": "InvalidArgument", "ffi": false },
+  { "name": "unknown instrument for a diagram", "call": "chordDiagramSvg", "args": ["C", "theremin"], "code": "UnknownInstrument" },
+  { "name": "unknown instrument for diagram pitches", "call": "diagramPitches", "args": ["C", "theremin", []], "code": "UnknownInstrument" },
+  { "name": "unknown diagram orientation", "call": "chordDiagramSvgWithOrientation", "args": ["C", "guitar", "diagonal"], "code": "InvalidArgument" },
+  { "name": "define entry that is not a pair, for a diagram", "call": "chordDiagramSvgWithDefines", "args": ["C", "guitar", [["C"]]], "code": "InvalidArgument", "ffi": false },
+  { "name": "define entry that is not a pair, for diagram pitches", "call": "diagramPitches", "args": ["C", "guitar", [["C"]]], "code": "InvalidArgument", "ffi": false },
+  { "name": "iRealb conversion of a non-iRealb URL", "call": "convertIrealbToChordproText", "args": ["nope"], "code": "ConversionFailed" },
+  { "name": "iReal SVG render of a non-iRealb URL", "call": "renderIrealSvg", "args": ["nope"], "code": "ConversionFailed" },
+  { "name": "parse of a non-iRealb URL", "call": "parseIrealb", "args": ["nope"], "code": "ConversionFailed" },
+  { "name": "serialization of malformed JSON", "call": "serializeIrealb", "args": ["{"], "code": "ConversionFailed" }
+]
