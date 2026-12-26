@@ -156,6 +156,7 @@ const RUST_ONLY_METADATA: &[&str] = &[
     "Year",
     "Composer",
     "Lyricist",
+    "Arranger",
     "Copyright",
     "Sorttitle",
     "Subtitle",

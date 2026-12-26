@@ -25,6 +25,7 @@ use chordsketch_chordpro::internal::chord_diagram::{
 use chordsketch_chordpro::internal::formatting::{
     BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
+use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
 };
@@ -998,6 +999,11 @@ fn render_song_into_doc(
     for subtitle in &song.metadata.subtitles {
         doc.text(subtitle, Font::Helvetica, SUBTITLE_SIZE);
         doc.newline(SUBTITLE_SIZE + LINE_GAP);
+    }
+    for (label, value) in song_info(&song.metadata) {
+        doc.ensure_space(COMMENT_SIZE + LINE_GAP);
+        doc.text(&format!("{label}: {value}"), Font::Helvetica, COMMENT_SIZE);
+        doc.newline(COMMENT_SIZE + LINE_GAP);
     }
 
     // Controls whether chord diagrams are rendered. Set by {diagrams: off/on}.
