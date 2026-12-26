@@ -40,6 +40,11 @@
 //!   barline.
 //! - Tilde-prefixed strum tokens (`~dn`, `dn~up`, `~ux`).
 
+use std::ops::Range;
+
+use crate::ast::Chord;
+use crate::transpose::transpose_chord_with_style;
+
 /// Parsed `shape="L+MxB+R"` attribute on `{start_of_grid}`.
 ///
 /// Renderers can use these dimensions to lay out cell
@@ -339,6 +344,11 @@ fn is_dialect_terminator(b: u8) -> bool {
 /// the React JSX walker) emit equivalent markup.
 #[must_use]
 pub fn tokenize_grid_line(input: &str) -> Vec<GridToken> {
+    tokenize_with_cell_spans(input).0
+}
+
+fn tokenize_with_cell_spans(input: &str) -> (Vec<GridToken>, Vec<Range<usize>>) {
+    let mut cell_spans = Vec::new();
     let bytes = input.as_bytes();
     let mut out: Vec<GridToken> = Vec::new();
     let mut i = 0;
@@ -449,9 +459,95 @@ pub fn tokenize_grid_line(input: &str) -> Vec<GridToken> {
         if !raw.is_empty() {
             let names: Vec<String> = raw.split('~').map(|s| s.to_string()).collect();
             out.push(GridToken::Cell(names));
+            cell_spans.push(start..i);
         }
     }
+    (out, cell_spans)
+}
+
+/// Rewrite the chord names of a grid row, copying everything else unchanged.
+///
+/// Only the cells between the first and the last barline of a chord row are
+/// chords. Row labels, trailing comments, strum rows and text without barlines
+/// are left alone, so a word such as `Coda` is not read as a `C` chord.
+#[must_use]
+pub fn map_grid_chords(line: &str, mut rewrite: impl FnMut(&str) -> String) -> String {
+    let (tokens, cell_spans) = tokenize_with_cell_spans(line);
+    let (Some(first), Some(last)) = (
+        tokens.iter().position(is_barline_like),
+        tokens.iter().rposition(is_barline_like),
+    ) else {
+        return line.to_string();
+    };
+    if classify_grid_row(line).kind == GridRowKind::Strum {
+        return line.to_string();
+    }
+
+    let mut out = String::with_capacity(line.len());
+    let mut copied = 0;
+    let mut spans = cell_spans.into_iter();
+    let mut in_bracket = false;
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token, GridToken::Cell(_)) {
+            continue;
+        }
+        let Some(span) = spans.next() else { break };
+        if index < first || index > last {
+            continue;
+        }
+        let text = &line[span.clone()];
+        if in_bracket {
+            in_bracket = !text.contains(']');
+            continue;
+        }
+        if text.starts_with('[') && !text.contains(']') {
+            in_bracket = true;
+            continue;
+        }
+        out.push_str(&line[copied..span.start]);
+        for (part_index, part) in text.split('~').enumerate() {
+            if part_index > 0 {
+                out.push('~');
+            }
+            let (open, name) = match part.strip_prefix('[') {
+                Some(name) => ("[", name),
+                None => ("", part),
+            };
+            let (name, close) = match name.strip_suffix(']') {
+                Some(name) => (name, "]"),
+                None => (name, ""),
+            };
+            out.push_str(open);
+            if !name.is_empty() {
+                out.push_str(&rewrite(name));
+            }
+            out.push_str(close);
+        }
+        copied = span.end;
+    }
+    out.push_str(&line[copied..]);
     out
+}
+
+/// A grid row with its chords moved by `semitones`, spelled flat or sharp as
+/// the rest of the song is.
+#[must_use]
+pub fn transpose_grid_row(line: &str, semitones: i8, prefer_flat: bool) -> String {
+    if semitones == 0 {
+        return line.to_string();
+    }
+    map_grid_chords(line, |name| {
+        transpose_chord_with_style(&Chord::new(name), semitones, prefer_flat).name
+    })
+}
+
+/// A grid row as the text and PDF renderers print it: transposed, with chord
+/// accidentals as `♭` / `♯`.
+#[must_use]
+pub fn display_grid_row(line: &str, semitones: i8, prefer_flat: bool) -> String {
+    map_grid_chords(&transpose_grid_row(line, semitones, prefer_flat), |name| {
+        Chord::new(name).typeset_name()
+    })
 }
 
 /// Walk a tokenised grid row to extract its label, strum

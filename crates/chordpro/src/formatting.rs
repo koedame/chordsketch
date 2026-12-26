@@ -119,6 +119,12 @@ impl BodySection {
         .filter_map(|(inside, element)| inside.then_some(element))
     }
 
+    /// Whether lines here are grid rows.
+    #[must_use]
+    pub fn is_grid(self) -> bool {
+        self.grid
+    }
+
     /// Whether lines here are preformatted: inside a tab or grid.
     #[must_use]
     pub fn is_verbatim(self) -> bool {

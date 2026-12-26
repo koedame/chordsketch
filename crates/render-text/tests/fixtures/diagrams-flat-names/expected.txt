@@ -1,0 +1,11 @@
+Flat Diagrams
+E♭  D♭
+one two
+
+[Chord Diagrams]
+
+E♭
+x 6 8 8 8 6   (fr. 6)
+
+D♭
+x 4 6 6 6 4   (fr. 4)

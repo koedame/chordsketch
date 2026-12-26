@@ -1,0 +1,11 @@
+{title: Section Label Attributes}
+{start_of_verse: label="V 1"}
+one
+{end_of_verse}
+{start_of_bridge label="Bridge A"}
+two
+{end_of_bridge}
+{start_of_chorus label="Refrain"}
+three
+{end_of_chorus}
+{chorus: label="Again"}
