@@ -121,7 +121,10 @@ export interface ChordproChord {
   name: string;
   /** Parsed components — `null` when notation could not be recognised. */
   detail: ChordproChordDetail | null;
-  /** Display override set by `{define}` with `display=`. */
+  /**
+   * Text to show instead of `name`: the `{define}` `display=` override, or
+   * the text of an annotation (`[*Coda]`) without its `*`.
+   */
   display: string | null;
 }
 

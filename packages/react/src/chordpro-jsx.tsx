@@ -442,8 +442,55 @@ function renderLyricsTextWithChars(
 // public surface).
 export { unicodeAccidentals } from './music-glyphs';
 
+function isAnnotationName(name: string): boolean {
+  return name.length > 1 && name.startsWith('*');
+}
+
+function typesetChordName(name: string): string {
+  return isAnnotationName(name) ? name.slice(1) : unicodeAccidentals(name);
+}
+
 function renderChord(chord: ChordproChord): string {
-  return unicodeAccidentals(chord.display ?? chord.name);
+  return isAnnotationName(chord.name)
+    ? chord.display ?? chord.name.slice(1)
+    : unicodeAccidentals(chord.display ?? chord.name);
+}
+
+function sectionLabelValue(value: string | null): string | null {
+  if (value === null) return null;
+  let rest = value.trim();
+  let label: string | null = null;
+  let count = 0;
+  let allQuoted = true;
+  while (rest !== '') {
+    const name = /^[A-Za-z][A-Za-z0-9_-]*/.exec(rest)?.[0];
+    if (name === undefined) return value;
+    let after = rest.slice(name.length).trimStart();
+    if (!after.startsWith('=')) return value;
+    after = after.slice(1).trimStart();
+    const quote = after[0];
+    if (quote === undefined) return value;
+    let attribute: string;
+    let tail: string;
+    if (quote === '"' || quote === "'") {
+      const close = after.indexOf(quote, 1);
+      if (close < 0) return value;
+      attribute = after.slice(1, close);
+      tail = after.slice(close + 1);
+    } else {
+      allQuoted = false;
+      const space = after.search(/\s/);
+      const end = space < 0 ? after.length : space;
+      attribute = after.slice(0, end);
+      tail = after.slice(end);
+    }
+    if (tail !== '' && !/^\s/.test(tail)) return value;
+    if (label === null && name.toLowerCase() === 'label') label = attribute;
+    count += 1;
+    rest = tail.trimStart();
+  }
+  if (label !== null) return label;
+  return count > 0 && allQuoted ? null : value;
 }
 
 // ---- Grid line tokeniser ------------------------------------------
@@ -652,7 +699,7 @@ function renderGridLine(
   const raw = line.segments
     .map((s) => {
       if (s.chord) {
-        return `[${unicodeAccidentals(renderChord(s.chord))}]${s.text}`;
+        return `[${s.chord.name}]${s.text}`;
       }
       return s.text;
     })
@@ -1037,7 +1084,7 @@ function renderGridLine(
           return (
             <span key={idx} className="grid-beat">
               <span className="grid-chord" style={chordStyle ?? undefined}>
-                {unicodeAccidentals(slot.names[0]!)}
+                {typesetChordName(slot.names[0]!)}
               </span>
             </span>
           );
@@ -1055,7 +1102,7 @@ function renderGridLine(
                   </span>
                 ) : null}
                 <span className="grid-chord" style={chordStyle ?? undefined}>
-                  {name.length > 0 ? unicodeAccidentals(name) : ''}
+                  {name.length > 0 ? typesetChordName(name) : ''}
                 </span>
               </Fragment>
             ))}
@@ -2340,7 +2387,9 @@ function LyricsLine({
         // usable while audio plays (#2652 follow-up). When no selection
         // is wired (e.g. a preview-only host), the chord is a pure play
         // button.
-        const audioEnabled = Boolean(chordAudio?.enabled) && isRealChord;
+        const isAnnotation =
+          segment.chord != null && isAnnotationName(segment.chord.name);
+        const audioEnabled = Boolean(chordAudio?.enabled) && isRealChord && !isAnnotation;
         const selectionEnabled = reposition != null && nudgeCtx != null && isRealChord;
         const playChord = (el: HTMLElement): void => {
           chordAudio?.play(segment.chord?.name ?? '');
@@ -2434,6 +2483,7 @@ function LyricsLine({
           <span key={i} className="chord-block">
             {segment.chord ? (
               diagrams &&
+              !isAnnotation &&
               (diagrams.mode === 'inline' || diagrams.mode === 'hover') ? (
                 // chordsketch inline / hover diagram above the lyric.
                 // `<ChordCell>` is a component so its
@@ -3193,7 +3243,9 @@ function collectChordNames(song: ChordproSong): GridChord[] {
   for (const line of song.lines) {
     if (line.kind === 'lyrics') {
       for (const seg of line.value.segments) {
-        if (seg.chord) add(seg.chord.display ?? seg.chord.name, seg.chord.name);
+        if (seg.chord && !isAnnotationName(seg.chord.name)) {
+          add(seg.chord.display ?? seg.chord.name, seg.chord.name);
+        }
       }
     } else if (line.kind === 'directive') {
       const kind = line.value.kind;
@@ -4396,7 +4448,7 @@ function handleDirective(
           if (!v.includes('=')) return v.length > 0 ? v : null;
           return null;
         })()
-      : (directive.value ?? null);
+      : sectionLabelValue(directive.value ?? null);
     ctx.section = {
       name: SECTION_TAG_TO_NAME[kind.tag]!,
       label: gridLabel,
@@ -4418,7 +4470,7 @@ function handleDirective(
       // `{start_of_<name>}` directives. Sanitisation is the same
       // JS port as `sanitize_css_class` above.
       name: `section-${sanitizeCssClass(kind.value)}`,
-      label: directive.value ?? null,
+      label: sectionLabelValue(directive.value ?? null),
       children: [],
       startLine: key,
       gridShape: null,
@@ -4451,7 +4503,8 @@ function handleDirective(
   // been declared the recall has nothing to replay; emit just
   // the label so the CSS hook still lands.
   if (kind.tag === 'chorus') {
-    const labelText = directive.value ?? ctx.lastChorusLabel ?? 'Chorus';
+    const labelText =
+      sectionLabelValue(directive.value ?? null) ?? ctx.lastChorusLabel ?? 'Chorus';
     const replay = ctx.lastChorusBody;
     pushElement(
       ctx,

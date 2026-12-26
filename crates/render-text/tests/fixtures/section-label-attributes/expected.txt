@@ -1,0 +1,9 @@
+Section Label Attributes
+[Verse: V 1]
+one
+[Bridge: Bridge A]
+two
+[Chorus: Refrain]
+three
+[Chorus: Again]
+three

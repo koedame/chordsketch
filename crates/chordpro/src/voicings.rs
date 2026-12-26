@@ -51,13 +51,13 @@ struct StaticVoicing {
 }
 
 impl StaticVoicing {
-    fn to_diagram(&self) -> DiagramData {
+    fn to_diagram(&self, requested_name: &str) -> DiagramData {
         let frets = self.frets.to_vec();
         // Synthesise a fingering from the shape so curated voicings show the
         // same finger numbers as every other generated diagram.
         let fingers = crate::chord_diagram_impl::assign_fingers(&frets);
         DiagramData {
-            name: self.name.to_string(),
+            name: requested_name.to_string(),
             display_name: None,
             strings: self.frets.len(),
             frets_shown: DEFAULT_FRETS_SHOWN,
@@ -666,7 +666,8 @@ pub(crate) fn flat_to_sharp(name: &str) -> Option<String> {
 /// Looks up a guitar voicing for `chord_name`.
 ///
 /// Returns `None` if no voicing is available for the requested chord.
-/// Accepts both sharp and flat spellings (e.g., `"Bb"` → same as `"A#"`).
+/// Accepts both sharp and flat spellings (e.g., `"Bb"` → same as `"A#"`);
+/// the diagram is named as asked.
 #[must_use]
 pub fn guitar_voicing(chord_name: &str) -> Option<DiagramData> {
     let canonical = flat_to_sharp(chord_name);
@@ -680,7 +681,7 @@ pub fn guitar_voicing(chord_name: &str) -> Option<DiagramData> {
     ];
     for table in tables {
         if let Some(v) = table.iter().find(|v| v.name == name) {
-            return Some(v.to_diagram());
+            return Some(v.to_diagram(chord_name));
         }
     }
     None
@@ -697,7 +698,7 @@ pub fn ukulele_voicing(chord_name: &str) -> Option<DiagramData> {
     let tables: &[&[StaticVoicing]] = &[UKULELE_MAJOR, UKULELE_MINOR, UKULELE_DOM7];
     for table in tables {
         if let Some(v) = table.iter().find(|v| v.name == name) {
-            return Some(v.to_diagram());
+            return Some(v.to_diagram(chord_name));
         }
     }
     None
@@ -1592,11 +1593,8 @@ mod tests {
 
     #[test]
     fn lookup_diagram_flat_alias_resolved() {
-        // Bb is stored internally as A# in the guitar table; lookup_diagram
-        // accepts flat input and returns a diagram (name comes from the DB entry).
         let d = lookup_diagram("Bb", &[], "guitar", 5).unwrap();
-        // The DB stores "A#" internally; the returned name reflects that.
-        assert_eq!(d.name, "A#");
+        assert_eq!(d.name, "Bb");
     }
 
     #[test]

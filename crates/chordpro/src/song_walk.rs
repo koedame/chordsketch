@@ -16,11 +16,13 @@
 //! Keeping them here means a change to any of these rules lands in one
 //! place and every renderer picks it up together.
 
-use crate::ast::{CapoValidation, CommentStyle, Directive, Line, LyricsLine, Song};
+use crate::ast::{CapoValidation, CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
 use crate::config::Config;
 use crate::notation::NotationKind;
 use crate::render_result::push_warning;
-use crate::transpose::effective_transpose;
+use crate::transpose::{
+    effective_transpose, transpose_chord_with_style, transposed_key_prefers_flat,
+};
 
 /// Maximum number of `{chorus}` recall directives rendered per song.
 ///
@@ -225,6 +227,59 @@ impl NotationSkip {
         }
         true
     }
+}
+
+/// The chord names the body shows, unique and in order of first appearance.
+///
+/// Each chord is spelled with the transpose offset in force where it appears
+/// (`{transpose}`, `{capo}` and `cli_transpose`), so chord diagrams match the
+/// chord lines above them.
+#[must_use]
+pub fn displayed_chord_names(song: &Song, cli_transpose: i8) -> Vec<String> {
+    let mut ignored = Vec::new();
+    let mut transpose = SongTranspose::new(song, cli_transpose, &mut ignored);
+    let mut chorus = ChorusTracker::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    let mut add = |line: &Line, offset: i8| {
+        let Line::Lyrics(lyrics) = line else { return };
+        for chord in lyrics.segments.iter().filter_map(|s| s.chord.as_ref()) {
+            if chord.is_annotation() {
+                continue;
+            }
+            let name = if offset == 0 {
+                chord.name.clone()
+            } else {
+                let prefer_flat = transposed_key_prefers_flat(&song.metadata, offset);
+                transpose_chord_with_style(chord, offset, prefer_flat).name
+            };
+            if seen.insert(name.clone()) {
+                names.push(name);
+            }
+        }
+    };
+    for line in &song.lines {
+        match line {
+            Line::Directive(d) => match d.kind {
+                DirectiveKind::Transpose => {
+                    transpose.apply_directive(d.value.as_deref(), &mut ignored);
+                }
+                DirectiveKind::StartOfChorus => chorus.start(),
+                DirectiveKind::EndOfChorus => chorus.end(),
+                DirectiveKind::Chorus if chorus.try_recall(&mut ignored) => {
+                    for recalled in chorus.body() {
+                        add(recalled, transpose.offset());
+                    }
+                }
+                _ => {}
+            },
+            _ => {
+                chorus.record(line);
+                add(line, transpose.offset());
+            }
+        }
+    }
+    names
 }
 
 /// Where a recalled chorus body is drawn. The walk over the body is the

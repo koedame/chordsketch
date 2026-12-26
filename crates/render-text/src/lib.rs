@@ -6,8 +6,11 @@
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::formatting::BodySection;
+use chordsketch_chordpro::internal::grid::display_grid_row;
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, displayed_chord_names,
+    replay_chorus_body,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
@@ -110,6 +113,7 @@ fn render_song_impl(
     // The most recently defined chorus body, re-rendered at recall time so
     // the current transpose offset is applied.
     let mut chorus = ChorusTracker::default();
+    let mut section = BodySection::default();
 
     // #1971: parity with the PDF renderer (#1825). When inside a
     // `{start_of_<tag>} … {end_of_<tag>}` pair for a notation block
@@ -147,9 +151,14 @@ fn render_song_impl(
             Line::Lyrics(lyrics_line) => {
                 chorus.record(line);
                 let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose.offset());
-                render_lyrics(lyrics_line, transpose.offset(), prefer_flat, &mut output);
+                if section.is_grid() {
+                    render_grid_row(lyrics_line, transpose.offset(), prefer_flat, &mut output);
+                } else {
+                    render_lyrics(lyrics_line, transpose.offset(), prefer_flat, &mut output);
+                }
             }
             Line::Directive(directive) => {
+                section.apply(&directive.kind);
                 // Metadata directives are already rendered via song.metadata;
                 // skip them in the body to avoid duplicate output —
                 // except `{key}` / `{tempo}` / `{time}`, which are
@@ -237,7 +246,7 @@ fn render_song_impl(
                 // flip the skip window on. The section header still
                 // renders so readers see where the block was.
                 if let Some(kind) = NotationKind::from_start_directive(&directive.kind) {
-                    render_section_header(kind.label(), &directive.value, &mut output);
+                    render_section_header(kind.label(), &directive.label_value(), &mut output);
                     let placeholder = notation_skip.begin(kind, "Text", warnings);
                     output.push(placeholder);
                     continue;
@@ -270,7 +279,7 @@ fn render_song_impl(
                             let offset = transpose.offset();
                             let prefer_flat = transposed_key_prefers_flat(&song.metadata, offset);
                             render_chorus_recall(
-                                &directive.value,
+                                &directive.label_value(),
                                 chorus.body(),
                                 offset,
                                 prefer_flat,
@@ -313,8 +322,7 @@ fn render_song_impl(
             // listing the chord names so the reader knows which chords are in use.
             let kbd_defines = song.keyboard_defines();
             let displays = song.define_displays();
-            let voicings: Vec<_> = song
-                .used_chord_names()
+            let voicings: Vec<_> = displayed_chord_names(song, cli_transpose)
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
@@ -352,8 +360,7 @@ fn render_song_impl(
             );
             let defines = song.fretted_defines();
             let displays = song.define_displays();
-            let diagrams: Vec<_> = song
-                .used_chord_names()
+            let diagrams: Vec<_> = displayed_chord_names(song, cli_transpose)
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
@@ -558,10 +565,10 @@ fn render_lyrics(
         // transposition, so the chord line matches the `[Key: ...]` line and
         // the diagram titles. Width is measured on the typeset string below.
         let chord_name: String = match &segment.chord {
-            Some(chord) if transpose_offset != 0 => unicode_accidentals(
-                transpose_chord_with_style(chord, transpose_offset, prefer_flat).display_name(),
-            ),
-            Some(chord) => unicode_accidentals(chord.display_name()),
+            Some(chord) if transpose_offset != 0 => {
+                transpose_chord_with_style(chord, transpose_offset, prefer_flat).typeset_name()
+            }
+            Some(chord) => chord.typeset_name(),
             None => String::new(),
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
@@ -602,6 +609,16 @@ fn render_lyrics(
 
     output.push(chord_line.trim_end().to_string());
     output.push(lyric_line.trim_end().to_string());
+}
+
+fn render_grid_row(
+    line: &LyricsLine,
+    transpose_offset: i8,
+    prefer_flat: bool,
+    output: &mut Vec<String>,
+) {
+    let row = display_grid_row(&line.text(), transpose_offset, prefer_flat);
+    output.push(expand_tabs(&row, 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -681,6 +698,7 @@ fn render_chorus_recall(
     replay_chorus_body(
         chorus_body,
         &mut TextReplay {
+            section: BodySection::default(),
             transpose_offset,
             prefer_flat,
             output,
@@ -691,6 +709,7 @@ fn render_chorus_recall(
 
 /// [`ChorusReplay`] sink that appends the recalled chorus as text lines.
 struct TextReplay<'a> {
+    section: BodySection,
     transpose_offset: i8,
     prefer_flat: bool,
     output: &'a mut Vec<String>,
@@ -699,7 +718,11 @@ struct TextReplay<'a> {
 
 impl ChorusReplay for TextReplay<'_> {
     fn lyrics(&mut self, line: &LyricsLine) {
-        render_lyrics(line, self.transpose_offset, self.prefer_flat, self.output);
+        if self.section.is_grid() {
+            render_grid_row(line, self.transpose_offset, self.prefer_flat, self.output);
+        } else {
+            render_lyrics(line, self.transpose_offset, self.prefer_flat, self.output);
+        }
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {
@@ -711,6 +734,7 @@ impl ChorusReplay for TextReplay<'_> {
     }
 
     fn directive(&mut self, directive: &Directive) {
+        self.section.apply(&directive.kind);
         render_directive(directive, self.output, self.warnings);
     }
 }

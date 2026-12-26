@@ -232,6 +232,7 @@ impl Song {
     }
 
     /// Returns the unique chord names used in the song, in order of first appearance.
+    /// Annotations (`[*Coda]`) are not chords and are left out.
     ///
     /// Scans every [`LyricsSegment`] in every [`LyricsLine`] in the song. The
     /// returned names are the raw chord strings as they appear in the source
@@ -245,6 +246,7 @@ impl Song {
             if let Line::Lyrics(lyrics) = line {
                 for seg in &lyrics.segments {
                     if let Some(ref chord) = seg.chord
+                        && !chord.is_annotation()
                         && seen.insert(chord.name.clone())
                     {
                         result.push(chord.name.clone());
@@ -672,7 +674,8 @@ pub struct Chord {
     pub name: String,
     /// The parsed chord components, if the chord notation was recognized.
     pub detail: Option<crate::chord::ChordDetail>,
-    /// An alternative display name set by `{define}` with `display` attribute.
+    /// The text to show instead of `name`: the `display` attribute of a
+    /// `{define}`, or the text of an annotation (`[*Coda]` shows `Coda`).
     ///
     /// When present, renderers should show this instead of `name`.
     pub display: Option<String>,
@@ -688,10 +691,30 @@ impl Chord {
     pub fn new(name: impl Into<String>) -> Self {
         let name = name.into();
         let detail = crate::chord::parse_chord(&name);
+        let display = annotation_text(&name).map(str::to_string);
         Self {
             name,
             detail,
-            display: None,
+            display,
+        }
+    }
+
+    /// Whether this is an annotation (`[*Coda]`): free text placed where a
+    /// chord goes. It is not a chord, so it is never transposed, typeset or
+    /// given a diagram.
+    #[must_use]
+    pub fn is_annotation(&self) -> bool {
+        annotation_text(&self.name).is_some()
+    }
+
+    /// The display name as renderers print it: chord names get `♭` / `♯`,
+    /// annotation text is left as written.
+    #[must_use]
+    pub fn typeset_name(&self) -> String {
+        if self.is_annotation() {
+            self.display_name().to_string()
+        } else {
+            crate::typography::unicode_accidentals(self.display_name())
         }
     }
 
@@ -745,6 +768,10 @@ impl Chord {
 
         Some(result)
     }
+}
+
+fn annotation_text(name: &str) -> Option<&str> {
+    name.strip_prefix('*').filter(|text| !text.is_empty())
 }
 
 impl core::fmt::Display for Chord {
@@ -1881,6 +1908,39 @@ pub struct Directive {
     pub selector: Option<String>,
 }
 
+fn attribute_list(value: &str) -> Option<Vec<(&str, &str)>> {
+    let mut rest = value.trim();
+    let mut attributes = Vec::new();
+    let mut all_quoted = true;
+    while !rest.is_empty() {
+        let name_len = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or(rest.len());
+        let (name, after) = rest.split_at(name_len);
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let (attribute, tail) = match after.chars().next()? {
+            quote @ ('"' | '\'') => after[1..].split_once(quote)?,
+            _ => {
+                all_quoted = false;
+                let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                after.split_at(end)
+            }
+        };
+        if !(tail.is_empty() || tail.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        attributes.push((name, attribute));
+        rest = tail.trim_start();
+    }
+    let labelled = attributes
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("label"));
+    (!attributes.is_empty() && (all_quoted || labelled)).then_some(attributes)
+}
+
 /// The heading of a section: the word from [`DirectiveKind::section_label`]
 /// plus the optional text that follows it (`Chorus: Last time`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1895,18 +1955,36 @@ impl Directive {
     /// The heading to show for this directive when it starts a section, or
     /// `None` when it is not a section start.
     ///
-    /// For `{start_of_grid}` the value is resolved through
-    /// [`crate::grid::heading_value`] so an attribute payload
-    /// (`shape="1+4x4+1" label="Intro"`) never leaks into the heading.
+    /// The value is resolved through [`label_value`](Self::label_value) so an
+    /// attribute payload (`label="Intro"`) never leaks into the heading.
     #[must_use]
     pub fn section_heading(&self) -> Option<SectionHeading> {
         let label = self.kind.section_label()?;
-        let value = if self.kind == DirectiveKind::StartOfGrid {
-            crate::grid::heading_value(self.value.as_deref())
-        } else {
-            self.value.clone()
-        };
-        Some(SectionHeading { label, value })
+        Some(SectionHeading {
+            label,
+            value: self.label_value(),
+        })
+    }
+
+    /// The label text this directive's value carries, for a section start or
+    /// a `{chorus}` recall.
+    ///
+    /// `label="Verse 2"` yields `Verse 2`, an attribute list without a label
+    /// yields `None`, and any other value is the label itself (the colon form
+    /// `{start_of_verse: Verse 2}`).
+    #[must_use]
+    pub fn label_value(&self) -> Option<String> {
+        if self.kind == DirectiveKind::StartOfGrid {
+            return crate::grid::heading_value(self.value.as_deref());
+        }
+        let value = self.value.as_deref()?;
+        match attribute_list(value) {
+            Some(attributes) => attributes
+                .into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("label"))
+                .map(|(_, label)| label.to_string()),
+            None => Some(value.to_string()),
+        }
     }
 
     /// Creates a directive with both a name and a value.

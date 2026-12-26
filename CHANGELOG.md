@@ -42,6 +42,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Chords in a grid follow transposition and `{capo}`.** `--transpose`,
+  `{transpose}` and `{capo}` moved the chords over the lyrics but left the
+  chords inside `{start_of_grid}` as written, in the text, HTML and PDF
+  renderers and in `transpose()`. The chords under a `{chorus}` recall that
+  holds a grid now move too.
+- **Chord diagrams below a song match its chords.** The diagrams were drawn
+  for the chords as written, so a transposed or capo song showed diagrams for
+  chords that no longer appeared above the lyrics. A chord written `Eb` or
+  `Db` also keeps its flat in the diagram title (it was titled `D♯`, `C♯`),
+  and the chord diagram functions of the library and the bindings now name a
+  diagram as it was asked for.
+- **Grid chords are typeset with `♭` and `♯` in every output.** HTML did this
+  already; text and PDF printed `b` and `#` in grids.
+- **PDF: `♭` and `♯` no longer overlap the next character in Courier text**,
+  such as grid rows and tab lines.
+- **Annotations are no longer read as chords.** `[*Coda]` was drawn as a chord
+  named `*Coda`. The text, HTML, PDF and React outputs now print `Coda`
+  without the `*`, never transpose or re-spell it, and draw no diagram for it;
+  MusicXML export writes no harmony for it. In the AST and its JSON, an
+  annotation keeps `*Coda` in `name` and carries `Coda` in `display`, and
+  `Song::used_chord_names` leaves annotations out.
+- **A `label` attribute on a section is read as the label.**
+  `{start_of_verse: label="V 1"}` was headed `[Verse: label="V 1"]`; it is now
+  headed `[Verse: V 1]`, also in `{chorus}` recalls and MusicXML section names.
 - **PDF: enlarged text no longer overlaps.** Text made larger with a size
   directive was drawn over the line above it, and over its own chords. A
   `{chorus}` recall now also keeps the directives set inside the chorus.
