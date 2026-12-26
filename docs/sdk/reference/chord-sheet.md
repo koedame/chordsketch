@@ -61,7 +61,11 @@ Returns `{ ast, warnings, loading, error, transposedKey }`. The
 hook lazy-loads `@chordsketch/wasm` on first call and re-parses on
 every source / option change. `ast` is the
 [`ChordproSong`](https://github.com/koedame/chordsketch/blob/main/packages/react/src/chordpro-ast.ts)
-JSON-shaped AST.
+JSON-shaped AST, already transposed. A `key` directive line carries
+`soundingKey` when its key sounds different from what is written, and a
+`chorus` line carries `recall` when the replayed chorus differs from the
+definition. `transposedKey` is the song key as it sounds, or `null` when it is
+the written one.
 
 | Option | Type | Description |
 |---|---|---|

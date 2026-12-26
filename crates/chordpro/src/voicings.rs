@@ -775,8 +775,9 @@ pub fn lookup_diagram(
         "charango" => None,
         _ => guitar_voicing(chord_name),
     };
-    if curated.is_some() {
-        return curated;
+    if let Some(mut diagram) = curated {
+        diagram.name = chord_name.to_string();
+        return Some(diagram);
     }
 
     // 3. Algorithmic synthesis. The curated tables cover only a few chord
@@ -1591,12 +1592,14 @@ mod tests {
     }
 
     #[test]
-    fn lookup_diagram_flat_alias_resolved() {
-        // Bb is stored internally as A# in the guitar table; lookup_diagram
-        // accepts flat input and returns a diagram (name comes from the DB entry).
-        let d = lookup_diagram("Bb", &[], "guitar", 5).unwrap();
-        // The DB stores "A#" internally; the returned name reflects that.
-        assert_eq!(d.name, "A#");
+    fn lookup_diagram_titles_a_curated_shape_with_the_spelling_asked_for() {
+        for instrument in ["guitar", "ukulele"] {
+            let flat = lookup_diagram("Bb", &[], instrument, 5).unwrap();
+            let sharp = lookup_diagram("A#", &[], instrument, 5).unwrap();
+            assert_eq!(flat.title(), "Bb");
+            assert_eq!(sharp.title(), "A#");
+            assert_eq!(flat.frets, sharp.frets);
+        }
     }
 
     #[test]

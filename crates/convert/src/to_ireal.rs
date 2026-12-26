@@ -12,6 +12,7 @@
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::internal::chord::find_bass_slash;
+use chordsketch_chordpro::internal::song_walk::{TransposeStack, parse_transpose_value};
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord as IrealChord,
     ChordQuality, ChordRoot, ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
@@ -139,6 +140,7 @@ fn populate_extras_from_directives(
     // Other `{meta}` lines (e.g. arbitrary key-value pairs) are
     // recorded as a single `LossyDrop` warning above; here we
     // only consume the `style` flavour.
+    let mut transposed = TransposeStack::default();
     for line in &source.lines {
         if let Line::Directive(d) = line {
             if d.name == "meta"
@@ -151,23 +153,42 @@ fn populate_extras_from_directives(
                 }
             }
             // Some ChordPro files set `{transpose: N}`. iReal stores
-            // transpose in `[-11, 11]`. Parse as i32 so values outside
-            // the i8 range are still detected and warned about rather
+            // transpose in `[-11, 11]`. The parsed number is `i32`, so values
+            // outside the i8 range are still detected and warned about rather
             // than silently dropped by a parse failure.
             if d.kind == DirectiveKind::Transpose
                 && let Some(value) = d.value.as_deref()
-                && let Ok(n) = value.trim().parse::<i32>()
+                && let Some(parsed) = parse_transpose_value(value)
             {
+                transposed.push(parsed);
+                let n = transposed.semitones();
+                if parsed.spelling.is_some() {
+                    warnings.push(ConversionWarning::new(
+                        WarningKind::LossyDrop,
+                        format!(
+                            "the accidental spelling in {{transpose: {value}}} was dropped — \
+                             iReal stores only the number of semitones"
+                        ),
+                    ));
+                }
                 let clamped = n.clamp(-11, 11) as i8;
                 if n != i32::from(clamped) {
                     warnings.push(ConversionWarning::new(
                                 WarningKind::LossyDrop,
                                 format!(
-                                    "{{transpose: {n}}} clamped to {clamped} — iReal transpose range is [-11, 11]"
+                                    "transpose of {n} semitones clamped to {clamped} — iReal transpose range is [-11, 11]"
                                 ),
                             ));
                 }
                 ireal.transpose = clamped;
+            } else if d.kind == DirectiveKind::Transpose
+                && matches!(d.value.as_deref(), None | Some(""))
+            {
+                transposed.pop();
+                let outer = transposed.semitones();
+                if outer != 0 {
+                    ireal.transpose = outer.clamp(-11, 11) as i8;
+                }
             }
         }
     }
@@ -748,6 +769,24 @@ mod tests {
     }
 
     #[test]
+    fn transpose_directive_with_a_spelling_suffix_keeps_the_semitones_and_warns() {
+        let mut song = song_with_metadata("T", None, None, None, None);
+        song.lines
+            .push(Line::Directive(Directive::with_value("transpose", "3f")));
+        let result = convert(&song).unwrap();
+        assert_eq!(result.output.transpose, 3);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| matches!(w.kind, WarningKind::LossyDrop)
+                    && w.message.contains("accidental spelling")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn transpose_directive_maps_and_warns_when_clamped() {
         // In-range value: no warning, stored as-is.
         let mut song = song_with_metadata("T", None, None, None, None);
@@ -776,6 +815,29 @@ mod tests {
             ),
             "out-of-range transpose must warn"
         );
+    }
+
+    fn stored_transpose(values: &[Option<&str>]) -> i8 {
+        let mut song = song_with_metadata("T", None, None, None, None);
+        for value in values {
+            song.lines.push(Line::Directive(match value {
+                Some(value) => Directive::with_value("transpose", *value),
+                None => Directive::name_only("transpose"),
+            }));
+        }
+        convert(&song).unwrap().output.transpose
+    }
+
+    #[test]
+    fn transpose_closed_by_a_value_less_directive_is_kept() {
+        assert_eq!(stored_transpose(&[Some("2"), None]), 2);
+        assert_eq!(stored_transpose(&[Some("2"), Some("")]), 2);
+    }
+
+    #[test]
+    fn value_less_transpose_returns_to_the_outer_transposition() {
+        assert_eq!(stored_transpose(&[Some("2"), Some("3")]), 5);
+        assert_eq!(stored_transpose(&[Some("2"), Some("3"), None]), 2);
     }
 
     #[test]

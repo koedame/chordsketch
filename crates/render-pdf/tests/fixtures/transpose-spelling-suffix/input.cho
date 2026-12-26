@@ -1,0 +1,21 @@
+{title: Spelling Suffix}
+{key: C}
+{diagrams: guitar}
+{start_of_chorus}
+[C]one [F]two [G]three
+{end_of_chorus}
+{transpose: 3f}
+{key: C}
+[C]one [F]two [G]three
+{chorus}
+{transpose}
+{transpose: 3s}
+{key: C}
+[C]one [F]two [G]three
+{chorus}
+{transpose: -2}
+[C]one [F]two [G]three
+{transpose}
+[C]one [F]two [G]three
+{transpose}
+[C]one [F]two [G]three

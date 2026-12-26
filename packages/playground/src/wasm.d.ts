@@ -68,9 +68,8 @@ declare module '@chordsketch/wasm' {
   // `*WithWarnings` variants surface the lenient parser's recovered
   // `ParseError` messages alongside the AST so the React preview can
   // render them (round-1 fix for PR #2455). Also carry the
-  // `transposedKey` field — present only when `transpose !== 0` AND
-  // the source's `{key}` directive value parses as a chord — so the
-  // walker can render "Original Key X · Play Key Y". Match the
+  // `transposedKey` field — present only when the source's `{key}`
+  // sounds different from what is written. Match the
   // `ParseChordproResult` shape defined in
   // `crates/wasm/src/lib.rs`.
   export function parseChordproWithWarnings(input: string): {

@@ -1,0 +1,58 @@
+Spelling Suffix
+[Key: C major]
+[Chorus]
+C   F   G
+one two three
+[Key: E♭ major]
+E♭  A♭  B♭
+one two three
+[Chorus]
+E♭  A♭  B♭
+one two three
+[Key: D♯ major]
+D♯  G♯  A♯
+one two three
+[Chorus]
+D♯  G♯  A♯
+one two three
+C♯  F♯  G♯
+one two three
+D♯  G♯  A♯
+one two three
+C   F   G
+one two three
+
+[Chord Diagrams]
+
+C
+x 3 2 o 1 o
+
+F
+1 3 3 2 1 1
+
+G
+3 2 o o o 3
+
+E♭
+x 6 8 8 8 6   (fr. 6)
+
+A♭
+4 6 6 5 4 4   (fr. 4)
+
+B♭
+x 1 3 3 3 1
+
+D♯
+x 6 8 8 8 6   (fr. 6)
+
+G♯
+4 6 6 5 4 4   (fr. 4)
+
+A♯
+x 1 3 3 3 1
+
+C♯
+x 4 6 6 6 4   (fr. 4)
+
+F♯
+2 4 4 3 2 2   (fr. 2)

@@ -171,6 +171,19 @@ export interface ChordproDirective {
   kind: ChordproDirectiveKind;
   /** `{name-piano}` selector suffix, if present. */
   selector: string | null;
+  /** On `{key}`: the key as it sounds, when that differs from `value`. */
+  soundingKey?: string;
+  /**
+   * On `{chorus}`: the chorus as this recall sounds, when that differs
+   * from the chorus as defined.
+   */
+  recall?: ChordproChorusRecall;
+}
+
+export interface ChordproChorusRecall {
+  /** 1-indexed source line of the first line in `lines`. */
+  startLine: number;
+  lines: ChordproLine[];
 }
 
 /**
