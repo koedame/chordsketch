@@ -2,15 +2,14 @@
 """List the tool calls Claude made in a `claude.yml` run, without any tool output.
 
 The `anthropics/claude-code-action` step writes every message of the session
-to an execution file, but the job log shows none of the commands Claude ran
-and is kept for a short time. This script reads that file and writes a short
-plain-text record: one line per tool call with the tool, its main argument
-(the command for Bash, the path for file tools) and whether the call went
-through, was denied or failed. `claude.yml` uploads the record as a workflow
-artifact, which outlives the log.
+to an execution file, but the job log does not list the tool calls. This
+script reads that file and writes a short plain-text record: one line per tool
+call with the tool, its main argument (the command for Bash, the path for file
+tools) and whether the call went through, was denied or failed. `claude.yml`
+uploads the record as a workflow artifact, so that a denied call can be seen
+and the allow list adjusted.
 
-The workflow runs in a public repository, so the record is built to hold
-nothing secret:
+The artifact is readable outside the project, so the record is kept narrow:
 
 * Tool results are never copied. Only the calls Claude made are.
 * Strings shaped like a credential (GitHub tokens, API keys, authorization

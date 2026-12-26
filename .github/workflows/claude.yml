@@ -53,9 +53,8 @@ jobs:
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: bash .github/scripts/require-same-repo-pr.sh "$PR"
 
-      # The recorder below is copied out of the checkout before Claude runs,
-      # so that a branch Claude edits or a branch that predates the recorder
-      # cannot change or remove it.
+      # Copied out of the checkout first, so that the record below does not
+      # depend on what the branch holds after Claude's run.
       - name: Keep the recorder of Claude's tool calls
         run: cp scripts/summarize-claude-run.py "$RUNNER_TEMP/summarize-claude-run.py"
 
@@ -94,13 +93,12 @@ jobs:
           prompt: |
             Write everything in English (code, comments, commit messages, PR text).
 
-      # The job log shows none of the commands Claude runs, and it is kept
-      # for a short time. This record lists every tool call of the run (the
-      # command for Bash, the path for a file tool) and whether it went
-      # through, was denied or failed. It holds no tool output, and anything
-      # shaped like a credential is replaced, because the artifacts of a
-      # public repository can be downloaded by anyone signed in to GitHub.
-      # The step gets no secret.
+      # The job log does not list Claude's tool calls. This record does (the
+      # command for Bash, the path for a file tool, and whether the call went
+      # through, was denied or failed), so that the list in `claude_args` can
+      # be adjusted when a run is denied something it needs. It holds no tool
+      # output and redacts credential-shaped strings, as the artifact is
+      # readable outside the project.
       - name: Record what Claude ran
         id: record
         if: ${{ always() && steps.claude.outputs.execution_file != '' }}
