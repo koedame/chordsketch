@@ -12,7 +12,6 @@ use chordsketch_chordpro::internal::song_walk::{
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::transpose::{canonical_key_for_display, transpose_chord_with_style};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{

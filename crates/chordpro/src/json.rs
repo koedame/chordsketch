@@ -50,6 +50,7 @@ impl sealed::Sealed for ImageAttributes {}
 impl sealed::Sealed for ChordDefinition {}
 impl sealed::Sealed for Directive {}
 impl sealed::Sealed for DirectiveKind {}
+impl sealed::Sealed for TransposedSong {}
 
 /// Anything that knows how to write itself as JSON into a `String`
 /// buffer.

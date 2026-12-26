@@ -454,9 +454,12 @@ fn sounding_primary_key(
     if let Some(index) = declaration {
         return walked.sounding_keys.get(&index).cloned();
     }
-    let top =
-        chordsketch_chordpro::internal::song_walk::SongTranspose::new(song, cli_transpose, &mut Vec::new())
-            .at(&song.metadata);
+    let top = chordsketch_chordpro::internal::song_walk::SongTranspose::new(
+        song,
+        cli_transpose,
+        &mut Vec::new(),
+    )
+    .at(&song.metadata);
     let authored = song.metadata.key.as_deref()?;
     top.key(authored)
         .filter(|sounding| !top.is_identity() && sounding != authored)
@@ -555,8 +558,11 @@ pub(crate) fn do_parse_chordpro(
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
     // loaded from elsewhere may carry them.
     chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
-    let walked =
-        chordsketch_chordpro::internal::song_walk::transpose_walk(&song, cli_transpose, &mut warnings);
+    let walked = chordsketch_chordpro::internal::song_walk::transpose_walk(
+        &song,
+        cli_transpose,
+        &mut warnings,
+    );
     let transposed_key = sounding_primary_key(&song, &walked, cli_transpose);
     Ok((walked.to_json_string(), warnings, transposed_key))
 }
@@ -2022,8 +2028,7 @@ mod wasm_tests {
     use super::bindings::{
         chord_diagram_svg, chord_diagram_svg_with_defines,
         chord_diagram_svg_with_defines_orientation, chord_diagram_svg_with_orientation,
-        parse_chordpro_with_warnings, parse_chordpro_with_warnings_and_options, parse_irealb,
-        render_html, render_html_with_options, render_html_with_warnings,
+        parse_irealb, render_html, render_html_with_options, render_html_with_warnings,
         render_html_with_warnings_and_options, render_ireal_svg, render_text,
         render_text_with_options, render_text_with_warnings, render_text_with_warnings_and_options,
         serialize_irealb, start, validate, version,
