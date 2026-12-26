@@ -78,5 +78,6 @@ require_relative "chordsketch_uniffi"
 # only their namespace. Mixing it into each one is what lets
 # `rescue Chordsketch::ChordSketchError` catch them all.
 Chordsketch::ChordSketchError.constants.each do |name|
-  Chordsketch::ChordSketchError.const_get(name).include(Chordsketch::ChordSketchError)
+  error_class = Chordsketch::ChordSketchError.const_get(name)
+  error_class.include(Chordsketch::ChordSketchError) if error_class.is_a?(Class)
 end
