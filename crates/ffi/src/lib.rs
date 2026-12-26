@@ -161,13 +161,11 @@ pub fn parse_and_render_pdf(
     ))
 }
 
-/// Structured render result for text / HTML output.
+/// One warning raised while parsing, rendering or converting.
 ///
-/// Returned by [`parse_and_render_text_with_warnings`] and
-/// [`parse_and_render_html_with_warnings`]. See #1827 for the
-/// cross-binding rationale; the plain `parse_and_render_*` variants
-/// forward warnings to stderr via `eprintln!`, which UniFFI-based
-/// consumers (Python, Swift, Kotlin, Ruby) cannot capture structurally.
+/// `kind` is the stable kind name shared by every binding; `line` and
+/// `column` are one-based and present when the warning belongs to one
+/// place in the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChordSketchWarning {
     pub kind: String,
@@ -197,6 +195,13 @@ fn binding_warnings(
     warnings.into_iter().map(ChordSketchWarning::from).collect()
 }
 
+/// Structured render result for text / HTML output.
+///
+/// Returned by [`parse_and_render_text_with_warnings`] and
+/// [`parse_and_render_html_with_warnings`]. See #1827 for the
+/// cross-binding rationale; the plain `parse_and_render_*` variants
+/// forward warnings to stderr via `eprintln!`, which UniFFI-based
+/// consumers (Python, Swift, Kotlin, Ruby) cannot capture structurally.
 #[derive(Debug)]
 pub struct TextRenderWithWarnings {
     /// Rendered text / HTML output.
