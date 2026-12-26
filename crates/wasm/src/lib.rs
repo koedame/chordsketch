@@ -754,8 +754,8 @@ pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, BindingErr
     let value = chordsketch_ireal::json::parse_json(chord_json)
         .map_err(|e| BindingError::invalid_argument(format!("invalid chord JSON: {e}")))?;
     let chord = chordsketch_ireal::Chord::from_json_value(&value)
-    let typography = chordsketch_render_ireal::chord_to_typography(&chord);
         .map_err(|e| BindingError::invalid_argument(format!("invalid chord shape: {e}")))?;
+    let typography = chordsketch_render_ireal::chord_to_typography(&chord);
     let mut out = String::with_capacity(64);
     out.push_str("{\"spans\":[");
     for (i, span) in typography.spans.iter().enumerate() {
