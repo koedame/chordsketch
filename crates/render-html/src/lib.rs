@@ -36,7 +36,7 @@ use chordsketch_chordpro::inline_markup::{SpanAttributes, TextSpan};
 use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
 use chordsketch_chordpro::internal::escape::escape_xml as escape;
 use chordsketch_chordpro::internal::formatting::{
-    StyleElement, StyleProperty, parse_font_size, style_target,
+    BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, SongTranspose, replay_chorus_body,
@@ -103,19 +103,27 @@ impl ElementStyle {
         }
         css
     }
+
+    fn or(&self, fallback: &Self) -> Self {
+        Self {
+            font: self.font.clone().or_else(|| fallback.font.clone()),
+            size: self.size.clone().or_else(|| fallback.size.clone()),
+            colour: self.colour.clone().or_else(|| fallback.colour.clone()),
+        }
+    }
+}
+
+fn style_attr(css: &str) -> String {
+    if css.is_empty() {
+        String::new()
+    } else {
+        format!(" style=\"{}\"", escape(css))
+    }
 }
 
 /// Formatting state for all element types.
 #[derive(Default, Clone)]
-struct FormattingState {
-    text: ElementStyle,
-    chord: ElementStyle,
-    tab: ElementStyle,
-    title: ElementStyle,
-    chorus: ElementStyle,
-    label: ElementStyle,
-    grid: ElementStyle,
-}
+struct FormattingState(StyleSheet<ElementStyle>);
 
 impl FormattingState {
     /// Apply a formatting directive, updating the appropriate style.
@@ -124,19 +132,10 @@ impl FormattingState {
     /// `[MIN_FONT_SIZE, MAX_FONT_SIZE]` to prevent degenerate CSS output from
     /// extreme values, the same range the PDF renderer applies.
     fn apply(&mut self, kind: &DirectiveKind, value: &Option<String>) {
-        // Header/Footer/TOC directives are not rendered in the main body
         let Some((element, property)) = style_target(kind) else {
             return;
         };
-        let style = match element {
-            StyleElement::Text => &mut self.text,
-            StyleElement::Chord => &mut self.chord,
-            StyleElement::Tab => &mut self.tab,
-            StyleElement::Title => &mut self.title,
-            StyleElement::Chorus => &mut self.chorus,
-            StyleElement::Label => &mut self.label,
-            StyleElement::Grid => &mut self.grid,
-        };
+        let style = self.0.element_mut(element);
         match property {
             StyleProperty::Font => style.font = value.clone(),
             StyleProperty::Size => {
@@ -144,6 +143,15 @@ impl FormattingState {
             }
             StyleProperty::Colour => style.colour = value.clone(),
         }
+    }
+
+    fn body(&self, section: BodySection) -> ElementStyle {
+        section
+            .elements()
+            .fold(ElementStyle::default(), |style, element| {
+                style.or(self.0.element(element))
+            })
+            .or(&self.0.text)
     }
 }
 
@@ -244,7 +252,11 @@ fn render_song_body_into(
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, config, warnings);
-    render_metadata(&song.metadata, html);
+    let mut header_fmt = FormattingState::default();
+    for directive in header_formatting(song) {
+        header_fmt.apply(&directive.kind, &directive.value);
+    }
+    render_metadata(&song.metadata, &header_fmt.0.title.to_css(), html);
 
     // Tracks whether a multi-column div is currently open.
     let mut columns_open = false;
@@ -333,6 +345,7 @@ fn render_song_body_into(
     // Saved fmt_state before entering a chorus, restored on EndOfChorus
     // to prevent in-chorus formatting directives from leaking outward.
     let mut saved_fmt_state: Option<FormattingState> = None;
+    let mut section = BodySection::default();
 
     for line in &song.lines {
         match line {
@@ -361,15 +374,23 @@ fn render_song_body_into(
                     buf.push('\n');
                 } else if in_grid {
                     chorus.record(line);
-                    render_grid_line(&lyrics_line.text(), html);
+                    render_grid_line(&lyrics_line.text(), &fmt_state, section, html);
                 } else {
                     chorus.record(line);
                     let transpose_offset = transpose.offset();
                     let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose_offset);
-                    render_lyrics(lyrics_line, transpose_offset, prefer_flat, &fmt_state, html);
+                    render_lyrics(
+                        lyrics_line,
+                        transpose_offset,
+                        prefer_flat,
+                        &fmt_state,
+                        section,
+                        html,
+                    );
                 }
             }
             Line::Directive(directive) => {
+                section.apply(&directive.kind);
                 if directive.kind.is_metadata() {
                     // ChordPro spec: `{key}` / `{tempo}` / `{time}` are
                     // `[Nx] [Pos]` — every declaration applies forward
@@ -534,7 +555,7 @@ fn render_song_body_into(
                 }
                 match &directive.kind {
                     DirectiveKind::StartOfChorus => {
-                        render_section_start(directive, html);
+                        render_section_start(directive, &fmt_state, html);
                         chorus.start();
                         // Save fmt_state so in-chorus formatting directives
                         // do not leak into sections after the chorus.
@@ -618,13 +639,20 @@ fn render_song_body_into(
                                 show_diagrams,
                                 diagram_frets,
                                 diagram_orientation,
+                                &fmt_state,
                                 html,
                             );
                         }
                     }
                     DirectiveKind::EndOfAbc if abc_buf.is_some() => {
                         if let Some(abc_content) = abc_buf.take() {
-                            render_abc_with_fallback(&abc_content, &abc_label, html, warnings);
+                            render_abc_with_fallback(
+                                &abc_content,
+                                &abc_label,
+                                &fmt_state.0.label.to_css(),
+                                html,
+                                warnings,
+                            );
                             abc_label = None;
                         }
                     }
@@ -639,13 +667,20 @@ fn render_song_body_into(
                                 show_diagrams,
                                 diagram_frets,
                                 diagram_orientation,
+                                &fmt_state,
                                 html,
                             );
                         }
                     }
                     DirectiveKind::EndOfLy if ly_buf.is_some() => {
                         if let Some(ly_content) = ly_buf.take() {
-                            render_ly_with_fallback(&ly_content, &ly_label, html, warnings);
+                            render_ly_with_fallback(
+                                &ly_content,
+                                &ly_label,
+                                &fmt_state.0.label.to_css(),
+                                html,
+                                warnings,
+                            );
                             ly_label = None;
                         }
                     }
@@ -660,6 +695,7 @@ fn render_song_body_into(
                                 show_diagrams,
                                 diagram_frets,
                                 diagram_orientation,
+                                &fmt_state,
                                 html,
                             );
                         }
@@ -669,6 +705,7 @@ fn render_song_body_into(
                             render_musicxml_with_fallback(
                                 &musicxml_content,
                                 &musicxml_label,
+                                &fmt_state.0.label.to_css(),
                                 html,
                                 warnings,
                             );
@@ -704,7 +741,7 @@ fn render_song_body_into(
                         // `shape="..."`), suppress it entirely
                         // so the heading reads "Grid" instead of
                         // the raw attribute string.
-                        render_section_start(directive, html);
+                        render_section_start(directive, &fmt_state, html);
                         in_grid = true;
                     }
                     DirectiveKind::EndOfGrid => {
@@ -731,6 +768,7 @@ fn render_song_body_into(
                             show_diagrams,
                             diagram_frets,
                             diagram_orientation,
+                            &fmt_state,
                             html,
                         );
                     }
@@ -738,7 +776,7 @@ fn render_song_body_into(
             }
             Line::Comment(style, text) => {
                 chorus.record(line);
-                render_comment(*style, text, html);
+                render_comment(*style, text, &fmt_state.body(section).to_css(), html);
             }
             Line::Empty => {
                 chorus.record(line);
@@ -1254,13 +1292,17 @@ img { max-width: 100%; height: auto; }
 /// The meta strip is suppressed entirely when none of the
 /// artist / key / capo / tempo / time fields are populated, so a
 /// minimal `{title: T}`-only document still renders just an `<h1>`.
-fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, html: &mut String) {
+fn render_metadata(
+    metadata: &chordsketch_chordpro::ast::Metadata,
+    title_css: &str,
+    html: &mut String,
+) {
     // Build the header contents first so we know whether to emit
     // the wrapping `<header>` at all — an empty AST with no
     // metadata should not produce an empty header landmark.
     let mut inner = String::new();
     if let Some(title) = &metadata.title {
-        let _ = writeln!(inner, "<h1>{}</h1>", escape(title));
+        let _ = writeln!(inner, "<h1{}>{}</h1>", style_attr(title_css), escape(title));
     }
     for subtitle in &metadata.subtitles {
         let _ = writeln!(inner, "<h2>{}</h2>", escape(subtitle));
@@ -1424,8 +1466,11 @@ fn render_lyrics(
     transpose_offset: i8,
     prefer_flat: bool,
     fmt_state: &FormattingState,
+    section: BodySection,
     html: &mut String,
 ) {
+    let chord_attr = style_attr(&fmt_state.0.chord.to_css());
+    let text_attr = style_attr(&fmt_state.body(section).to_css());
     html.push_str("<div class=\"line\">");
 
     for segment in &lyrics_line.segments {
@@ -1444,21 +1489,11 @@ fn render_lyrics(
             // live React preview. Sister-site to
             // `packages/react/src/chordpro-jsx.tsx`.
             let display_name = unicode_accidentals(&raw_display);
-            let chord_css = fmt_state.chord.to_css();
-            if chord_css.is_empty() {
-                let _ = write!(
-                    html,
-                    "<span class=\"chord\">{}</span>",
-                    escape(&display_name)
-                );
-            } else {
-                let _ = write!(
-                    html,
-                    "<span class=\"chord\" style=\"{}\">{}</span>",
-                    escape(&chord_css),
-                    escape(&display_name)
-                );
-            }
+            let _ = write!(
+                html,
+                "<span class=\"chord\"{chord_attr}>{}</span>",
+                escape(&display_name)
+            );
         } else if lyrics_line.has_chords() {
             // U+00A0 (NBSP) inside the chord placeholder so the
             // inline-flex `.chord-block` column reserves a full
@@ -1470,16 +1505,7 @@ fn render_lyrics(
             html.push_str("<span class=\"chord\" aria-hidden=\"true\">\u{00A0}</span>");
         }
 
-        let text_css = fmt_state.text.to_css();
-        if text_css.is_empty() {
-            html.push_str("<span class=\"lyrics\">");
-        } else {
-            let _ = write!(
-                html,
-                "<span class=\"lyrics\" style=\"{}\">",
-                escape(&text_css)
-            );
-        }
+        let _ = write!(html, "<span class=\"lyrics\"{text_attr}>");
         if segment.has_markup() {
             render_spans(&segment.spans, html);
         } else {
@@ -1614,13 +1640,14 @@ fn render_directive_inner(
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    fmt_state: &FormattingState,
     html: &mut String,
 ) {
     match &directive.kind {
         // StartOfSvg is handled in the main rendering loop with raw HTML
         // embedding (<div class="svg-section">), not via render_section_open.
         kind if kind.is_section_start() && *kind != DirectiveKind::StartOfSvg => {
-            render_section_start(directive, html);
+            render_section_start(directive, fmt_state, html);
         }
         DirectiveKind::EndOfChorus
         | DirectiveKind::EndOfVerse
@@ -1703,19 +1730,20 @@ fn render_directive_inner(
 fn render_abc_with_fallback(
     abc_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_abc2svg(abc_content) {
         Ok(svg_fragment) => {
-            render_section_open("abc", NotationKind::Abc.label(), label, html);
+            render_section_open("abc", NotationKind::Abc.label(), label, "", label_css, html);
             html.push_str(&sanitize_svg_content(&svg_fragment));
             html.push('\n');
             html.push_str("</section>\n");
         }
         Err(e) => {
             push_warning(warnings, format!("abc2svg invocation failed: {e}"));
-            render_section_open("abc", NotationKind::Abc.label(), label, html);
+            render_section_open("abc", NotationKind::Abc.label(), label, "", label_css, html);
             html.push_str("<pre>");
             html.push_str(&escape(abc_content));
             html.push_str("</pre>\n");
@@ -1731,10 +1759,11 @@ fn render_abc_with_fallback(
 fn render_abc_with_fallback(
     abc_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     _warnings: &mut Vec<String>,
 ) {
-    render_section_open("abc", NotationKind::Abc.label(), label, html);
+    render_section_open("abc", NotationKind::Abc.label(), label, "", label_css, html);
     html.push_str("<pre>");
     html.push_str(&escape(abc_content));
     html.push_str("</pre>\n");
@@ -1758,19 +1787,34 @@ use chordsketch_chordpro::internal::image_path::is_safe_image_src;
 fn render_ly_with_fallback(
     ly_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_lilypond(ly_content) {
         Ok(svg) => {
-            render_section_open("ly", NotationKind::Lilypond.label(), label, html);
+            render_section_open(
+                "ly",
+                NotationKind::Lilypond.label(),
+                label,
+                "",
+                label_css,
+                html,
+            );
             html.push_str(&sanitize_svg_content(&svg));
             html.push('\n');
             html.push_str("</section>\n");
         }
         Err(e) => {
             push_warning(warnings, format!("lilypond invocation failed: {e}"));
-            render_section_open("ly", NotationKind::Lilypond.label(), label, html);
+            render_section_open(
+                "ly",
+                NotationKind::Lilypond.label(),
+                label,
+                "",
+                label_css,
+                html,
+            );
             html.push_str("<pre>");
             html.push_str(&escape(ly_content));
             html.push_str("</pre>\n");
@@ -1786,10 +1830,18 @@ fn render_ly_with_fallback(
 fn render_ly_with_fallback(
     ly_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     _warnings: &mut Vec<String>,
 ) {
-    render_section_open("ly", NotationKind::Lilypond.label(), label, html);
+    render_section_open(
+        "ly",
+        NotationKind::Lilypond.label(),
+        label,
+        "",
+        label_css,
+        html,
+    );
     html.push_str("<pre>");
     html.push_str(&escape(ly_content));
     html.push_str("</pre>\n");
@@ -1805,19 +1857,34 @@ fn render_ly_with_fallback(
 fn render_musicxml_with_fallback(
     musicxml_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_musescore(musicxml_content) {
         Ok(svg) => {
-            render_section_open("musicxml", NotationKind::MusicXml.label(), label, html);
+            render_section_open(
+                "musicxml",
+                NotationKind::MusicXml.label(),
+                label,
+                "",
+                label_css,
+                html,
+            );
             html.push_str(&sanitize_svg_content(&svg));
             html.push('\n');
             html.push_str("</section>\n");
         }
         Err(e) => {
             push_warning(warnings, format!("musescore invocation failed: {e}"));
-            render_section_open("musicxml", NotationKind::MusicXml.label(), label, html);
+            render_section_open(
+                "musicxml",
+                NotationKind::MusicXml.label(),
+                label,
+                "",
+                label_css,
+                html,
+            );
             html.push_str("<pre>");
             html.push_str(&escape(musicxml_content));
             html.push_str("</pre>\n");
@@ -1833,10 +1900,18 @@ fn render_musicxml_with_fallback(
 fn render_musicxml_with_fallback(
     musicxml_content: &str,
     label: &Option<String>,
+    label_css: &str,
     html: &mut String,
     _warnings: &mut Vec<String>,
 ) {
-    render_section_open("musicxml", NotationKind::MusicXml.label(), label, html);
+    render_section_open(
+        "musicxml",
+        NotationKind::MusicXml.label(),
+        label,
+        "",
+        label_css,
+        html,
+    );
     html.push_str("<pre>");
     html.push_str(&escape(musicxml_content));
     html.push_str("</pre>\n");
@@ -1905,7 +1980,11 @@ fn render_image(attrs: &chordsketch_chordpro::ast::ImageAttributes, html: &mut S
 /// Open the `<section>` of a section-start directive: the CSS class comes
 /// from the directive name (`start_of_verse` → `verse`, a custom section →
 /// `section-<name>`), the heading from [`DirectiveKind::section_label`].
-fn render_section_start(directive: &chordsketch_chordpro::ast::Directive, html: &mut String) {
+fn render_section_start(
+    directive: &chordsketch_chordpro::ast::Directive,
+    fmt_state: &FormattingState,
+    html: &mut String,
+) {
     let Some(heading) = directive.section_heading() else {
         return;
     };
@@ -1916,7 +1995,19 @@ fn render_section_start(directive: &chordsketch_chordpro::ast::Directive, html: 
             .trim_start_matches("start_of_")
             .to_string(),
     };
-    render_section_open(&class, &escape(&heading.label), &heading.value, html);
+    let section_css = if directive.kind == DirectiveKind::StartOfChorus {
+        fmt_state.0.chorus.to_css()
+    } else {
+        String::new()
+    };
+    render_section_open(
+        &class,
+        &escape(&heading.label),
+        &heading.value,
+        &section_css,
+        &fmt_state.0.label.to_css(),
+        html,
+    );
 }
 
 /// Open a `<section>` with a class and optional label.
@@ -1930,14 +2021,29 @@ fn render_section_start(directive: &chordsketch_chordpro::ast::Directive, html: 
 /// thread per-section unique IDs (a separate enhancement) — the
 /// implicit "first heading is the accessible name" rule still
 /// applies.
-fn render_section_open(class: &str, label: &str, value: &Option<String>, html: &mut String) {
+fn render_section_open(
+    class: &str,
+    label: &str,
+    value: &Option<String>,
+    section_css: &str,
+    label_css: &str,
+    html: &mut String,
+) {
     let safe_class = sanitize_css_class(class);
-    let _ = writeln!(html, "<section class=\"{safe_class}\">");
+    let _ = writeln!(
+        html,
+        "<section class=\"{safe_class}\"{}>",
+        style_attr(section_css)
+    );
     let display_label = match value {
         Some(v) if !v.is_empty() => format!("{label}: {}", escape(v)),
         _ => label.to_string(),
     };
-    let _ = writeln!(html, "<h3 class=\"section-label\">{display_label}</h3>");
+    let _ = writeln!(
+        html,
+        "<h3 class=\"section-label\"{}>{display_label}</h3>",
+        style_attr(label_css)
+    );
 }
 
 /// Render a single body line inside a `{start_of_grid}` section
@@ -1945,7 +2051,12 @@ fn render_section_open(class: &str, label: &str, value: &Option<String>, html: &
 /// `renderGridLine` in `packages/react/src/chordpro-jsx.tsx`;
 /// the two surfaces emit equivalent DOM shapes so the
 /// `.grid-*` CSS picks them up identically.
-fn render_grid_line(raw: &str, html: &mut String) {
+fn render_grid_line(
+    raw: &str,
+    fmt_state: &FormattingState,
+    section: BodySection,
+    html: &mut String,
+) {
     use chordsketch_chordpro::internal::grid::{
         GridBarline, GridRowKind, GridToken, classify_grid_row,
     };
@@ -1957,7 +2068,15 @@ fn render_grid_line(raw: &str, html: &mut String) {
     } else {
         "grid-line"
     };
-    let _ = write!(html, "<div class=\"{row_class}\">");
+    let line_attr = style_attr(&fmt_state.body(section).to_css());
+    let chord_attr = style_attr(
+        &ElementStyle {
+            colour: fmt_state.0.grid.colour.clone(),
+            ..ElementStyle::default()
+        }
+        .to_css(),
+    );
+    let _ = write!(html, "<div class=\"{row_class}\"{line_attr}>");
 
     if let Some(ref label) = row.label {
         let _ = write!(
@@ -2064,7 +2183,7 @@ fn render_grid_line(raw: &str, html: &mut String) {
                                 if names.len() == 1 {
                                     let _ = write!(
                                         html,
-                                        "<span class=\"grid-beat\"><span class=\"grid-chord\">{}</span></span>",
+                                        "<span class=\"grid-beat\"><span class=\"grid-chord\"{chord_attr}>{}</span></span>",
                                         escape(&unicode_accidentals(&names[0]))
                                     );
                                 } else {
@@ -2077,7 +2196,7 @@ fn render_grid_line(raw: &str, html: &mut String) {
                                         }
                                         let _ = write!(
                                             html,
-                                            "<span class=\"grid-chord\">{}</span>",
+                                            "<span class=\"grid-chord\"{chord_attr}>{}</span>",
                                             escape(&unicode_accidentals(name))
                                         );
                                     }
@@ -2279,13 +2398,20 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html:
         Some(v) if !v.is_empty() => format!("{}: {}", DirectiveKind::CHORUS_LABEL, escape(v)),
         _ => DirectiveKind::CHORUS_LABEL.to_string(),
     };
-    let _ = writeln!(html, "<h3 class=\"section-label\">{display_label}</h3>");
+    let _ = writeln!(
+        html,
+        "<h3 class=\"section-label\"{}>{display_label}</h3>",
+        style_attr(&fmt_state.0.label.to_css())
+    );
     // Use a local copy of fmt_state so in-chorus formatting directives
     // (e.g. {size}, {bold}) are applied during recall without mutating
     // the caller's state.
+    let mut section = BodySection::default();
+    section.apply(&DirectiveKind::StartOfChorus);
     replay_chorus_body(
         chorus_body,
         &mut HtmlReplay {
+            section,
             transpose_offset,
             prefer_flat,
             fmt_state: fmt_state.clone(),
@@ -2303,6 +2429,7 @@ struct HtmlReplay<'a> {
     transpose_offset: i8,
     prefer_flat: bool,
     fmt_state: FormattingState,
+    section: BodySection,
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
@@ -2316,12 +2443,18 @@ impl ChorusReplay for HtmlReplay<'_> {
             self.transpose_offset,
             self.prefer_flat,
             &self.fmt_state,
+            self.section,
             self.html,
         );
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {
-        render_comment(style, text, self.html);
+        render_comment(
+            style,
+            text,
+            &self.fmt_state.body(self.section).to_css(),
+            self.html,
+        );
     }
 
     fn empty(&mut self) {
@@ -2330,6 +2463,7 @@ impl ChorusReplay for HtmlReplay<'_> {
     }
 
     fn directive(&mut self, directive: &Directive) {
+        self.section.apply(&directive.kind);
         if directive.kind.is_font_size_color() {
             self.fmt_state.apply(&directive.kind, &directive.value);
         } else {
@@ -2338,6 +2472,7 @@ impl ChorusReplay for HtmlReplay<'_> {
                 self.show_diagrams,
                 self.diagram_frets,
                 self.diagram_orientation,
+                &self.fmt_state,
                 self.html,
             );
         }
@@ -2349,16 +2484,25 @@ impl ChorusReplay for HtmlReplay<'_> {
 // ---------------------------------------------------------------------------
 
 /// Render a comment as HTML.
-fn render_comment(style: CommentStyle, text: &str, html: &mut String) {
+fn render_comment(style: CommentStyle, text: &str, css: &str, html: &mut String) {
+    let attr = style_attr(css);
     match style {
         CommentStyle::Normal => {
-            let _ = writeln!(html, "<p class=\"comment\">{}</p>", escape(text));
+            let _ = writeln!(html, "<p class=\"comment\"{attr}>{}</p>", escape(text));
         }
         CommentStyle::Italic => {
-            let _ = writeln!(html, "<p class=\"comment\"><em>{}</em></p>", escape(text));
+            let _ = writeln!(
+                html,
+                "<p class=\"comment\"{attr}><em>{}</em></p>",
+                escape(text)
+            );
         }
         CommentStyle::Boxed => {
-            let _ = writeln!(html, "<div class=\"comment-box\">{}</div>", escape(text));
+            let _ = writeln!(
+                html,
+                "<div class=\"comment-box\"{attr}>{}</div>",
+                escape(text)
+            );
         }
         CommentStyle::Highlight => {
             // `{highlight}` is the spec's stronger sibling of `{comment}`
@@ -2370,7 +2514,7 @@ fn render_comment(style: CommentStyle, text: &str, html: &mut String) {
             // assistive tech. Sister-site to the React JSX walker.
             let _ = writeln!(
                 html,
-                "<p class=\"comment comment--highlight\"><mark>{}</mark></p>",
+                "<p class=\"comment comment--highlight\"{attr}><mark>{}</mark></p>",
                 escape(text)
             );
         }
@@ -3156,6 +3300,79 @@ mod tests {
         assert!(
             html.contains("A minor"),
             "display name should appear in rendered HTML output"
+        );
+    }
+
+    #[test]
+    fn test_title_style_applies_to_the_heading() {
+        let html = render("{title: Song}\n{titlecolour: red}\n{titlesize: 30}\nla");
+        assert!(
+            html.contains("<h1 style=\"font-size: 30pt;color: red;\">Song</h1>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn test_title_style_after_the_first_lyrics_line_is_ignored() {
+        let html = render("{title: Song}\nla\n{titlecolour: red}");
+        assert!(html.contains("<h1>Song</h1>"), "{html}");
+    }
+
+    #[test]
+    fn test_section_style_merges_over_text_style_on_lyrics_lines() {
+        let html = render(
+            "{textsize: 20}\n{textcolour: blue}\n{tabcolour: red}\n{sot}\ntab\n{eot}\nplain",
+        );
+        assert!(html.contains("font-size: 20pt;color: red;"), "{html}");
+        assert!(html.contains("font-size: 20pt;color: blue;"), "{html}");
+    }
+
+    #[test]
+    fn test_chorus_style_applies_to_the_section_and_its_lyrics() {
+        let html = render("{choruscolour: red}\n{soc}\nla\n{eoc}\nout");
+        assert!(
+            html.contains("<section class=\"chorus\" style=\"color: red;\">"),
+            "{html}"
+        );
+        assert_eq!(html.matches("color: red;").count(), 2, "{html}");
+    }
+
+    #[test]
+    fn test_grid_style_applies_to_lines_and_grid_colour_to_chords() {
+        let html = render("{textcolour: blue}\n{gridfont: serif}\n{sog}\n|: Am . | G . :|\n{eog}");
+        assert!(
+            html.contains("style=\"font-family: serif;color: blue;\""),
+            "{html}"
+        );
+        assert!(!html.contains("class=\"grid-chord\" style="), "{html}");
+        let html = render("{gridcolour: red}\n{sog}\n| Am |\n{eog}");
+        assert!(
+            html.contains("class=\"grid-chord\" style=\"color: red;\">Am<"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn test_label_style_applies_to_section_and_recall_headings() {
+        let html = render("{labelcolour: red}\n{soc}\nla\n{eoc}\n{chorus}");
+        assert_eq!(
+            html.matches("<h3 class=\"section-label\" style=\"color: red;\">")
+                .count(),
+            2,
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn test_comments_take_the_text_style() {
+        let html = render("{textcolour: red}\n{comment: note}\n{comment_box: boxed}");
+        assert!(
+            html.contains("<p class=\"comment\" style=\"color: red;\">note</p>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<div class=\"comment-box\" style=\"color: red;\">boxed</div>"),
+            "{html}"
         );
     }
 }
