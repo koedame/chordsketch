@@ -161,6 +161,12 @@ Ruby, Swift and Kotlin bindings. The package `@chordsketch/ui-irealb-editor` is
 private and not published; its README says it stays private so that its design
 is not fixed by SemVer.
 
+The WebAssembly, Node.js and UniFFI bindings report a rejected call with the
+same codes: `InvalidArgument`, `InvalidConfig`, `UnknownInstrument` and
+`ConversionFailed`. One table of inputs,
+`crates/chordpro/tests/binding-error-cases.json`, is run against all three. The
+wording of an error message is not part of any promise.
+
 **Covered.** Which packages the promise covers is **Undecided**, and so is what
 it covers about them: the function and type signatures, the shape of the data
 that crosses the language boundary, or both. The editor extensions, the GitHub

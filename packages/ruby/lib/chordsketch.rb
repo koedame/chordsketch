@@ -73,3 +73,11 @@ Chordsketch::NativeLoader.load!
 # to reference `Chordsketch::NATIVE_LIB_PATH` (set above) by a Python script
 # in the CI workflow. See `.github/workflows/ruby.yml` and #1082.
 require_relative "chordsketch_uniffi"
+
+# The generated error classes inherit StandardError, and `ChordSketchError` is
+# only their namespace. Mixing it into each one is what lets
+# `rescue Chordsketch::ChordSketchError` catch them all.
+Chordsketch::ChordSketchError.constants.each do |name|
+  error_class = Chordsketch::ChordSketchError.const_get(name)
+  error_class.include(Chordsketch::ChordSketchError) if error_class.is_a?(Class)
+end

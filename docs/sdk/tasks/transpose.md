@@ -64,9 +64,8 @@ const html = renderHtmlWithOptions(input, { transpose: 2 });
 
 NAPI uses **camelCase** function names (napi-rs converts the Rust
 snake_case automatically); the options-object shape is the same as
-the WASM build. Out-of-range values reject with
-`Status::InvalidArg` (#1826 — previously this binding silently
-clamped, which has since been fixed for cross-binding parity).
+the WASM build. A value that is not a whole number in `-128..=127`
+is rejected with `err.code === 'InvalidArgument'` in both.
 
 ## CLI
 

@@ -33,47 +33,33 @@
 //! `crates/ffi/src/lib.rs`.
 
 use chordsketch_chordpro::RenderResult;
-use serde::{Deserialize, Serialize};
+use chordsketch_chordpro::binding_error::{self, BindingError};
+use serde::Serialize;
 
 pub mod bindings;
 
 /// Render options passed from JavaScript.
-#[derive(Deserialize, Default)]
+///
+/// `bindings::parse_options` reads them key by key, so that an unknown key or
+/// a value of the wrong type is rejected instead of ignored.
+#[derive(Default)]
 pub(crate) struct RenderOptions {
     /// Semitone transposition offset. Any `i8` value is accepted; the
-    /// renderer reduces modulo 12 internally. (Aligning with the CLI,
-    /// UniFFI bindings, and napi-rs binding behavior — see #1053, #1065.)
-    #[serde(default)]
+    /// renderer reduces modulo 12 internally.
     pub(crate) transpose: i8,
     /// Configuration preset name (e.g., "guitar", "ukulele") or inline
     /// RRJSON configuration string.
-    #[serde(default)]
     pub(crate) config: Option<String>,
 }
 
 /// Resolve a [`chordsketch_chordpro::config::Config`] from the options.
 ///
-/// Pure-Rust core: returns a plain `String` error so unit tests can
-/// drive every config-parse branch without constructing a `JsValue`
-/// (which on native test targets panics on any wasm-bindgen-imported
-/// method call). The wasm-bindgen call sites convert via
-/// [`bindings::resolve_config`].
-///
-/// Sister-site note: the napi binding's equivalent helper takes
-/// `Option<&str>` because its caller (`resolve_options_inner`) also
-/// dispatches `try_parse_transpose` against the same options struct.
-/// Wasm's `RenderOptions.transpose` is already an `i8` (validated by
-/// `serde_wasm_bindgen` at deserialise time), so this helper only
-/// owns the config-parse branch and takes `&RenderOptions` directly
-/// to match the call sites that already hold a borrowed options
-/// reference. The semantic contract — return `String` error for the
-/// "not a preset and not valid RRJSON" case — is identical across
-/// both bindings.
+/// Returns a [`BindingError`] rather than a `JsValue` so native unit tests can
+/// drive it: constructing a `JsValue` panics outside wasm32.
 pub(crate) fn resolve_config_inner(
     opts: &RenderOptions,
-) -> std::result::Result<chordsketch_chordpro::config::Config, String> {
-    chordsketch_chordpro::config::Config::preset_or_inline(opts.config.as_deref())
-        .map_err(|e| format!("invalid config: {e}"))
+) -> Result<chordsketch_chordpro::config::Config, BindingError> {
+    binding_error::resolve_config(opts.config.as_deref())
 }
 
 /// Forward each warning in a [`RenderResult`] to `console.warn` and
@@ -141,7 +127,7 @@ pub(crate) fn render_string_with_warnings_core(
         i8,
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> Result<(String, Vec<String>), BindingError> {
     let config = resolve_config_inner(opts)?;
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = render_fn(&songs, opts.transpose, &config);
@@ -162,7 +148,7 @@ pub(crate) fn render_bytes_with_warnings_core(
         i8,
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<Vec<u8>>,
-) -> std::result::Result<(Vec<u8>, Vec<String>), String> {
+) -> Result<(Vec<u8>, Vec<String>), BindingError> {
     let config = resolve_config_inner(opts)?;
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = render_fn(&songs, opts.transpose, &config);
@@ -186,7 +172,7 @@ pub(crate) fn chord_diagram_svg_inner(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
-) -> std::result::Result<Option<String>, String> {
+) -> Result<Option<String>, BindingError> {
     chord_diagram_svg_inner_with_orientation(chord, instrument, defines, None)
 }
 
@@ -195,16 +181,14 @@ pub(crate) fn chord_diagram_svg_inner(
 /// NAPI / FFI consumers so every binding surface honours the same
 /// orientation knob.
 ///
-/// `None` falls back to the project default (vertical layout).
-/// Unrecognised strings are silently treated as the default —
-/// the same lenient behaviour as
-/// [`resolve_orientation`](chordsketch_chordpro::internal::chord_diagram::resolve_orientation).
+/// `None` falls back to the project default (vertical layout). A string other
+/// than `"vertical"` or `"horizontal"` is an error.
 pub(crate) fn chord_diagram_svg_inner_with_orientation(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
     orientation: Option<&str>,
-) -> std::result::Result<Option<String>, String> {
+) -> Result<Option<String>, BindingError> {
     chord_diagram_svg_inner_with_options(chord, instrument, defines, orientation, false)
 }
 
@@ -224,7 +208,7 @@ pub(crate) fn chord_diagram_svg_inner_with_options(
     defines: &[(String, String)],
     orientation: Option<&str>,
     compact: bool,
-) -> std::result::Result<Option<String>, String> {
+) -> Result<Option<String>, BindingError> {
     use chordsketch_chordpro::chord_diagram::DiagramSize;
 
     let size = if compact {
@@ -232,14 +216,13 @@ pub(crate) fn chord_diagram_svg_inner_with_options(
     } else {
         DiagramSize::Regular
     };
-    chordsketch_chordpro::diagram_instrument::render_svg(
+    Ok(chordsketch_chordpro::diagram_instrument::render_svg(
         chord,
         instrument,
         defines,
-        orientation,
+        binding_error::check_orientation(orientation)?,
         size,
-    )
-    .map_err(|e| e.to_string())
+    )?)
 }
 
 /// Pure-Rust core of [`bindings::chord_pitches`]. Returns the chord's
@@ -271,13 +254,14 @@ pub(crate) fn chord_pitches_inner(chord: &str) -> Option<Vec<u8>> {
 /// [`chordsketch_chordpro::diagram_instrument`], the same one the SVG surface
 /// uses, so the audio surface never sounds an instrument that has no drawable
 /// diagram on the same binding.
-#[must_use]
 pub(crate) fn diagram_pitches_inner(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
-) -> Option<Vec<u8>> {
-    chordsketch_chordpro::diagram_instrument::pitches(chord, instrument, defines)
+) -> Result<Option<Vec<u8>>, BindingError> {
+    Ok(chordsketch_chordpro::diagram_instrument::pitches(
+        chord, instrument, defines,
+    )?)
 }
 
 /// Pure-Rust core of [`bindings::key_scale_pitches`]. Returns the ascending
@@ -501,13 +485,19 @@ fn canonicalize_key_directives(song: &mut chordsketch_chordpro::ast::Song) {
 pub(crate) fn do_parse_chordpro(
     input: &str,
     options: Option<&RenderOptions>,
-) -> Result<ParseChordproPayload, String> {
+) -> Result<ParseChordproPayload, BindingError> {
     use chordsketch_chordpro::ast::{CapoValidation, DirectiveKind, Line};
     use chordsketch_chordpro::json::ToJson;
     use chordsketch_chordpro::transpose::{
         canonical_transposed_key, canonical_transposed_key_with_style, effective_transpose,
         transposed_key_prefers_flat,
     };
+
+    // The AST does not depend on the configuration, but a configuration the
+    // renderers would reject is rejected here too.
+    if let Some(opts) = options {
+        resolve_config_inner(opts)?;
+    }
 
     let parse_options = chordsketch_chordpro::ParseOptions::default();
     let parse_result = chordsketch_chordpro::parse_lenient_with_options(input, &parse_options);
@@ -687,7 +677,9 @@ pub(crate) struct ConversionWithWarnings {
 
 /// Run the ChordPro → iReal pipeline; native-test helper used by
 /// the wasm wrapper and by Rust unit tests in this file.
-pub(crate) fn do_convert_chordpro_to_irealb(input: &str) -> Result<ConversionWithWarnings, String> {
+pub(crate) fn do_convert_chordpro_to_irealb(
+    input: &str,
+) -> Result<ConversionWithWarnings, BindingError> {
     conversion_result(chordsketch_convert::strings::chordpro_text_to_irealb(input))
 }
 
@@ -695,26 +687,26 @@ pub(crate) fn do_convert_chordpro_to_irealb(input: &str) -> Result<ConversionWit
 /// the wasm wrapper and by Rust unit tests.
 pub(crate) fn do_convert_irealb_to_chordpro_text(
     input: &str,
-) -> Result<ConversionWithWarnings, String> {
+) -> Result<ConversionWithWarnings, BindingError> {
     conversion_result(chordsketch_convert::strings::irealb_to_chordpro_text(input))
 }
 
 /// Map a core conversion result onto the wasm surface.
 fn conversion_result(
     result: Result<chordsketch_convert::strings::ConvertedText, String>,
-) -> Result<ConversionWithWarnings, String> {
+) -> Result<ConversionWithWarnings, BindingError> {
     result
         .map(|c| ConversionWithWarnings {
             output: c.output,
             warnings: c.warnings,
         })
-        .map_err(|e| format!("conversion failed: {e}"))
+        .map_err(BindingError::conversion_failed)
 }
 
 /// Run the iReal SVG-render pipeline; native helper used by the
 /// wasm wrapper and the unit tests.
-pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     Ok(chordsketch_render_ireal::render_svg(
         &ireal,
         &chordsketch_render_ireal::RenderOptions::default(),
@@ -723,18 +715,18 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, String> {
 
 /// Run the iReal URL → AST JSON pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
-pub(crate) fn do_parse_irealb(input: &str) -> Result<String, String> {
+pub(crate) fn do_parse_irealb(input: &str) -> Result<String, BindingError> {
     use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(input).map_err(|e| format!("parse failed: {e}"))?;
+    let song = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     Ok(song.to_json_string())
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
-pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, String> {
+pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, BindingError> {
     use chordsketch_ireal::json::FromJson;
     let song = chordsketch_ireal::IrealSong::from_json_str(input)
-        .map_err(|e| format!("invalid AST JSON: {e}"))?;
+        .map_err(BindingError::invalid_ast_json)?;
     Ok(chordsketch_ireal::irealb_serialize(&song))
 }
 
@@ -757,12 +749,12 @@ pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, String> {
 /// Returns an error string when `chord_json` is not valid
 /// AST-shaped JSON. The `JsValue` mapping is done by the wrapper
 /// in [`bindings::chord_typography`].
-pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, String> {
+pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, BindingError> {
     use chordsketch_ireal::json::FromJson;
     let value = chordsketch_ireal::json::parse_json(chord_json)
-        .map_err(|e| format!("invalid chord JSON: {e}"))?;
+        .map_err(|e| BindingError::invalid_argument(format!("invalid chord JSON: {e}")))?;
     let chord = chordsketch_ireal::Chord::from_json_value(&value)
-        .map_err(|e| format!("invalid chord shape: {e}"))?;
+        .map_err(|e| BindingError::invalid_argument(format!("invalid chord shape: {e}")))?;
     let typography = chordsketch_render_ireal::chord_to_typography(&chord);
     let mut out = String::with_capacity(64);
     out.push_str("{\"spans\":[");
@@ -814,13 +806,13 @@ fn json_escape_into(s: &str, out: &mut String) {
 /// fontdb / harfrust transitive surface is the dominant size cost
 /// of the heavy wasm bundle (#2466).
 #[cfg(feature = "png-pdf")]
-pub(crate) fn do_render_ireal_png(input: &str) -> Result<Vec<u8>, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_png(input: &str) -> Result<Vec<u8>, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     chordsketch_render_ireal::png::render_png(
         &ireal,
         &chordsketch_render_ireal::png::PngOptions::default(),
     )
-    .map_err(|e| format!("PNG render failed: {e}"))
+    .map_err(|e| BindingError::render_failed("PNG", e))
 }
 
 /// Run the iReal PDF-render pipeline; native helper used by the
@@ -829,13 +821,13 @@ pub(crate) fn do_render_ireal_png(input: &str) -> Result<Vec<u8>, String> {
 /// Gated by `png-pdf` because svg2pdf pulls the same resvg / usvg
 /// graph plus its own writer surface (#2466).
 #[cfg(feature = "png-pdf")]
-pub(crate) fn do_render_ireal_pdf(input: &str) -> Result<Vec<u8>, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_pdf(input: &str) -> Result<Vec<u8>, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     chordsketch_render_ireal::pdf::render_pdf(
         &ireal,
         &chordsketch_render_ireal::pdf::PdfOptions::default(),
     )
-    .map_err(|e| format!("PDF render failed: {e}"))
+    .map_err(|e| BindingError::render_failed("PDF", e))
 }
 
 #[cfg(test)]
@@ -1729,18 +1721,18 @@ mod tests {
         // NOT the block voicing chord_pitches returns.
         assert_eq!(
             diagram_pitches_inner("C", "guitar", &[]),
-            Some(vec![48, 52, 55, 60, 64]),
+            Ok(Some(vec![48, 52, 55, 60, 64])),
         );
         // Keyboard returns the highlighted keys.
         assert_eq!(
             diagram_pitches_inner("C", "piano", &[]),
-            Some(vec![60, 64, 67])
+            Ok(Some(vec![60, 64, 67]))
         );
         // A song {define} is honoured (open C as 032010 → low E sounds).
         let defines = vec![("C".to_string(), "base-fret 1 frets 0 3 2 0 1 0".to_string())];
         assert_eq!(
             diagram_pitches_inner("C", "guitar", &defines),
-            Some(vec![40, 48, 52, 55, 60, 64]),
+            Ok(Some(vec![40, 48, 52, 55, 60, 64])),
         );
     }
 
@@ -1748,19 +1740,33 @@ mod tests {
     fn test_diagram_pitches_inner_unparseable_returns_none() {
         assert_eq!(
             diagram_pitches_inner("XYZ-not-a-chord", "guitar", &[]),
-            None
+            Ok(None)
         );
-        assert_eq!(diagram_pitches_inner("XYZ-not-a-chord", "piano", &[]), None);
+        assert_eq!(
+            diagram_pitches_inner("XYZ-not-a-chord", "piano", &[]),
+            Ok(None)
+        );
     }
 
     #[test]
     fn test_diagram_pitches_inner_rejects_instruments_the_svg_binding_rejects() {
         // The audio surface accepts exactly the instruments the SVG surface
         // draws, so it never sounds an instrument that has no drawable
-        // diagram on this binding: charango sounds, a typo yields no pitches.
-        assert!(diagram_pitches_inner("C", "charango", &[]).is_some());
-        assert_eq!(diagram_pitches_inner("C", "theremin", &[]), None);
-        assert!(diagram_pitches_inner("C", "ukulele", &[]).is_some());
+        // diagram on this binding: charango sounds, a typo is an error.
+        assert!(matches!(
+            diagram_pitches_inner("C", "charango", &[]),
+            Ok(Some(_))
+        ));
+        assert_eq!(
+            diagram_pitches_inner("C", "theremin", &[])
+                .unwrap_err()
+                .code,
+            chordsketch_chordpro::binding_error::ErrorCode::UnknownInstrument
+        );
+        assert!(matches!(
+            diagram_pitches_inner("C", "ukulele", &[]),
+            Ok(Some(_))
+        ));
     }
 
     #[test]
@@ -1817,7 +1823,7 @@ mod tests {
     fn test_chord_diagram_svg_inner_unknown_instrument_errors() {
         let err = chord_diagram_svg_inner("C", "harmonica", &[]).unwrap_err();
         assert!(
-            err.contains("unknown instrument") && err.contains("harmonica"),
+            err.message.contains("unknown instrument") && err.message.contains("harmonica"),
             "error must name the offending instrument; got {err:?}"
         );
     }
@@ -1870,7 +1876,8 @@ mod tests {
         };
         let err = resolve_config_inner(&opts).unwrap_err();
         assert!(
-            err.contains("not a known preset and not valid RRJSON"),
+            err.message
+                .contains("not a known preset and not valid RRJSON"),
             "error must point at both failure modes; got {err:?}"
         );
     }
@@ -1918,7 +1925,10 @@ mod tests {
             chordsketch_render_text::render_songs_with_warnings,
         )
         .unwrap_err();
-        assert!(err.contains("not a known preset and not valid RRJSON"));
+        assert!(
+            err.message
+                .contains("not a known preset and not valid RRJSON")
+        );
     }
 
     #[test]
@@ -1960,7 +1970,7 @@ mod tests {
             chordsketch_render_pdf::render_songs_with_warnings,
         )
         .unwrap_err();
-        assert!(err.contains("not a known preset"));
+        assert!(err.message.contains("not a known preset"));
     }
 
     #[test]
@@ -2030,15 +2040,14 @@ mod tests {
     }
 
     #[test]
-    fn chord_diagram_svg_inner_with_orientation_unknown_orientation_falls_back() {
-        // Sister to the ffi `unknown_orientation_falls_back` test:
-        // unrecognised orientation strings degrade to vertical, matching
-        // the lenient resolve_orientation contract.
-        let oriented =
-            chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("nonsense"))
-                .unwrap()
-                .unwrap();
-        assert!(!oriented.contains("chord-diagram-horizontal"));
+    fn chord_diagram_svg_inner_with_orientation_unknown_orientation_errors() {
+        // Sister to the ffi `unknown_orientation_is_an_invalid_argument` test.
+        let err = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("nonsense"))
+            .unwrap_err();
+        assert_eq!(
+            err.code,
+            chordsketch_chordpro::binding_error::ErrorCode::InvalidArgument
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -2163,8 +2172,9 @@ mod wasm_tests {
     use super::bindings::{
         chord_diagram_svg, chord_diagram_svg_with_defines,
         chord_diagram_svg_with_defines_orientation, chord_diagram_svg_with_orientation,
-        parse_chordpro_with_warnings, parse_chordpro_with_warnings_and_options, parse_irealb,
-        render_html, render_html_with_options, render_html_with_warnings,
+        convert_irealb_to_chordpro_text, diagram_pitches, parse_chordpro_with_warnings,
+        parse_chordpro_with_warnings_and_options, parse_irealb, render_html,
+        render_html_css_with_options, render_html_with_options, render_html_with_warnings,
         render_html_with_warnings_and_options, render_ireal_svg, render_text,
         render_text_with_options, render_text_with_warnings, render_text_with_warnings_and_options,
         serialize_irealb, start, validate, version,
@@ -2280,24 +2290,97 @@ mod wasm_tests {
         assert!(result.contains("Test"));
     }
 
-    /// A non-numeric `transpose` (string) fails deserialization with a JS
-    /// error, matching the `RenderOptions::transpose: i8` declaration.
-    /// `serde_wasm_bindgen` rejects the type mismatch before the value
-    /// ever reaches `parse_transpose`.
+    /// A non-numeric `transpose` is rejected instead of being coerced.
     #[wasm_bindgen_test]
     fn render_html_with_options_invalid_transpose_type() {
-        let opts = js_sys::Object::new();
-        Reflect::set(
-            &opts,
-            &"transpose".into(),
-            &JsValue::from_str("not a number"),
-        )
+        let opts = object(&[("transpose", JsValue::from_str("not a number"))]);
+        let err = render_html_with_options(MINIMAL_INPUT, opts).unwrap_err();
+        assert_eq!(thrown(&err).0, "InvalidArgument");
+    }
+
+    /// `NaN` and the infinities cannot be written in the shared JSON table.
+    #[wasm_bindgen_test]
+    fn render_text_with_options_rejects_non_finite_transpose() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let opts = object(&[("transpose", JsValue::from_f64(value))]);
+            let err = render_text_with_options(MINIMAL_INPUT, opts).unwrap_err();
+            assert_eq!(thrown(&err).0, "InvalidArgument", "{value}");
+        }
+    }
+
+    /// Wrappers build `{ transpose, config }` with `undefined` for whichever
+    /// the caller did not set.
+    #[wasm_bindgen_test]
+    fn options_with_undefined_properties_select_the_defaults() {
+        let only_config = object(&[
+            ("transpose", JsValue::UNDEFINED),
+            ("config", JsValue::from_str("ukulele")),
+        ]);
+        assert!(render_text_with_options(MINIMAL_INPUT, only_config).is_ok());
+        let only_transpose = object(&[
+            ("transpose", JsValue::from(2)),
+            ("config", JsValue::UNDEFINED),
+        ]);
+        assert!(render_text_with_options(MINIMAL_INPUT, only_transpose).is_ok());
+    }
+
+    /// The same table is run by the Node.js addon and the FFI crate.
+    #[wasm_bindgen_test]
+    fn shared_error_cases_throw_the_expected_code() {
+        let table = js_sys::JSON::parse(include_str!(
+            "../../chordpro/tests/binding-error-cases.json"
+        ))
         .unwrap();
-        let result = render_html_with_options(MINIMAL_INPUT, opts.into());
-        assert!(
-            result.is_err(),
-            "string transpose should fail to deserialize"
-        );
+        for case in Array::from(&table).iter() {
+            let get = |key: &str| Reflect::get(&case, &JsValue::from_str(key)).unwrap();
+            let name = get("name").as_string().unwrap();
+            let call = get("call").as_string().unwrap();
+            let err = call_binding(&call, &Array::from(&get("args")))
+                .expect_err(&format!("{name}: expected an error"));
+            assert!(err.is_instance_of::<js_sys::Error>(), "{name}");
+            assert_eq!(thrown(&err).0, get("code").as_string().unwrap(), "{name}");
+        }
+    }
+
+    fn call_binding(call: &str, args: &Array) -> Result<(), JsValue> {
+        let string = |index: u32| args.get(index).as_string().expect("string argument");
+        match call {
+            "renderTextWithOptions" => render_text_with_options(&string(0), args.get(1)).map(drop),
+            "renderHtmlCssWithOptions" => render_html_css_with_options(args.get(0)).map(drop),
+            "chordDiagramSvg" => chord_diagram_svg(&string(0), &string(1)).map(drop),
+            "chordDiagramSvgWithDefines" => {
+                chord_diagram_svg_with_defines(&string(0), &string(1), args.get(2)).map(drop)
+            }
+            "chordDiagramSvgWithOrientation" => {
+                chord_diagram_svg_with_orientation(&string(0), &string(1), args.get(2).as_string())
+                    .map(drop)
+            }
+            "diagramPitches" => diagram_pitches(&string(0), &string(1), args.get(2)).map(drop),
+            "convertIrealbToChordproText" => convert_irealb_to_chordpro_text(&string(0)).map(drop),
+            "renderIrealSvg" => render_ireal_svg(&string(0)).map(drop),
+            "parseIrealb" => parse_irealb(&string(0)).map(drop),
+            "serializeIrealb" => serialize_irealb(&string(0)).map(drop),
+            other => panic!("unmapped call {other}"),
+        }
+    }
+
+    fn object(entries: &[(&str, JsValue)]) -> JsValue {
+        let object = js_sys::Object::new();
+        for (key, value) in entries {
+            Reflect::set(&object, &JsValue::from_str(key), value).unwrap();
+        }
+        object.into()
+    }
+
+    /// The `code` and `message` of a thrown error.
+    fn thrown(err: &JsValue) -> (String, String) {
+        let property = |key: &str| {
+            Reflect::get(err, &JsValue::from_str(key))
+                .unwrap()
+                .as_string()
+                .unwrap_or_default()
+        };
+        (property("code"), property("message"))
     }
 
     /// Invalid `config` strings (neither a known preset nor valid RRJSON)
@@ -2314,7 +2397,8 @@ mod wasm_tests {
         let result = render_html_with_options(MINIMAL_INPUT, opts.into());
         assert!(result.is_err(), "invalid config should fail to resolve");
         let err = result.unwrap_err();
-        let msg = err.as_string().unwrap_or_default();
+        let (code, msg) = thrown(&err);
+        assert_eq!(code, "InvalidConfig");
         assert!(
             msg.contains("invalid config"),
             "error should mention invalid config, got: {msg}"
@@ -2811,16 +2895,15 @@ mod wasm_tests {
     #[wasm_bindgen_test]
     fn chord_diagram_svg_guitar_known_chord_returns_svg() {
         let svg = chord_diagram_svg("C", "guitar").unwrap();
-        assert!(svg.is_some(), "guitar C should resolve");
-        assert!(svg.unwrap().contains("<svg"));
+        assert!(svg.as_string().unwrap().contains("<svg"));
     }
 
-    /// Unknown chord under a known instrument yields `None`, not an
+    /// Unknown chord under a known instrument yields `null`, not an
     /// error.
     #[wasm_bindgen_test]
     fn chord_diagram_svg_unknown_chord_returns_none() {
         let svg = chord_diagram_svg("XYZ-not-a-chord", "guitar").unwrap();
-        assert!(svg.is_none(), "unknown chord should yield None");
+        assert!(svg.is_null(), "unknown chord should yield null");
     }
 
     /// Unknown instrument is a `JsValue` error.
@@ -2900,15 +2983,20 @@ mod wasm_tests {
         let svg =
             chord_diagram_svg_with_orientation("Am", "guitar", Some("horizontal".to_string()))
                 .expect("Am+guitar is known to the voicing database")
+                .as_string()
                 .expect("Am voicing should resolve for guitar");
         assert!(svg.contains("chord-diagram-horizontal"));
     }
 
     #[wasm_bindgen_test]
     fn chord_diagram_svg_with_orientation_none_matches_legacy_bytes() {
-        let legacy = chord_diagram_svg("Am", "guitar").unwrap().unwrap();
+        let legacy = chord_diagram_svg("Am", "guitar")
+            .unwrap()
+            .as_string()
+            .unwrap();
         let oriented = chord_diagram_svg_with_orientation("Am", "guitar", None)
             .unwrap()
+            .as_string()
             .unwrap();
         assert_eq!(
             legacy, oriented,
@@ -2918,15 +3006,10 @@ mod wasm_tests {
     }
 
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_orientation_unknown_falls_back() {
-        let oriented =
-            chord_diagram_svg_with_orientation("Am", "guitar", Some("diagonal".to_string()))
-                .unwrap()
-                .unwrap();
-        assert!(
-            !oriented.contains("chord-diagram-horizontal"),
-            "unrecognised orientation must degrade to vertical (lenient resolver contract)",
-        );
+    fn chord_diagram_svg_with_orientation_unknown_errors() {
+        let err = chord_diagram_svg_with_orientation("Am", "guitar", Some("diagonal".to_string()))
+            .unwrap_err();
+        assert_eq!(thrown(&err).0, "InvalidArgument");
     }
 
     #[wasm_bindgen_test]
@@ -2949,6 +3032,7 @@ mod wasm_tests {
             Some("horizontal".to_string()),
         )
         .expect("Bm with user-supplied voicing should not error")
+        .as_string()
         .expect("Bm voicing should resolve via the define");
         assert!(svg.contains("chord-diagram-horizontal"));
     }

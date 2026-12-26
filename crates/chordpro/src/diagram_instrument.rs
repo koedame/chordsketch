@@ -101,13 +101,29 @@ pub fn render_svg(
 /// `instrument` sounds, so a diagram can be auditioned as exactly the shape
 /// it depicts.
 ///
-/// Returns `None` for an instrument [`render_svg`] would reject — the audio
-/// surface never sounds an instrument that has no drawable diagram — and when
-/// no voicing exists for `chord`.
-#[must_use]
-pub fn pitches(chord: &str, instrument: &str, defines: &[(String, String)]) -> Option<Vec<u8>> {
-    family(instrument)?;
-    crate::voicings::diagram_pitches(chord, defines, instrument, DEFAULT_FRETS_SHOWN)
+/// Returns `Ok(None)` when the instrument is known but no voicing exists for
+/// `chord`.
+///
+/// # Errors
+///
+/// [`UnknownInstrument`] for the instruments [`render_svg`] rejects.
+#[must_use = "the caller must distinguish an unknown instrument from an undrawable chord"]
+pub fn pitches(
+    chord: &str,
+    instrument: &str,
+    defines: &[(String, String)],
+) -> Result<Option<Vec<u8>>, UnknownInstrument> {
+    if family(instrument).is_none() {
+        return Err(UnknownInstrument {
+            name: instrument.to_ascii_lowercase(),
+        });
+    }
+    Ok(crate::voicings::diagram_pitches(
+        chord,
+        defines,
+        instrument,
+        DEFAULT_FRETS_SHOWN,
+    ))
 }
 
 #[cfg(test)]
@@ -219,16 +235,18 @@ mod tests {
 
     #[test]
     fn pitches_sound_the_drawn_shape_and_reject_what_render_svg_rejects() {
-        assert!(pitches("C", "guitar", &[]).is_some());
-        let charango = pitches("C", "charango", &[]).expect("C has a charango voicing");
+        assert!(matches!(pitches("C", "guitar", &[]), Ok(Some(_))));
+        let charango = pitches("C", "charango", &[])
+            .unwrap()
+            .expect("C has a charango voicing");
         assert!(!charango.is_empty());
         assert_eq!(
             Some(charango),
             crate::voicings::diagram_pitches("C", &[], "charango", DEFAULT_FRETS_SHOWN),
             "the audio is the core's own charango voicing"
         );
-        assert_eq!(pitches("C", "piano", &[]), Some(vec![60, 64, 67]));
-        assert_eq!(pitches("XYZ-not-a-chord", "guitar", &[]), None);
-        assert_eq!(pitches("C", "theremin", &[]), None);
+        assert_eq!(pitches("C", "piano", &[]), Ok(Some(vec![60, 64, 67])));
+        assert_eq!(pitches("XYZ-not-a-chord", "guitar", &[]), Ok(None));
+        assert!(pitches("C", "theremin", &[]).is_err());
     }
 }

@@ -35,12 +35,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied anywhere;
   [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
   has the full table.
+
+- **Breaking: the WebAssembly, Node.js and UniFFI bindings report errors the
+  same way.** A rejected call carries one of four codes: `InvalidArgument`,
+  `InvalidConfig`, `UnknownInstrument`, `ConversionFailed`. See
+  [the migration note](docs/migration/v0.12.md#binding-errors).
+  - WebAssembly throws an `Error` with a `code` property instead of a string.
+  - Node.js sets `err.code` to these codes; `InvalidArg` and `GenericFailure`
+    are gone.
+  - In the Python, Ruby, Swift and Kotlin bindings an unsupported instrument is
+    `UnknownInstrument` (was `InvalidConfig`), `NoSongsFound` is removed (it was
+    never raised), `InvalidArgument` is new, and `diagram_pitches` can raise.
+- **Breaking: bindings reject values they used to ignore or round.** An unknown
+  diagram orientation, an unknown render-option key, and a `transpose` that is
+  not a whole number in `-128..=127` are errors. Node.js used to truncate `2.7`
+  to `2` and turn `NaN` into `0`, and its `renderHtmlCssWithOptions` did not
+  check `transpose`. `diagramPitches` throws for an unsupported instrument
+  instead of returning no value.
+- **Breaking: `@chordsketch/wasm` returns `null` for "no value"** from
+  `chordPitches`, `diagramPitches`, `chordStaffNotes`, `keyScalePitches` and
+  `keyTonicTriad` (was `undefined`), and its `.d.ts` types options and results
+  instead of declaring `any`.
+
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
   removed upstream. `docs/known-deviations.md` lists the differences.
 
 ### Fixed
+
+- **`config` without `transpose` no longer fails in `@chordsketch/wasm`.** A
+  property that is present but `undefined`, which is what the React, Vue and
+  Svelte components pass when only one of the two is set, was rejected as an
+  invalid type. It now selects the default.
+
+- **Ruby: `rescue Chordsketch::ChordSketchError` now catches the errors of the
+  gem.** The generated error classes did not belong to it, so that clause
+  caught none of them.
 
 - **PDF: enlarged text no longer overlaps.** Text made larger with a size
   directive was drawn over the line above it, and over its own chords. A
