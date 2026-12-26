@@ -108,6 +108,10 @@ Set the active instrument for selector filtering. Equivalent to
 chordsketch --instrument piano song.cho
 ```
 
+The option accepts `guitar`, `ukulele`, `uke`, `charango`, `piano`,
+`keyboard` and `keys`. For a selector with another name, use
+`--define instrument.type=<NAME>`.
+
 ## Configuration Sections
 
 ### `settings`

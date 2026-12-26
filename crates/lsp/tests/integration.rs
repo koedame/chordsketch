@@ -416,3 +416,13 @@ fn workspace_configuration_change_is_accepted() {
 
     client.shutdown();
 }
+
+#[test]
+fn an_unknown_argument_exits_2() {
+    let output = Command::new(LSP_BIN)
+        .arg("--no-such-option")
+        .output()
+        .expect("the server runs");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--no-such-option"));
+}

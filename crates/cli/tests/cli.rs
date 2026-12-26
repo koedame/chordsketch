@@ -1186,8 +1186,10 @@ fn ireal_dot_irealbook_extension_routes_collection() {
         .success()
         .stdout(predicate::function(|out: &str| {
             // The fixture name asserts three songs; the renderer
-            // emits one `<svg ` element per song.
-            out.matches("<svg ").count() == 3
+            // emits one nested `<svg ` element per song inside one root.
+            out.matches("<svg ").count() == 4
+                && out.matches(" y=\"").count() >= 3
+                && out.ends_with("</svg>\n</svg>\n")
         }));
 }
 
@@ -1253,7 +1255,8 @@ fn ireal_multi_arg_produces_single_xml_declaration() {
             out.matches("<?xml").count() == 1
         }))
         .stdout(predicate::function(|out: &str| {
-            out.matches("<svg ").count() == 2
+            // One root holding one nested element per chart.
+            out.matches("<svg ").count() == 3 && out.ends_with("</svg>\n</svg>\n")
         }));
 }
 

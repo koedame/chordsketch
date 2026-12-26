@@ -117,6 +117,7 @@ mod page;
 pub mod pdf;
 #[cfg(feature = "png")]
 pub mod png;
+mod stack;
 mod staff_texts;
 mod svg;
 
@@ -126,10 +127,13 @@ pub use chord_typography::{ChordTypography, SpanKind, TypographySpan, chord_to_t
 use layout::{BarCoord, Layout, compute_layout};
 use page::{MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};
 
-/// Layout values the crate's own tests read. **Not public API**: anything
-/// here may change or disappear in any release.
+/// Layout values the crate's own tests read, and helpers the other crates
+/// of this repository share. **Not public API**: anything here may change or
+/// disappear in any release.
 #[doc(hidden)]
 pub mod internal {
+    pub use crate::stack::render_svg_stack;
+
     pub use crate::page::{
         BAR_ROW_HEIGHT, BARS_PER_ROW, CHORD_FONT_SIZE_BASE, CHORD_FONT_SIZE_BASE_SMALL,
         CHORD_FONT_SIZE_SUPERSCRIPT, GRID_TOP, HEADER_BAND_HEIGHT, MARGIN_X, MARGIN_Y, MAX_BARS,
@@ -164,18 +168,26 @@ pub struct RenderOptions {}
 /// the y-coordinate arithmetic.
 #[must_use = "rendering produces a string the caller is expected to consume"]
 pub fn render_svg(song: &IrealSong, _options: &RenderOptions) -> String {
+    let mut out = String::from(XML_DECLARATION);
+    write_chart(&mut out, song, None);
+    out
+}
+
+const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+
+/// Writes the `<svg>` element of one chart. `top` places it inside an outer
+/// SVG document.
+fn write_chart(out: &mut String, song: &IrealSong, top: Option<u64>) {
     let layout = compute_layout(song);
-    let mut out = String::new();
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let position = top.map_or_else(String::new, |y| format!("y=\"{y}\" "));
     out.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{PAGE_WIDTH}\" \
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" {position}width=\"{PAGE_WIDTH}\" \
 height=\"{PAGE_HEIGHT}\" viewBox=\"0 0 {PAGE_WIDTH} {PAGE_HEIGHT}\">\n"
     ));
-    write_page_frame(&mut out);
-    write_header(&mut out, song);
-    write_grid(&mut out, song, &layout);
+    write_page_frame(out);
+    write_header(out, song);
+    write_grid(out, song, &layout);
     out.push_str("</svg>\n");
-    out
 }
 
 fn write_page_frame(out: &mut String) {

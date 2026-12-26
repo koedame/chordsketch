@@ -4,67 +4,25 @@
 //! Also provides `chordsketch fmt` for formatting ChordPro source files.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use chordsketch_chordpro::input_limit::{
-    MAX_INPUT_BYTES, ReadLimitedError, read_to_string_limited,
-};
+use chordsketch_chordpro::input_limit::MAX_INPUT_BYTES;
 use tempfile::NamedTempFile;
 
 mod exit;
+mod input;
+mod output;
 
 use exit::{Failure, exit_code};
+use input::{InputFormat, RenderInput, is_ireal, read_file_clamped, read_stdin_clamped};
+use output::{Content, write_bytes, write_failure, write_text};
 
 /// Input limit of the `convert` subcommand: the MusicXML converter's own
 /// ceiling, since a converted file may be MusicXML (its documents are far
 /// larger than a ChordPro source).
 const CONVERT_MAX_INPUT_BYTES: usize = chordsketch_convert_musicxml::MAX_INPUT_BYTES;
-
-/// An input that could not be read: the message to print and the kind of
-/// failure it is.
-struct ReadError {
-    failure: Failure,
-    message: String,
-}
-
-impl ReadError {
-    /// Classifies a failed read. An input that is over the size limit or is
-    /// not UTF-8 was read but is not usable data; any other error means the
-    /// source itself could not be read, which is `unreadable`.
-    fn new(error: &ReadLimitedError, unreadable: Failure) -> Self {
-        let failure = match error {
-            ReadLimitedError::TooLarge { .. } => Failure::Data,
-            ReadLimitedError::Io(e) if e.kind() == io::ErrorKind::InvalidData => Failure::Data,
-            // Every other error — an I/O error today; the enum is
-            // non-exhaustive — means the source did not yield its bytes.
-            _ => unreadable,
-        };
-        Self {
-            failure,
-            message: error.to_string(),
-        }
-    }
-}
-
-/// Reads `path` into a [`String`], failing if the file is larger than
-/// `limit` bytes or if any I/O error occurs.
-#[must_use = "I/O errors from reading the file must be handled"]
-fn read_file_clamped(path: &str, limit: usize) -> Result<String, ReadError> {
-    let file = fs::File::open(path).map_err(|e| ReadError {
-        failure: Failure::NoInput,
-        message: e.to_string(),
-    })?;
-    read_to_string_limited(file, limit).map_err(|e| ReadError::new(&e, Failure::NoInput))
-}
-
-/// Reads stdin into a [`String`], rejecting streams that exceed `limit`
-/// bytes.
-#[must_use = "I/O errors from reading stdin must be handled"]
-fn read_stdin_clamped(limit: usize) -> Result<String, ReadError> {
-    read_to_string_limited(io::stdin(), limit).map_err(|e| ReadError::new(&e, Failure::Io))
-}
 
 /// Minimal JSON string escape for the `--warnings-json` output stream.
 ///
@@ -121,25 +79,30 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
 
-    /// Input ChordPro file(s) to process.
+    /// Input files: ChordPro, or iReal Pro (also an `irealb://` URL).
     #[arg(required = false)]
     files: Vec<String>,
 
     /// Generate shell completions and print to stdout.
-    #[arg(long, value_name = "SHELL")]
+    #[arg(long, value_name = "SHELL", exclusive = true)]
     completions: Option<Shell>,
 
-    /// Write output to a file instead of stdout.
+    /// Write output to a file instead of stdout (`-` is stdout).
+    ///
+    /// An extension that names another kind of output is an error: `-o
+    /// song.pdf` needs `--format pdf`.
     #[arg(short, long)]
     output: Option<String>,
 
-    /// Output format.
-    #[arg(short, long, default_value = "text")]
-    format: Format,
+    /// Output format of ChordPro input. Defaults to `text`. iReal Pro input
+    /// is always rendered as SVG.
+    #[arg(short, long)]
+    format: Option<Format>,
 
     /// Transpose all chords by N semitones (positive = up, negative = down).
-    #[arg(short, long, default_value = "0", allow_negative_numbers = true)]
-    transpose: i8,
+    /// Defaults to 0.
+    #[arg(short, long, allow_negative_numbers = true)]
+    transpose: Option<i8>,
 
     /// Load a custom configuration file or preset name (may be specified multiple times).
     ///
@@ -161,8 +124,9 @@ struct Cli {
     ///
     /// Directives with a selector suffix (e.g., `{textfont-piano: Courier}`)
     /// are kept only when the selector matches the active instrument or user.
-    /// Equivalent to `--define instrument.type=<INSTRUMENT>`.
-    #[arg(long)]
+    /// Equivalent to `--define instrument.type=<INSTRUMENT>`, which also
+    /// takes a name that is not listed here.
+    #[arg(long, value_parser = INSTRUMENTS, ignore_case = true)]
     instrument: Option<String>,
 
     /// Emit render / config warnings as JSONL on stderr instead of the
@@ -173,16 +137,16 @@ struct Cli {
     #[arg(long = "warnings-json")]
     warnings_json: bool,
 
-    /// Input format. `auto` (the default) sniffs each argument:
+    /// Input format. `auto` (the default) detects each argument:
     /// inline `irealb://` / `irealbook://` URLs, files whose path
     /// ends in `.irealb` / `.irealbook` (case-insensitive), and
-    /// files whose first non-whitespace bytes match the same
-    /// prefix all route through the iReal Pro renderer (#2066,
-    /// #2358). Use `chordpro` or `ireal` to force detection.
+    /// files whose content starts with the same prefix are iReal Pro
+    /// input; the rest are ChordPro. Use `chordpro` or `ireal` to
+    /// force it.
     ///
-    /// When the input is iReal, the output is always SVG; the
-    /// `--format text|html|pdf` flag (which selects the ChordPro
-    /// output format) is ignored.
+    /// iReal Pro input is rendered as one SVG document. It cannot be
+    /// mixed with ChordPro input, and only `--from` and `--output`
+    /// apply to it.
     #[arg(long = "from", default_value = "auto")]
     input_format: InputFormat,
 }
@@ -206,6 +170,7 @@ enum Commands {
     /// Format ChordPro source files.
     ///
     /// Normalize directive names, spacing, chord spelling, and blank lines.
+    /// A file with a parse error is reported and left as it is.
     /// Use '-' as a file name to read from stdin and write to stdout.
     /// With --check the files are not modified; exits 1 if any needs formatting.
     Fmt {
@@ -237,7 +202,7 @@ enum Commands {
         /// `plaintext` forces plain chord+lyrics conversion;
         /// `abc` forces ABC notation conversion;
         /// `musicxml` forces MusicXML import.
-        #[arg(long, default_value = "auto")]
+        #[arg(long, default_value = "auto", conflicts_with = "to")]
         from: ConvertFrom,
 
         /// Output format for export. `musicxml` converts ChordPro → MusicXML.
@@ -245,14 +210,14 @@ enum Commands {
         #[arg(long)]
         to: Option<ConvertTo>,
 
-        /// Write output to a file instead of stdout.
+        /// Write output to a file instead of stdout (`-` is stdout).
         #[arg(short, long)]
         output: Option<String>,
 
         /// Emit warnings as JSONL on stderr instead of the default
         /// `warning: …` lines. Same format as the render mode's
         /// `--warnings-json`.
-        #[arg(long = "warnings-json")]
+        #[arg(long = "warnings-json", conflicts_with = "to")]
         warnings_json: bool,
     },
 }
@@ -288,30 +253,10 @@ enum Format {
     Pdf,
 }
 
-/// Input-format detection for the `render` mode.
-///
-/// Auto-detection checks each argument in order: (1) a string that
-/// starts with `irealb://` / `irealbook://` is an inline iReal URL;
-/// (2) a file whose path ends in `.irealb` / `.irealbook`
-/// (case-insensitive) is routed through the iReal pipeline on the
-/// strength of its extension; (3) for all other files, the first KiB
-/// of content is sniffed for the same URL prefix. Anything that does
-/// not match any of these three checks is treated as ChordPro source.
-///
-/// The flag forces detection — useful when a piece of ChordPro
-/// happens to start with an `irealb://`-shaped URL inside lyrics,
-/// or when an iReal export is stored with a non-standard extension.
-#[derive(Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
-enum InputFormat {
-    /// Detect from the first bytes of each argument (URL prefix
-    /// or file content).
-    #[default]
-    Auto,
-    /// Force ChordPro parsing.
-    Chordpro,
-    /// Force iReal Pro `irealb://` URL parsing.
-    Ireal,
-}
+/// The names `--instrument` accepts.
+const INSTRUMENTS: [&str; 7] = [
+    "guitar", "ukulele", "uke", "charango", "piano", "keyboard", "keys",
+];
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -346,18 +291,62 @@ fn main() -> ExitCode {
     }
 
     if let Some(shell) = cli.completions {
-        let mut cmd = Cli::command();
-        clap_complete::generate(shell, &mut cmd, "chordsketch", &mut io::stdout());
+        let mut script = Vec::new();
+        clap_complete::generate(shell, &mut Cli::command(), "chordsketch", &mut script);
+        if let Err(e) = write_bytes(None, &script) {
+            eprintln!("error: {e}");
+            return Failure::Io.into();
+        }
         return ExitCode::SUCCESS;
     }
 
-    // Format dispatch: route iReal Pro `irealb://` URLs and
-    // `*.irealb` / `*.cho`-with-iReal-prefix files through the
-    // iReal pipeline (#2066). The detection runs before the
-    // ChordPro config / parser flow so a single iReal argument
-    // does not pull the project-level config-load path.
-    if should_route_to_ireal(&cli.input_format, &cli.files) {
-        return run_ireal_render(&cli.files, cli.output.as_deref());
+    // `chordsketch -o out.cho convert song.cho` would otherwise render a
+    // file named `convert` and write the result before noticing.
+    if let Some(name) = cli.files.iter().find(|f| is_subcommand_name(f)) {
+        return usage_error(&format!(
+            "`{name}` is a subcommand and must come before its options; \
+             write `./{name}` to render a file of that name"
+        ));
+    }
+
+    let output_path = output::target(cli.output.clone());
+    let inputs: Vec<RenderInput<'_>> = cli
+        .files
+        .iter()
+        .map(|arg| RenderInput::read(arg, cli.input_format))
+        .collect();
+    let ireal = inputs.iter().find(|i| i.is_ireal == Some(true));
+    let chordpro = inputs.iter().find(|i| i.is_ireal == Some(false));
+    if let Some(ireal) = ireal {
+        if let Some(chordpro) = chordpro {
+            return usage_error(&format!(
+                "iReal Pro and ChordPro input cannot be rendered in one run: \
+                 {} is iReal Pro, {} is ChordPro",
+                ireal.label(),
+                chordpro.label()
+            ));
+        }
+        let given = chordpro_only_options(&cli);
+        if !given.is_empty() {
+            return usage_error(&format!(
+                "{} cannot be used with iReal Pro input, which is rendered as SVG",
+                given.join(", ")
+            ));
+        }
+        if let Err(message) = output::check_name(output_path.as_deref(), Content::Svg) {
+            return usage_error(&message);
+        }
+        return run_ireal_render(&inputs, output_path.as_deref());
+    }
+
+    let format = cli.format.clone().unwrap_or(Format::Text);
+    let written = match format {
+        Format::Text => Content::Text,
+        Format::Html => Content::Html,
+        Format::Pdf => Content::Pdf,
+    };
+    if let Err(message) = output::check_name(output_path.as_deref(), written) {
+        return usage_error(&message);
     }
 
     // Derive project directory from the first input file for project-level config.
@@ -399,12 +388,13 @@ fn main() -> ExitCode {
         }
     }
 
+    if let Err(message) = check_config_transpose(&config) {
+        eprintln!("error: {message}");
+        return Failure::Config.into();
+    }
+
     // Apply --instrument shorthand before --define so that --define can override.
-    // Empty/whitespace-only values are ignored — they would silently remove all
-    // selector-bearing directives since no selector matches the empty string.
-    if let Some(ref instrument) = cli.instrument
-        && !instrument.trim().is_empty()
-    {
+    if let Some(ref instrument) = cli.instrument {
         config = config
             .with_define(&format!("instrument.type={instrument}"))
             .expect("instrument.type define is valid");
@@ -419,6 +409,11 @@ fn main() -> ExitCode {
                 return Failure::Usage.into();
             }
         }
+    }
+
+    if let Err(message) = check_config_transpose(&config) {
+        eprintln!("error: invalid --define: {message}");
+        return Failure::Usage.into();
     }
 
     // Combine CLI --transpose with settings.transpose from config.
@@ -442,15 +437,16 @@ fn main() -> ExitCode {
         } else {
             config_transpose_f64 as i8
         };
+    let cli_transpose = cli.transpose.unwrap_or(0);
     let combined =
-        chordsketch_chordpro::transpose::combine_transpose(config_transpose, cli.transpose);
+        chordsketch_chordpro::transpose::combine_transpose(config_transpose, cli_transpose);
     if combined.saturated {
         emit_warning(
             cli.warnings_json,
             "transpose",
             &format!(
                 "transpose offset {} + {} exceeds i8 range, clamped to {}",
-                config_transpose, cli.transpose, combined.offset
+                config_transpose, cli_transpose, combined.offset
             ),
         );
     }
@@ -461,27 +457,19 @@ fn main() -> ExitCode {
     // still processed so every problem is printed in one run.
     let mut first_failure: Option<Failure> = None;
 
-    for path in &cli.files {
-        let input = match read_file_clamped(path, MAX_INPUT_BYTES) {
+    for RenderInput { arg, content, .. } in &inputs {
+        let input = match content {
             Ok(content) => content,
             Err(e) => {
-                eprintln!("error: {path}: {}", e.message);
+                eprintln!("error: {arg}: {}", e.message);
                 first_failure.get_or_insert(e.failure);
                 continue;
             }
         };
 
-        let result = chordsketch_chordpro::parse_multi_lenient(&input);
-        for parse_result in &result.results {
-            for e in &parse_result.errors {
-                eprintln!(
-                    "error: {path}: parse error at line {} column {}: {}",
-                    e.line(),
-                    e.column(),
-                    e.message
-                );
-                first_failure.get_or_insert(Failure::Data);
-            }
+        let result = chordsketch_chordpro::parse_multi_lenient(input);
+        if report_parse_errors(arg, &result) {
+            first_failure.get_or_insert(Failure::Data);
         }
         all_songs.extend(result.results.into_iter().map(|r| r.song));
     }
@@ -501,7 +489,7 @@ fn main() -> ExitCode {
         Binary(Vec<u8>),
     }
 
-    let output = match cli.format {
+    let output = match format {
         Format::Pdf => {
             let result = chordsketch_render_pdf::render_songs_with_warnings(
                 &all_songs,
@@ -545,126 +533,92 @@ fn main() -> ExitCode {
         return exit_code(first_failure);
     }
 
+    let output_path = output_path.as_deref();
     let write_result = match &output {
-        Output::Binary(bytes) => write_bytes(&cli.output, bytes),
-        Output::Text(text) => write_text(&cli.output, text),
+        Output::Binary(bytes) => write_bytes(output_path, bytes),
+        Output::Text(text) => write_text(output_path, text),
     };
 
     if let Err(e) = write_result {
         eprintln!("error: {e}");
-        first_failure.get_or_insert(write_failure(&cli.output));
+        first_failure.get_or_insert(write_failure(output_path));
     }
 
     exit_code(first_failure)
 }
 
-/// Returns `true` if every argument in `files` should be routed
-/// through the iReal pipeline.
-///
-/// `--from chordpro` / `--from ireal` short-circuit detection.
-/// On `auto` we call `sniff_is_ireal` for each argument, which
-/// checks (in order): inline URL prefix → file extension →
-/// first-KiB content sniff. A mix of iReal and ChordPro arguments
-/// returns `false` here; the per-file dispatch below errors with a
-/// clear message rather than silently choosing one path.
-fn should_route_to_ireal(input_format: &InputFormat, files: &[String]) -> bool {
-    match input_format {
-        InputFormat::Chordpro => false,
-        InputFormat::Ireal => true,
-        InputFormat::Auto => files.iter().all(|f| sniff_is_ireal(f)),
+/// Prints a command-line error found after parsing and returns its code.
+fn usage_error(message: &str) -> ExitCode {
+    eprintln!("error: {message}");
+    Failure::Usage.into()
+}
+
+/// Whether `name` is one of the subcommands (`help` included).
+fn is_subcommand_name(name: &str) -> bool {
+    name == "help"
+        || Cli::command()
+            .get_subcommands()
+            .any(|c| c.get_name() == name)
+}
+
+/// The options on the command line that only ChordPro input reads.
+fn chordpro_only_options(cli: &Cli) -> Vec<&'static str> {
+    [
+        (cli.format.is_some(), "--format"),
+        (cli.transpose.is_some(), "--transpose"),
+        (!cli.configs.is_empty(), "--config"),
+        (!cli.defines.is_empty(), "--define"),
+        (cli.no_default_configs, "--no-default-configs"),
+        (cli.instrument.is_some(), "--instrument"),
+        (cli.warnings_json, "--warnings-json"),
+    ]
+    .into_iter()
+    .filter_map(|(given, name)| given.then_some(name))
+    .collect()
+}
+
+/// Fails when `settings.transpose` is set to something that is not a whole
+/// number of semitones.
+fn check_config_transpose(config: &chordsketch_chordpro::config::Config) -> Result<(), String> {
+    use chordsketch_chordpro::rrjson::Value;
+
+    match config.get_path("settings.transpose") {
+        Value::Null => Ok(()),
+        Value::Number(n) if n.fract() == 0.0 => Ok(()),
+        _ => Err("settings.transpose must be a whole number of semitones".to_string()),
     }
 }
 
-/// Returns `true` if `path`'s file extension matches the iReal
-/// convention — `.irealb` (single song) or `.irealbook` (collection),
-/// case-insensitive so a Windows-exported `FOO.IREALB` matches.
-///
-/// `Path::extension` returns only the final extension component, so
-/// `foo.irealb.txt` returns the `txt` extension and is NOT classified
-/// as iReal — the file's content sniffer is the canonical fallback for
-/// such untyped or compound-suffix names.
-fn ireal_extension(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("irealb") || ext.eq_ignore_ascii_case("irealbook")
-        })
+/// Prints every parse error of `result` and returns whether there was one.
+fn report_parse_errors(label: &str, result: &chordsketch_chordpro::MultiParseResult) -> bool {
+    let mut failed = false;
+    for parse_result in &result.results {
+        for e in &parse_result.errors {
+            eprintln!(
+                "error: {label}: parse error at line {} column {}: {}",
+                e.line(),
+                e.column(),
+                e.message
+            );
+            failed = true;
+        }
+    }
+    failed
 }
 
-/// Returns `true` if the argument is — or names a file whose body
-/// begins with — an `irealb://` / `irealbook://` URL.
+/// Renders iReal Pro inputs to a single SVG document.
 ///
-/// Detection order:
+/// Each input is parsed via `chordsketch_ireal::parse_collection`. One
+/// chart is written as `chordsketch_render_ireal::render_svg` returns it;
+/// several (from several inputs or a collection) are stacked top to bottom
+/// inside one SVG document, in argument order.
 ///
-/// 1. Inline URL — a string starting with `irealb://` /
-///    `irealbook://` is iReal regardless of how it would resolve as
-///    a file path.
-/// 2. File extension — `.irealb` / `.irealbook` (case-insensitive)
-///    is authoritative on every OS; the body is parsed by the iReal
-///    pipeline whether or not the file is currently readable, so
-///    typo-ed paths still surface a clear iReal-side error rather
-///    than being silently routed through the ChordPro parser.
-/// 3. Content sniff — for untyped regular files (no recognised
-///    extension), reads at most the first KiB and matches the same
-///    prefix as step 1. An adversarial caller cannot force a multi-GiB
-///    read just to make the detection decision. A pipe, FIFO or
-///    `/dev/stdin` is not sniffed: what the sniff reads from it would be
-///    missing when the input is read for rendering, so such an input is
-///    ChordPro unless `--from ireal` says otherwise.
-fn sniff_is_ireal(arg: &str) -> bool {
-    let trimmed = arg.trim_start();
-    if trimmed.starts_with("irealb://") || trimmed.starts_with("irealbook://") {
-        return true;
-    }
-    if ireal_extension(arg) {
-        return true;
-    }
-    // Fall back to reading the file's first KiB. Errors during
-    // sniff fall back to "not iReal" so we don't pre-empt the
-    // ChordPro path's own error reporting.
-    if !fs::metadata(arg).is_ok_and(|m| m.is_file()) {
-        return false;
-    }
-    let Ok(mut file) = fs::File::open(arg) else {
-        return false;
-    };
-    let mut head = [0_u8; 1024];
-    let Ok(n) = file.read(&mut head) else {
-        return false;
-    };
-    let head = &head[..n];
-    let Ok(text) = std::str::from_utf8(head) else {
-        return false;
-    };
-    let trimmed = text.trim_start();
-    trimmed.starts_with("irealb://") || trimmed.starts_with("irealbook://")
-}
-
-/// Renders a list of iReal Pro inputs to a single SVG document.
-///
-/// Each argument is parsed via `chordsketch_ireal::parse_collection`
-/// and every contained song is rendered with
-/// `chordsketch_render_ireal::render_svg`. The rendered SVG bodies
-/// are concatenated; multi-song / multi-file inputs produce one
-/// SVG per chart, in argument order.
-///
-/// `output` is the `--output` path (or `None` for stdout). Output
-/// is always SVG when the iReal pipeline runs — the
-/// `--format text|html|pdf` flag is documented as ignored.
-fn run_ireal_render(files: &[String], output: Option<&str>) -> ExitCode {
-    let mut combined = String::new();
+/// `output` is the `--output` path, or `None` for stdout.
+fn run_ireal_render(inputs: &[RenderInput<'_>], output: Option<&str>) -> ExitCode {
+    let mut songs = Vec::new();
     let mut first_failure: Option<Failure> = None;
-    // Track whether the first SVG has been emitted so we can strip the XML
-    // processing instruction from subsequent charts. Each `render_svg` call
-    // produces a complete SVG document (including `<?xml version="1.0"...?>`);
-    // concatenating multiple declarations would produce invalid XML. Keeping
-    // exactly one declaration at the top makes the combined output a single
-    // well-formed XML stream where each chart after the first is a valid SVG
-    // fragment (the declaration is optional per XML spec §2.8).
-    let mut first_svg = true;
-    for arg in files {
-        let url = match read_ireal_input(arg) {
+    for RenderInput { arg, content, .. } in inputs {
+        let content = match content {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("error: {arg}: {}", e.message);
@@ -672,80 +626,29 @@ fn run_ireal_render(files: &[String], output: Option<&str>) -> ExitCode {
                 continue;
             }
         };
-        let songs = match chordsketch_ireal::parse_collection(&url) {
-            Ok((s, _name)) => s,
+        // A file without the URL goes to the parser as it is, which says
+        // what is missing.
+        let url = input::ireal_url(content).unwrap_or_else(|| content.trim());
+        match chordsketch_ireal::parse_collection(url) {
+            Ok((parsed, _name)) => songs.extend(parsed),
             Err(e) => {
                 eprintln!("error: {arg}: {e}");
                 first_failure.get_or_insert(Failure::Data);
-                continue;
-            }
-        };
-        for song in &songs {
-            let svg = chordsketch_render_ireal::render_svg(
-                song,
-                &chordsketch_render_ireal::RenderOptions::default(),
-            );
-            if first_svg {
-                first_svg = false;
-                combined.push_str(&svg);
-            } else {
-                // Strip the XML processing instruction from subsequent charts.
-                let stripped = svg
-                    .strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-                    .unwrap_or(&svg);
-                combined.push_str(stripped);
             }
         }
     }
-    if first_svg && first_failure.is_some() {
+    if songs.is_empty() {
         return exit_code(first_failure);
     }
-    let output = output.map(str::to_owned);
-    if let Err(e) = write_text(&output, &combined) {
+    let svg = chordsketch_render_ireal::internal::render_svg_stack(
+        &songs,
+        &chordsketch_render_ireal::RenderOptions::default(),
+    );
+    if let Err(e) = write_text(output, &svg) {
         eprintln!("error: {e}");
-        first_failure.get_or_insert(write_failure(&output));
+        first_failure.get_or_insert(write_failure(output));
     }
     exit_code(first_failure)
-}
-
-/// Reads an iReal input — either a URL string passed inline or a
-/// file containing such a URL.
-fn read_ireal_input(arg: &str) -> Result<String, ReadError> {
-    let trimmed_arg = arg.trim_start();
-    if trimmed_arg.starts_with("irealb://") || trimmed_arg.starts_with("irealbook://") {
-        return Ok(trimmed_arg.to_owned());
-    }
-    read_file_clamped(arg, MAX_INPUT_BYTES).map(|s| s.trim().to_owned())
-}
-
-/// Write text output to a file or stdout.
-fn write_text(path: &Option<String>, content: &str) -> io::Result<()> {
-    write_bytes(path, content.as_bytes())
-}
-
-/// Write binary output to a file or stdout.
-fn write_bytes(path: &Option<String>, content: &[u8]) -> io::Result<()> {
-    match path {
-        Some(path) => fs::write(path, content),
-        None => {
-            let stdout = io::stdout();
-            let mut handle = stdout.lock();
-            handle.write_all(content)?;
-            // Stdout is line-buffered: without the flush, a failure to write
-            // the part after the last newline would only happen at process
-            // exit, where it is ignored.
-            handle.flush()
-        }
-    }
-}
-
-/// The kind of failure a failed [`write_bytes`] / [`write_text`] to `path`
-/// is: a named output file that could not be written, or stdout.
-fn write_failure(path: &Option<String>) -> Failure {
-    match path {
-        Some(_) => Failure::CantCreate,
-        None => Failure::Io,
-    }
 }
 
 /// Run the `mcp` subcommand: serve the Model Context Protocol over
@@ -781,10 +684,13 @@ fn run_mcp() -> ExitCode {
 
 /// Run the `fmt` subcommand with pre-parsed arguments.
 ///
+/// A file that is not ChordPro (a parse error, iReal Pro input) is reported
+/// and neither rewritten nor echoed.
+///
 /// # Exit codes
 ///
 /// * `0` — all files are formatted (or `--check` found nothing to change).
-/// * The code of the first read or write failure, if there was one. An
+/// * The code of the first failure, if there was one. An
 ///   error takes precedence over [`Failure::Unformatted`], so that code
 ///   always means every file was checked.
 /// * [`Failure::Unformatted`] — at least one file needs formatting
@@ -805,13 +711,17 @@ fn run_fmt(files: &[String], check: bool) -> ExitCode {
                     continue;
                 }
             };
+            if let Err(failure) = check_formattable("<stdin>", "-", &input) {
+                first_failure.get_or_insert(failure);
+                continue;
+            }
             let formatted = chordsketch_chordpro::format_chordpro(&input, &options);
             if check {
                 if formatted != input {
                     eprintln!("error: <stdin> is not formatted");
                     needs_format = true;
                 }
-            } else if let Err(e) = write_text(&None, &formatted) {
+            } else if let Err(e) = write_text(None, &formatted) {
                 eprintln!("error: writing stdout: {e}");
                 first_failure.get_or_insert(Failure::Io);
             }
@@ -824,6 +734,10 @@ fn run_fmt(files: &[String], check: bool) -> ExitCode {
                     continue;
                 }
             };
+            if let Err(failure) = check_formattable(file, file, &input) {
+                first_failure.get_or_insert(failure);
+                continue;
+            }
             let formatted = chordsketch_chordpro::format_chordpro(&input, &options);
             if check {
                 if formatted != input {
@@ -850,7 +764,9 @@ fn run_fmt(files: &[String], check: bool) -> ExitCode {
 /// `{new_song}` separators.
 ///
 /// For export (`--to musicxml`): reads ChordPro files and converts them
-/// to MusicXML 4.0. Only a single input file is supported for export.
+/// to MusicXML 4.0. Only a single input file holding a single song is
+/// supported for export. An input with a parse error is exported as far as
+/// it was read, and reported.
 ///
 /// # Exit codes
 ///
@@ -867,10 +783,20 @@ fn run_convert(
     warnings_json: bool,
 ) -> ExitCode {
     use chordsketch_chordpro::{
-        InputFormat, convert_abc, convert_plain_text, detect_format, parse_lenient,
-        song_to_chordpro,
+        InputFormat as Detected, convert_abc, convert_plain_text, detect_format,
+        parse_multi_lenient, song_to_chordpro,
     };
     use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+
+    let output_path = output::target(output_path.map(str::to_owned));
+    let output_path = output_path.as_deref();
+    let written = match to {
+        Some(ConvertTo::Musicxml) => Content::MusicXml,
+        None => Content::ChordPro,
+    };
+    if let Err(message) = output::check_name(output_path, written) {
+        return usage_error(&message);
+    }
 
     // --- Export path: ChordPro → MusicXML -----------------------------------
     if let Some(ConvertTo::Musicxml) = to {
@@ -896,19 +822,47 @@ fn run_convert(
                 }
             }
         };
-        let result = parse_lenient(&input);
-        let xml = to_musicxml(&result.song);
-        let output = output_path.map(str::to_string);
-        if let Err(e) = write_text(&output, &xml) {
-            eprintln!("error: {e}");
-            return write_failure(&output).into();
+        let label = if file == "-" {
+            "<stdin>"
+        } else {
+            file.as_str()
+        };
+        if is_ireal(file, &input) {
+            eprintln!("error: {label}: iReal Pro input cannot be converted");
+            return Failure::Data.into();
         }
-        return ExitCode::SUCCESS;
+        let result = parse_multi_lenient(&input);
+        let mut first_failure = report_parse_errors(label, &result).then_some(Failure::Data);
+        // Blank stretches around `{new_song}` are not songs.
+        let mut songs: Vec<_> = result
+            .results
+            .iter()
+            .map(|r| &r.song)
+            .filter(|song| {
+                song.lines
+                    .iter()
+                    .any(|line| !matches!(line, chordsketch_chordpro::ast::Line::Empty))
+            })
+            .collect();
+        if songs.len() > 1 {
+            eprintln!(
+                "error: {label}: holds {} songs; --to musicxml writes one song",
+                songs.len()
+            );
+            return Failure::Data.into();
+        }
+        let empty = chordsketch_chordpro::ast::Song::new();
+        let xml = to_musicxml(songs.pop().unwrap_or(&empty));
+        if let Err(e) = write_text(output_path, &xml) {
+            eprintln!("error: {e}");
+            first_failure.get_or_insert(write_failure(output_path));
+        }
+        return exit_code(first_failure);
     }
 
     // --- Import path: other formats → ChordPro ------------------------------
     let mut first_failure: Option<Failure> = None;
-    let mut combined = String::new();
+    let mut converted: Vec<String> = Vec::new();
 
     for file in files {
         let input = if file == "-" {
@@ -930,6 +884,17 @@ fn run_convert(
                 }
             }
         };
+
+        let label = if file == "-" {
+            "<stdin>"
+        } else {
+            file.as_str()
+        };
+        if matches!(from, ConvertFrom::Auto) && is_ireal(file, &input) {
+            eprintln!("error: {label}: iReal Pro input cannot be converted");
+            first_failure.get_or_insert(Failure::Data);
+            continue;
+        }
 
         // Determine which conversion to apply.
         enum Action {
@@ -955,10 +920,10 @@ fn run_convert(
                 } else {
                     let fmt = detect_format(&input);
                     match fmt {
-                        InputFormat::PlainChordLyrics => Action::Plaintext,
-                        InputFormat::Abc => Action::Abc,
-                        InputFormat::ChordPro => Action::Passthrough,
-                        InputFormat::Unknown => Action::Skip,
+                        Detected::PlainChordLyrics => Action::Plaintext,
+                        Detected::Abc => Action::Abc,
+                        Detected::ChordPro => Action::Passthrough,
+                        Detected::Unknown => Action::Skip,
                     }
                 }
             }
@@ -966,72 +931,70 @@ fn run_convert(
 
         match action {
             Action::Plaintext => {
-                if !combined.is_empty() {
-                    combined.push_str("{new_song}\n");
-                }
-                let song = convert_plain_text(&input);
-                combined.push_str(&song_to_chordpro(&song));
+                converted.push(song_to_chordpro(&convert_plain_text(&input)));
             }
-            Action::Abc => {
-                if !combined.is_empty() {
-                    combined.push_str("{new_song}\n");
+            Action::Abc => converted.push(convert_abc(&input)),
+            Action::MusicXml => match from_musicxml(&input) {
+                Ok(song) => converted.push(song_to_chordpro(&song)),
+                Err(e) => {
+                    eprintln!("error: {label}: {e}");
+                    first_failure.get_or_insert(Failure::Data);
                 }
-                combined.push_str(&convert_abc(&input));
-            }
-            Action::MusicXml => {
-                if !combined.is_empty() {
-                    combined.push_str("{new_song}\n");
-                }
-                match from_musicxml(&input) {
-                    Ok(song) => combined.push_str(&song_to_chordpro(&song)),
-                    Err(e) => {
-                        let label = if file == "-" {
-                            "<stdin>"
-                        } else {
-                            file.as_str()
-                        };
-                        eprintln!("error: {label}: {e}");
-                        first_failure.get_or_insert(Failure::Data);
-                    }
-                }
-            }
-            Action::Passthrough => {
-                // Already ChordPro — pass through unchanged.
-                if !combined.is_empty() {
-                    combined.push_str("{new_song}\n");
-                }
-                combined.push_str(&input);
-            }
+            },
+            // Already ChordPro — pass through unchanged.
+            Action::Passthrough => converted.push(input),
             Action::Skip => {
-                let label = if file == "-" {
-                    "<stdin>"
-                } else {
-                    file.as_str()
-                };
-                emit_warning(
-                    warnings_json,
-                    "convert",
-                    &format!(
-                        "{label}: format could not be detected; \
-                         use --from plaintext, --from abc, or --from musicxml to force conversion"
-                    ),
+                let message = format!(
+                    "{label}: format could not be detected; \
+                     use --from plaintext, --from abc, or --from musicxml to force conversion"
                 );
+                if warnings_json {
+                    emit_warning(true, "convert", &message);
+                } else {
+                    eprintln!("error: {message}");
+                }
                 first_failure.get_or_insert(Failure::Data);
             }
         }
+    }
+
+    let mut combined = String::new();
+    for song in converted {
+        if !combined.is_empty() {
+            // An input that does not end with a newline would otherwise
+            // share its last line with the separator.
+            if !combined.ends_with('\n') {
+                combined.push('\n');
+            }
+            combined.push_str("{new_song}\n");
+        }
+        combined.push_str(&song);
     }
 
     if combined.is_empty() && first_failure.is_some() {
         return exit_code(first_failure);
     }
 
-    let output = output_path.map(str::to_string);
-    if let Err(e) = write_text(&output, &combined) {
+    if let Err(e) = write_text(output_path, &combined) {
         eprintln!("error: {e}");
-        first_failure.get_or_insert(write_failure(&output));
+        first_failure.get_or_insert(write_failure(output_path));
     }
 
     exit_code(first_failure)
+}
+
+/// Fails, having said why, when `input` is not ChordPro that `fmt` can
+/// rewrite without losing or inventing something.
+fn check_formattable(label: &str, path: &str, input: &str) -> Result<(), Failure> {
+    if is_ireal(path, input) {
+        eprintln!("error: {label}: iReal Pro input is not ChordPro");
+        return Err(Failure::Data);
+    }
+    let result = chordsketch_chordpro::parse_multi_lenient(input);
+    if report_parse_errors(label, &result) {
+        return Err(Failure::Data);
+    }
+    Ok(())
 }
 
 /// Write `content` to `path` atomically: write to a temp file in the same

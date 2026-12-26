@@ -67,7 +67,8 @@ async fn main() {
             unknown => {
                 eprintln!("error: unrecognized argument '{unknown}'");
                 eprintln!("Usage: chordsketch-lsp [--stdio] [--version] [--help]");
-                std::process::exit(1);
+                // The code of an invalid command line, as `chordsketch` uses.
+                std::process::exit(2);
             }
         }
     }

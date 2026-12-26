@@ -22,6 +22,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   modules are not public API. The bindings and the CLI behave as before. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
+- **Breaking: the CLI rejects what it used to ignore.** Each of these exited 0,
+  or did something other than what was asked, and is now an error; see
+  [the migration guide](docs/migration/v0.12.md#command-line) for what to
+  change.
+  - With iReal Pro input: `--format`, `--transpose`, `--config`, `--define`,
+    `--no-default-configs`, `--instrument` and `--warnings-json` (exit 2), and
+    iReal Pro and ChordPro inputs in one run (exit 2). `fmt` and `convert`
+    reject iReal Pro input (exit 65).
+  - `fmt` and `convert --to musicxml` reject a file with a parse error (exit
+    65), and `convert --to musicxml` rejects a file with more than one song.
+  - `--from` and `--warnings-json` cannot be combined with `convert --to`.
+  - `-o` with an extension that names another kind of output, such as
+    `-o song.pdf` without `--format pdf`, is an error (exit 2). `-o -` is
+    stdout; it used to write a file named `-`.
+  - `--instrument` accepts `guitar`, `ukulele`, `uke`, `charango`, `piano`,
+    `keyboard` and `keys`.
+  - `settings.transpose` must be a whole number (exit 2 from `--define`, 78
+    from a config file).
+  - A subcommand given after options (`-o out.cho convert song.txt`) and
+    `--completions` combined with other arguments are errors (exit 2).
+- **Breaking: several iReal Pro charts are one SVG document.** A collection,
+  or several inputs, used to be written as several `<svg>` roots one after
+  another, which is not XML. The charts are now nested inside one outer
+  `<svg>`, stacked top to bottom. A single chart is unchanged.
+- **Breaking: the MCP tools reject arguments they do not have.** A misspelt
+  argument such as `tranpose` was dropped and the call succeeded without it.
+- **Breaking: `chordsketch-lsp` exits 2 on an unknown argument** (previously
+  1), as the CLI does.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
@@ -40,6 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every minor key: a MusicXML file written by an earlier version is read as a
   different key by this version. Export such songs again from the ChordPro
   source; see [the migration note](docs/migration/v0.12.md#musicxml-files-written-before-the-minor-key-fix).
+
+- **CLI: iReal Pro input from a pipe is recognised.** `/dev/stdin` and other
+  inputs that can be read only once were treated as ChordPro.
+- **CLI: `| head` no longer ends in `error: Broken pipe`.** A reader that
+  closes stdout early is not a failure.
+- **CLI: converting several files keeps them apart.** When a file did not end
+  in a newline, `convert` put `{new_song}` on the same line as its last text.
 
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the

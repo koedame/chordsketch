@@ -410,3 +410,34 @@ async fn the_server_tells_a_new_client_what_chordpro_is_and_that_it_takes_source
     client.cancel().await.expect("the client shuts down");
     server.waiting().await.expect("the server shuts down");
 }
+
+#[tokio::test]
+async fn a_tool_given_a_misspelt_argument_names_it_instead_of_dropping_it() {
+    let (client, server) = connect().await;
+
+    for (tool, arguments) in [
+        (
+            "render_chordpro",
+            serde_json::json!({ "source": SONG, "tranpose": 2 }),
+        ),
+        (
+            "validate_chordpro",
+            serde_json::json!({ "source": SONG, "tranpose": 2 }),
+        ),
+        (
+            "chord_diagram_svg",
+            serde_json::json!({ "chord": "Am", "tranpose": 2 }),
+        ),
+    ] {
+        let result = call(&client, tool, arguments).await;
+        assert_eq!(result.is_error, Some(true), "{tool}");
+        assert!(
+            body(&result).contains("tranpose"),
+            "{tool} names the unknown argument, got {}",
+            body(&result)
+        );
+    }
+
+    client.cancel().await.expect("the client shuts down");
+    server.waiting().await.expect("the server shuts down");
+}
