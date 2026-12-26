@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: warnings have a kind and a position.** Every warning list that
+  held plain strings now holds records with a `kind` name, a `message` and,
+  when the warning belongs to one place in the source, a `line` and a
+  `column`. This covers `RenderResult::warnings`, the config and RRJSON
+  parsers, the converters, the `*_with_warnings` functions and the
+  conversion results of the npm, Python, Swift, Kotlin and Ruby packages,
+  and `ConversionWithWarnings`, whose entries are no longer
+  `"<kind>: <message>"` strings. `chordsketch_convert::ConversionWarning`
+  and `chordsketch_convert::WarningKind` are replaced by
+  `chordsketch_chordpro::warning::{Warning, WarningKind}`. To carry the
+  position, `ast::Directive` and `ast::LyricsSegment` have a `position`
+  field, and `DirectiveKind::Image` now holds a `Box<ImageAttributes>`. The kind names are
+  the same everywhere. `--warnings-json` adds `kind`, `line` and `column`, and
+  the warnings of the MCP server's `validate_chordpro` are objects. The
+  [v0.12 migration guide](docs/migration/v0.12.md#warnings) shows the change
+  for each surface.
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
@@ -19,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have only one (for example `chordsketch_chordpro::parse`, not
   `chordsketch_chordpro::parser::parse`). `ToJson` and `FromJson` can no
   longer be implemented outside their crate. The `#[doc(hidden)]` `internal`
-  modules are not public API. The bindings and the CLI behave as before. The
+  modules are not public API. This change does not affect the bindings or the
+  CLI. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and

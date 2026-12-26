@@ -292,12 +292,19 @@ namespace chordsketch {
     bytes render_ireal_pdf(string input);
 };
 
+dictionary ChordSketchWarning {
+    string kind;
+    string message;
+    u32? line;
+    u32? column;
+};
+
 /// Structured render result for text / HTML output.
 ///
 /// Returned by `parse_and_render_text_with_warnings` and
-/// `parse_and_render_html_with_warnings`. Each warning is a
-/// human-readable diagnostic string captured from the renderer
-/// (e.g. "transpose offset ... clamped to ...").
+/// `parse_and_render_html_with_warnings`. Each warning carries a
+/// kind name, a human-readable message and, where known, the
+/// one-based source position.
 /// A single `{define: <name> <raw>}` voicing entry passed to
 /// `chord_diagram_svg_with_defines`. Mirrors the `(name, raw)`
 /// tuple wasm / NAPI bindings accept.
@@ -312,7 +319,7 @@ dictionary TextRenderWithWarnings {
     /// Rendered text / HTML output.
     string output;
     /// Warnings captured during the render pass.
-    sequence<string> warnings;
+    sequence<ChordSketchWarning> warnings;
 };
 
 /// Structured render result for PDF output.
@@ -322,7 +329,7 @@ dictionary PdfRenderWithWarnings {
     /// Rendered PDF byte stream.
     bytes output;
     /// Warnings captured during the render pass.
-    sequence<string> warnings;
+    sequence<ChordSketchWarning> warnings;
 };
 
 /// Structured result for ChordPro ↔ iReal Pro conversions
@@ -330,7 +337,7 @@ dictionary PdfRenderWithWarnings {
 ///
 /// `output` is the converted string (an `irealb://` URL or
 /// rendered ChordPro text, depending on direction). `warnings`
-/// holds human-readable descriptions of any information that
+/// holds one record for any information that
 /// was dropped or approximated during the conversion. An empty
 /// warning list indicates a clean (lossless-on-this-input)
 /// conversion.
@@ -339,7 +346,7 @@ dictionary ConversionWithWarnings {
     string output;
     /// Warnings captured during conversion (lossy drops,
     /// approximated fields, unsupported features).
-    sequence<string> warnings;
+    sequence<ChordSketchWarning> warnings;
 };
 
 /// A single validation issue reported by `validate()`.

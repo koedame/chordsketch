@@ -9,7 +9,7 @@
 //! - **ChordPro → iReal** ([#2061](https://github.com/koedame/chordsketch/issues/2061))
 //!   — lossy (lyrics drop, fonts / colours / capo dropped); implemented
 //!   by [`chordpro_to_ireal`]. Every drop surfaces as a
-//!   [`ConversionWarning`] so callers never silently lose data.
+//!   [`Warning`] so callers never silently lose data.
 //!
 //! # Layout
 //!
@@ -18,7 +18,7 @@
 //!   further free functions or as their own crates that depend on
 //!   this one for the warning / error vocabulary.
 //! - [`ConversionOutput`] pairs the converted value with a
-//!   [`ConversionWarning`] list so callers can surface lossy
+//!   [`Warning`] list so callers can surface lossy
 //!   transformations without parsing the error type.
 //! - [`ConversionError`] enumerates the reasons a conversion can
 //!   fail.
@@ -39,7 +39,7 @@
 //!
 //! Pre-1.0 — the public surface is intentionally narrow so the
 //! follow-up issues can change the mapping without breaking the
-//! bindings or CLI. [`ConversionError`] and [`WarningKind`]
+//! bindings or CLI. [`ConversionError`] and `WarningKind`
 //! are both `#[non_exhaustive]`, so adding a new variant is
 //! non-breaking for downstream `match` expressions; renaming an
 //! existing variant remains breaking.
@@ -60,13 +60,15 @@
 
 #![forbid(unsafe_code)]
 
+use chordsketch_chordpro::warning::Warning;
+
 mod error;
 mod from_ireal;
 mod ireal;
 pub mod strings;
 mod to_ireal;
 
-pub use error::{ConversionError, ConversionWarning, WarningKind};
+pub use error::ConversionError;
 pub use ireal::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// Result of a successful conversion.
@@ -82,7 +84,7 @@ pub struct ConversionOutput<T> {
     pub output: T,
     /// Warnings emitted during conversion (lossy drops,
     /// approximations, unsupported features).
-    pub warnings: Vec<ConversionWarning>,
+    pub warnings: Vec<Warning>,
 }
 
 impl<T> ConversionOutput<T> {
@@ -97,7 +99,7 @@ impl<T> ConversionOutput<T> {
 
     /// Wraps `output` with the provided warning list.
     #[must_use]
-    pub fn with_warnings(output: T, warnings: Vec<ConversionWarning>) -> Self {
+    pub fn with_warnings(output: T, warnings: Vec<Warning>) -> Self {
         Self { output, warnings }
     }
 }

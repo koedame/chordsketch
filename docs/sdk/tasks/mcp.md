@@ -58,7 +58,7 @@ hangs — it is waiting for a client on stdin. Ctrl-D ends it.)
 |---|---|---|
 | `render_chordpro` | a readable chart, a web page, or the song in another key | The rendered chart, followed by any renderer warnings |
 | `parse_chordpro` | the structure — directives, chords with positions, section boundaries | JSON with `songs` (one syntax tree per song) and `errors` |
-| `validate_chordpro` | whether a file is broken | JSON with `errors` (line, column, message) and `warnings` |
+| `validate_chordpro` | whether a file is broken | JSON with `errors` (line, column, message) and `warnings` (kind, message, line, column) |
 | `format_chordpro` | tidy source | Normalised ChordPro |
 | `chord_diagram_svg` | a fingering or keyboard diagram | An SVG fragment |
 | `list_directives` | the ChordPro vocabulary | Every directive with its aliases and allowed values |

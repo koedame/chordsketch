@@ -4,46 +4,21 @@
 //! ChordPro source to an `irealb://` URL and an `irealb://` URL to rendered
 //! ChordPro text — and each used to spell out the pipeline and the warning
 //! format by hand. This module is that pipeline, so the three present one
-//! behaviour: the same steps, the same `"<kind>: <message>"` warning strings
-//! and the same failure reasons.
+//! behaviour: the same steps, the same warnings and the same failure reasons.
 
 use chordsketch_chordpro::config::Config;
+use chordsketch_chordpro::warning::Warning;
 
-use crate::{ConversionWarning, WarningKind, chordpro_to_ireal, ireal_to_chordpro};
-
-impl WarningKind {
-    /// The stable tag a warning is shown under (`"lossy-drop"`,
-    /// `"approximated"`, `"unsupported"`).
-    ///
-    /// The match is exhaustive on purpose: a new kind does not compile until
-    /// it has a tag, so no entry point can show it under a generic label.
-    #[must_use]
-    pub fn tag(self) -> &'static str {
-        match self {
-            Self::LossyDrop => "lossy-drop",
-            Self::Approximated => "approximated",
-            Self::Unsupported => "unsupported",
-        }
-    }
-}
-
-impl ConversionWarning {
-    /// The warning as one `"<kind>: <message>"` string, the form every
-    /// string-based entry point reports.
-    #[must_use]
-    pub fn tagged(&self) -> String {
-        format!("{}: {}", self.kind.tag(), self.message)
-    }
-}
+use crate::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// A converted string and the warnings raised on the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertedText {
     /// The converted output.
     pub output: String,
-    /// Warnings, each a `"<kind>: <message>"` string; for the iReal →
-    /// ChordPro text direction the text renderer's own warnings follow.
-    pub warnings: Vec<String>,
+    /// Warnings of the conversion; for the iReal → ChordPro text direction
+    /// the text renderer's own warnings follow.
+    pub warnings: Vec<Warning>,
 }
 
 /// Convert ChordPro source into an `irealb://` URL.
@@ -69,11 +44,7 @@ pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, String> {
     let converted = chordpro_to_ireal(&song).map_err(|e| e.to_string())?;
     Ok(ConvertedText {
         output: chordsketch_ireal::irealb_serialize(&converted.output),
-        warnings: converted
-            .warnings
-            .iter()
-            .map(ConversionWarning::tagged)
-            .collect(),
+        warnings: converted.warnings,
     })
 }
 
@@ -96,11 +67,7 @@ pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, String> {
         0,
         &Config::defaults(),
     );
-    let mut warnings: Vec<String> = converted
-        .warnings
-        .iter()
-        .map(ConversionWarning::tagged)
-        .collect();
+    let mut warnings = converted.warnings;
     warnings.extend(rendered.warnings);
     Ok(ConvertedText {
         output: rendered.output,
@@ -111,18 +78,20 @@ pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chordsketch_chordpro::warning::WarningKind;
 
     #[test]
-    fn tag_names_every_warning_kind() {
-        assert_eq!(WarningKind::LossyDrop.tag(), "lossy-drop");
-        assert_eq!(WarningKind::Approximated.tag(), "approximated");
-        assert_eq!(WarningKind::Unsupported.tag(), "unsupported");
+    fn every_conversion_warning_kind_has_its_name() {
+        assert_eq!(WarningKind::LossyDrop.as_str(), "lossy-drop");
+        assert_eq!(WarningKind::Approximated.as_str(), "approximated");
+        assert_eq!(WarningKind::Unsupported.as_str(), "unsupported");
     }
 
     #[test]
-    fn tagged_joins_the_kind_tag_and_the_message() {
-        let w = ConversionWarning::new(WarningKind::LossyDrop, "lyrics dropped");
-        assert_eq!(w.tagged(), "lossy-drop: lyrics dropped");
+    fn a_conversion_warning_keeps_its_kind_apart_from_its_message() {
+        let w = Warning::new(WarningKind::LossyDrop, "lyrics dropped");
+        assert_eq!(w.kind.as_str(), "lossy-drop");
+        assert_eq!(w.to_string(), "lyrics dropped");
     }
 
     #[test]
@@ -130,7 +99,7 @@ mod tests {
         let r = chordpro_text_to_irealb("{title: T}\n{capo: 2}\n[C]Hello [G]world").unwrap();
         assert!(r.output.starts_with("irealb://"), "{}", r.output);
         assert!(
-            r.warnings.iter().any(|w| w.starts_with("lossy-drop: ")),
+            r.warnings.iter().any(|w| w.kind == WarningKind::LossyDrop),
             "lyrics and capo are dropped: {:?}",
             r.warnings
         );

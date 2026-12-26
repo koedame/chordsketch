@@ -35,6 +35,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -45,6 +51,12 @@ Song {
                 ),
                 kind: Artist,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -53,6 +65,12 @@ Song {
                 value: None,
                 kind: StartOfChorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -71,6 +89,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -85,6 +109,12 @@ Song {
                         source_column: Some(
                             10,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 11,
+                            },
+                        ),
                     },
                 ],
             },
@@ -95,6 +125,12 @@ Song {
                 value: None,
                 kind: EndOfChorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -103,6 +139,12 @@ Song {
                 value: None,
                 kind: StartOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 6,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -121,6 +163,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 7,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -135,6 +183,12 @@ Song {
                         source_column: Some(
                             14,
                         ),
+                        position: Some(
+                            Position {
+                                line: 7,
+                                column: 15,
+                            },
+                        ),
                     },
                 ],
             },
@@ -145,6 +199,12 @@ Song {
                 value: None,
                 kind: EndOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

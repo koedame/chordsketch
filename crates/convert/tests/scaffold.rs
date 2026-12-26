@@ -7,9 +7,9 @@
 //! conversions.
 
 use chordsketch_chordpro::ast::{Line, Song};
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_convert::{
-    ConversionError, ConversionOutput, ConversionWarning, WarningKind, chordpro_to_ireal,
-    ireal_to_chordpro,
+    ConversionError, ConversionOutput, chordpro_to_ireal, ireal_to_chordpro,
 };
 use chordsketch_ireal::IrealSong;
 
@@ -69,8 +69,8 @@ fn conversion_output_lossless_constructor_yields_empty_warnings() {
 #[test]
 fn conversion_output_with_warnings_preserves_warning_list() {
     let warnings = vec![
-        ConversionWarning::new(WarningKind::LossyDrop, "lyrics dropped"),
-        ConversionWarning::new(WarningKind::Approximated, "section label mapped"),
+        Warning::new(WarningKind::LossyDrop, "lyrics dropped"),
+        Warning::new(WarningKind::Approximated, "section label mapped"),
     ];
     let output = ConversionOutput::with_warnings(0_u8, warnings.clone());
     assert_eq!(output.warnings, warnings);

@@ -35,12 +35,13 @@
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+use crate::WarningPayload;
 use crate::{
     RenderOptions, chord_diagram_svg_inner, chord_diagram_svg_inner_with_options,
     chord_diagram_svg_inner_with_orientation, do_chord_typography, do_convert_chordpro_to_irealb,
     do_convert_irealb_to_chordpro_text, do_directive_value_options, do_list_directives,
     do_parse_chordpro, do_parse_irealb, do_render_ireal_svg, do_render_string, do_serialize_irealb,
-    render_string_with_warnings_core, resolve_config_inner, validate_inner,
+    render_string_with_warnings_core, resolve_config_inner, validate_inner, warning_payloads,
 };
 
 // `do_render_bytes` / `render_bytes_with_warnings_core` /
@@ -393,7 +394,7 @@ pub fn render_html_css_with_options(options: JsValue) -> Result<String, JsValue>
 #[derive(Serialize)]
 struct StringWithWarnings {
     output: String,
-    warnings: Vec<String>,
+    warnings: Vec<WarningPayload>,
 }
 
 /// String-returning render that captures warnings instead of
@@ -419,12 +420,15 @@ fn render_string_with_warnings_inner(
 ) -> Result<JsValue, JsValue> {
     let (output, warnings) = render_string_with_warnings_core(input, &opts, render_fn)
         .map_err(|e| JsValue::from_str(&e))?;
-    let payload = StringWithWarnings { output, warnings };
+    let payload = StringWithWarnings {
+        output,
+        warnings: warning_payloads(warnings),
+    };
     to_js_value(&payload)
 }
 
 /// Bytes-returning render that captures warnings and returns a JS
-/// object `{ output: Uint8Array, warnings: string[] }`.
+/// object `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// Built manually via `js_sys::Object` so the PDF bytes reach JS as a
 /// proper `Uint8Array` rather than the plain array `serde_wasm_bindgen`
@@ -450,7 +454,7 @@ fn render_bytes_with_warnings_inner(
     let obj = js_sys::Object::new();
     let arr = js_sys::Uint8Array::from(bytes.as_slice());
     js_sys::Reflect::set(&obj, &JsValue::from_str("output"), &arr.into())?;
-    let warnings_js = to_js_value(&warnings)?;
+    let warnings_js = to_js_value(&warning_payloads(warnings))?;
     js_sys::Reflect::set(&obj, &JsValue::from_str("warnings"), &warnings_js)?;
     Ok(obj.into())
 }
@@ -474,11 +478,11 @@ fn render_bytes_with_warnings_inner(
     #[derive(Serialize)]
     struct BytesWithWarnings {
         output: Vec<u8>,
-        warnings: Vec<String>,
+        warnings: Vec<WarningPayload>,
     }
     to_js_value(&BytesWithWarnings {
         output: bytes,
-        warnings,
+        warnings: warning_payloads(warnings),
     })
 }
 
@@ -520,7 +524,7 @@ pub fn render_text_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 }
 
 /// Render ChordPro input as a PDF byte stream and return
-/// `{ output: Uint8Array, warnings: string[] }`.
+/// `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// See [`render_html_with_warnings`] for the warnings contract.
 ///
@@ -584,7 +588,7 @@ pub fn render_text_with_warnings_and_options(
 }
 
 /// Render ChordPro input as a PDF byte stream with options and return
-/// `{ output: Uint8Array, warnings: string[] }`.
+/// `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// See [`render_html_with_warnings_and_options`] for the contract.
 ///
@@ -1162,12 +1166,12 @@ export function directiveValueOptions(name: string): string[] | null;
 /// warnings through a uniform `{ ast, warnings }` channel
 /// regardless of which wasm function it called. `ast` carries the
 /// JSON document produced by [`crate::do_parse_chordpro`];
-/// `warnings` is the list of recoverable `ParseError` messages the
-/// lenient parser surfaced (each formatted via the `Display` impl).
+/// `warnings` lists the recoverable parser and validator findings,
+/// each with its kind, message and source position.
 #[derive(Debug, Serialize)]
 struct ParseChordproResult {
     ast: String,
-    warnings: Vec<String>,
+    warnings: Vec<WarningPayload>,
     /// Transposed `{key}` directive value, present only when
     /// `transpose != 0` AND the source carried a `{key}` directive
     /// whose value parses as a chord (`Chord::detail.is_some()`).
@@ -1237,7 +1241,7 @@ pub fn parse_chordpro_with_options(input: &str, options: JsValue) -> Result<Stri
 }
 
 /// `parse_chordpro` with the lenient parser's recovered
-/// `ParseError`s plumbed through as `warnings: string[]`.
+/// `ParseError`s plumbed through as `warnings: ChordSketchWarning[]`.
 ///
 /// Closes the silent-failure gap surfaced by the auto-review on
 /// PR #2455 — `parse_chordpro` itself drops the warnings tuple
@@ -1258,7 +1262,7 @@ pub fn parse_chordpro_with_warnings(input: &str) -> Result<JsValue, JsValue> {
         do_parse_chordpro(input, None).map_err(|e| JsValue::from_str(&e))?;
     to_js_value(&ParseChordproResult {
         ast,
-        warnings,
+        warnings: warning_payloads(warnings),
         transposed_key,
         transposed_key_directives,
     })
@@ -1279,7 +1283,7 @@ pub fn parse_chordpro_with_warnings_and_options(
         do_parse_chordpro(input, Some(&opts)).map_err(|e| JsValue::from_str(&e))?;
     to_js_value(&ParseChordproResult {
         ast,
-        warnings,
+        warnings: warning_payloads(warnings),
         transposed_key,
         transposed_key_directives,
     })
@@ -1511,6 +1515,42 @@ export function serializeIrealb(input: string): string;
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const WARNING_TS: &'static str = r#"
+export type WarningKind =
+  | 'parse-error'
+  | 'invalid-capo'
+  | 'multiple-capo'
+  | 'invalid-key'
+  | 'missing-key'
+  | 'unsupported-key-signature'
+  | 'ambiguous-chord'
+  | 'invalid-transpose'
+  | 'transpose-clamped'
+  | 'chorus-recall-limit'
+  | 'unsupported-notation'
+  | 'delegate-failed'
+  | 'rejected-image'
+  | 'invalid-setting'
+  | 'config-unreadable'
+  | 'config-invalid'
+  | 'ignored-override'
+  | 'untrusted-setting'
+  | 'unsupported-include'
+  | 'lossy-drop'
+  | 'approximated'
+  | 'unsupported'
+  | 'unknown-format'
+  | 'warnings-truncated';
+
+export interface ChordSketchWarning {
+  kind: WarningKind;
+  message: string;
+  line?: number;
+  column?: number;
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const CONVERSION_WITH_WARNINGS_TS: &'static str = r#"
 /**
  * Result returned by {@link convertChordproToIrealb} and
@@ -1518,8 +1558,8 @@ const CONVERSION_WITH_WARNINGS_TS: &'static str = r#"
  *
  * `output` is the converted string (an `irealb://` URL or rendered
  * ChordPro text, depending on direction). `warnings` is a list of
- * `"<kind>: <message>"` diagnostic strings describing information
- * that was dropped or approximated during the conversion.
+ * records describing information that was dropped or approximated
+ * during the conversion.
  *
  * Matches the NAPI `ConversionWithWarnings` interface and the FFI
  * `ConversionWithWarnings` dictionary.
@@ -1528,7 +1568,7 @@ export interface ConversionWithWarnings {
   /** Converted output string. */
   output: string;
   /** Conversion warnings (lossy drops, approximations, unsupported). */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /**

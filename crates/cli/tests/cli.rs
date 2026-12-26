@@ -952,6 +952,34 @@ fn test_warnings_json_emits_jsonl_for_saturating_transpose() {
 }
 
 #[test]
+fn warnings_json_reports_the_kind_and_the_position_of_a_render_warning() {
+    let mut file = NamedTempFile::new_in(std::env::temp_dir()).unwrap();
+    file.write_all(b"{title: T}\n{capo: 99}\n[C]La\n").unwrap();
+    let output = Command::cargo_bin("chordsketch")
+        .unwrap()
+        .args([
+            file.path().to_str().unwrap(),
+            "--no-default-configs",
+            "--warnings-json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).unwrap();
+    let line = stderr
+        .lines()
+        .find(|l| l.contains("out of range"))
+        .unwrap_or_else(|| panic!("expected a capo warning; got:\n{stderr}"));
+    assert!(line.starts_with("{\"source\":\"render\","), "{line}");
+    assert!(
+        line.ends_with(",\"kind\":\"invalid-capo\",\"line\":2,\"column\":1}"),
+        "{line}"
+    );
+}
+
+#[test]
 fn test_warnings_json_off_emits_plain_warning_prefix() {
     // Default behaviour: human-readable `warning: ...` lines, not JSON.
     // Regression guard — a refactor that accidentally always produces

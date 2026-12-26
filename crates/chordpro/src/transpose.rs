@@ -625,6 +625,7 @@ fn transpose_lyrics_with_style(
                 // source: the `[` stays at the same source column, so carry
                 // the original through unchanged (#2634).
                 source_column: seg.source_column,
+                position: seg.position,
             }
         })
         .collect();
@@ -672,6 +673,7 @@ fn transpose_transposable_define_with_style(
         value: Some(new_value),
         kind: directive.kind.clone(),
         selector: directive.selector.clone(),
+        position: directive.position,
     })
 }
 

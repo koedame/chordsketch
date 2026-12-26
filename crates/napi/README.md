@@ -86,21 +86,21 @@ The tables below cover every `#[napi]`-exported `pub fn` in
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `renderTextWithWarnings(source)` | `{ output: string, warnings: string[] }` | Text render that captures warnings as structured data |
-| `renderHtmlWithWarnings(source)` | `{ output: string, warnings: string[] }` | HTML render with captured warnings |
-| `renderPdfWithWarnings(source)` | `{ output: Buffer, warnings: string[] }` | PDF render with captured warnings |
-| `renderHtmlBodyWithWarnings(source)` | `{ output: string, warnings: string[] }` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) |
-| `renderTextWithWarningsAndOptions(source, options)` | `{ output: string, warnings: string[] }` | `renderTextWithWarnings` + transposition / config |
-| `renderHtmlWithWarningsAndOptions(source, options)` | `{ output: string, warnings: string[] }` | `renderHtmlWithWarnings` + transposition / config |
-| `renderPdfWithWarningsAndOptions(source, options)` | `{ output: Buffer, warnings: string[] }` | `renderPdfWithWarnings` + transposition / config |
-| `renderHtmlBodyWithWarningsAndOptions(source, options)` | `{ output: string, warnings: string[] }` | `renderHtmlBodyWithWarnings` + transposition / config |
+| `renderTextWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | Text render that captures warnings as structured data |
+| `renderHtmlWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | HTML render with captured warnings |
+| `renderPdfWithWarnings(source)` | `{ output: Buffer, warnings: ChordSketchWarning[] }` | PDF render with captured warnings |
+| `renderHtmlBodyWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) |
+| `renderTextWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderTextWithWarnings` + transposition / config |
+| `renderHtmlWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderHtmlWithWarnings` + transposition / config |
+| `renderPdfWithWarningsAndOptions(source, options)` | `{ output: Buffer, warnings: ChordSketchWarning[] }` | `renderPdfWithWarnings` + transposition / config |
+| `renderHtmlBodyWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderHtmlBodyWithWarnings` + transposition / config |
 
 ### iReal Pro conversion
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `convertChordproToIrealb(source)` | `{ output: string, warnings: string[] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
-| `convertIrealbToChordproText(url)` | `{ output: string, warnings: string[] }` | Convert an `irealb://` URL to rendered ChordPro text |
+| `convertChordproToIrealb(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
+| `convertIrealbToChordproText(url)` | `{ output: string, warnings: ChordSketchWarning[] }` | Convert an `irealb://` URL to rendered ChordPro text |
 | `renderIrealSvg(url)` | `string` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `renderIrealPng(url)` | `Buffer` (PNG bytes) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `renderIrealPdf(url)` | `Buffer` (PDF bytes) | Render an `irealb://` URL as a single-page A4 PDF document |
@@ -109,16 +109,17 @@ The tables below cover every `#[napi]`-exported `pub fn` in
 
 The `output` of `convertIrealbToChordproText` is the
 `chordsketch-render-text` rendering of the converted song, not raw
-ChordPro source. The `warnings` array contains
-`"<kind>: <message>"` strings (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`).
+ChordPro source. Each entry of the `warnings` array is a
+`ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 ```js
 const { convertChordproToIrealb, convertIrealbToChordproText } = require('@chordsketch/node');
 
 const { output: url, warnings } = convertChordproToIrealb(`{title: Test}\n[C]Hello`);
 console.log(url);       // "irealb://..."
-console.log(warnings);  // ["lossy-drop: lyrics are dropped", ...]
+console.log(warnings.map((w) => `${w.kind}: ${w.message}`));  // ["lossy-drop: lyrics are dropped", ...]
 
 const { output: text } = convertIrealbToChordproText(url);
 console.log(text);
@@ -131,8 +132,8 @@ console.log(text);
 > **When to use `*WithWarnings`:** the plain `render*` functions forward
 > warnings to process stderr via `eprintln!`, which is invisible to most
 > UI callers. The `*WithWarnings` variants return the warnings as an
-> array of strings so they can be shown inline, aggregated, or
-> suppressed. See #1827.
+> array of `ChordSketchWarning` records so they can be shown inline,
+> aggregated, or suppressed. See #1827.
 
 ### Validation
 

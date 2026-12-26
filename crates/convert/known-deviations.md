@@ -1,7 +1,7 @@
 # `chordsketch-convert` known deviations
 
 Catalogues information dropped or approximated by each conversion
-direction. Every entry corresponds to a [`ConversionWarning`] the
+direction. Every entry corresponds to a [`Warning`] the
 converter emits at runtime; this document is the durable record of
 *why* each warning exists so a future contributor can reason about
 whether the loss is still load-bearing.
@@ -96,7 +96,7 @@ information.
 Implemented in `src/to_ireal.rs`. **Lossy** in this direction —
 iReal Pro has no lyrics surface and a much narrower metadata
 shape than ChordPro. Every drop surfaces as a
-[`ConversionWarning`] at runtime so the caller never silently
+[`Warning`] at runtime so the caller never silently
 loses data.
 
 ### Lyric text
@@ -244,5 +244,5 @@ The bare-period form is uniquely ambiguous against ordinary
 punctuation, so consumers that need ending fidelity should keep
 the iReal AST and skip the ChordPro detour.
 
-[`ConversionWarning`]: https://docs.rs/chordsketch-convert/latest/chordsketch_convert/struct.ConversionWarning.html
-[`WarningKind::LossyDrop`]: https://docs.rs/chordsketch-convert/latest/chordsketch_convert/enum.WarningKind.html
+[`Warning`]: https://docs.rs/chordsketch-chordpro/latest/chordsketch_chordpro/warning/struct.Warning.html
+[`WarningKind::LossyDrop`]: https://docs.rs/chordsketch-chordpro/latest/chordsketch_chordpro/warning/enum.WarningKind.html

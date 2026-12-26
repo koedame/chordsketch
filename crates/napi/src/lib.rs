@@ -27,6 +27,7 @@
 //! `crates/ffi/src/lib.rs`.
 
 use chordsketch_chordpro::RenderResult;
+use chordsketch_chordpro::warning::Warning;
 
 pub mod bindings;
 
@@ -102,7 +103,7 @@ pub(crate) fn do_render_bytes(
 /// Shared by `render_text_with_warnings` and `render_html_with_warnings`
 /// so both variants route through the same parse + render + capture
 /// pipeline without the `flush_warnings` stderr side effect. Returns a
-/// `(String, Vec<String>)` tuple so unit tests can drive it without
+/// `(String, Vec<Warning>)` tuple so unit tests can drive it without
 /// constructing the napi-coupled `TextRenderWithWarnings` struct (the
 /// `#[napi(object)]` attribute is fine in native builds, but staying
 /// in plain Rust types here keeps this helper symmetric with
@@ -117,7 +118,7 @@ pub(crate) fn do_render_string_with_warnings(
         i8,
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
-) -> (String, Vec<String>) {
+) -> (String, Vec<Warning>) {
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = render_fn(&songs, transpose, config);
     (result.output, result.warnings)
@@ -127,13 +128,13 @@ pub(crate) fn do_render_string_with_warnings(
 /// so [`bindings::render_pdf_with_warnings`] and
 /// [`bindings::render_pdf_with_warnings_and_options`] route through the
 /// same parse + render + capture pipeline. Returns a `(Vec<u8>,
-/// Vec<String>)` tuple so unit tests can drive it without constructing
+/// Vec<Warning>)` tuple so unit tests can drive it without constructing
 /// `PdfRenderWithWarnings`, whose `Buffer` field is napi-coupled.
 pub(crate) fn do_render_pdf_with_warnings(
     input: &str,
     config: &chordsketch_chordpro::config::Config,
     transpose: i8,
-) -> (Vec<u8>, Vec<String>) {
+) -> (Vec<u8>, Vec<Warning>) {
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose, config);
     (result.output, result.warnings)
@@ -314,7 +315,7 @@ pub(crate) fn chord_diagram_svg_inner_with_orientation(
 /// maps the `String` error into `napi::Error` at the binding boundary.
 pub(crate) fn do_convert_chordpro_to_irealb(
     input: &str,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<Warning>), String> {
     chordsketch_convert::strings::chordpro_text_to_irealb(input)
         .map(|c| (c.output, c.warnings))
         .map_err(|e| format!("conversion failed: {e}"))
@@ -327,7 +328,7 @@ pub(crate) fn do_convert_chordpro_to_irealb(
 /// why the helper does not return `napi::Result`.
 pub(crate) fn do_convert_irealb_to_chordpro_text(
     input: &str,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<Warning>), String> {
     chordsketch_convert::strings::irealb_to_chordpro_text(input)
         .map(|c| (c.output, c.warnings))
         .map_err(|e| format!("conversion failed: {e}"))
@@ -473,6 +474,7 @@ pub(crate) fn do_render_ireal_pdf(input: &str) -> std::result::Result<Vec<u8>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chordsketch_chordpro::warning::WarningKind;
 
     const MINIMAL_INPUT: &str = "{title: Test}\n[C]Hello";
 
@@ -772,15 +774,30 @@ mod tests {
     #[test]
     fn test_text_render_with_warnings_struct_fields_exist() {
         // Compile-time check that `TextRenderWithWarnings::output` is
-        // a String and `.warnings` is a Vec<String> — these field names
+        // a String and `.warnings` a Vec<ChordSketchWarning> — these field names
         // and types are part of the public #[napi(object)] API, so a
         // rename is a breaking change that should be deliberate.
         let v = crate::bindings::TextRenderWithWarnings {
             output: String::from("ok"),
-            warnings: vec!["w".to_string()],
+            warnings: vec![Warning::new(WarningKind::InvalidCapo, "w").into()],
         };
         assert_eq!(v.output, "ok");
-        assert_eq!(v.warnings, vec!["w".to_string()]);
+        assert_eq!(v.warnings[0].kind, "invalid-capo");
+        assert_eq!(v.warnings[0].message, "w");
+        assert_eq!(v.warnings[0].line, None);
+    }
+
+    #[test]
+    fn the_type_declarations_list_every_warning_kind() {
+        let declarations = include_str!("../index.d.ts");
+        let union = declarations
+            .split("export type WarningKind =")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .expect("index.d.ts declares the WarningKind union");
+        let listed: Vec<&str> = union.split('\'').skip(1).step_by(2).collect();
+        let known: Vec<&str> = WarningKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        assert_eq!(listed, known);
     }
 
     // -- *_with_warnings_and_options (#1895) ------------------------------
@@ -927,7 +944,7 @@ mod tests {
         let (url, _) = super::do_convert_chordpro_to_irealb("{title: T}\n[G13]Hello").unwrap();
         let (_text, warnings) = super::do_convert_irealb_to_chordpro_text(&url).unwrap();
         assert!(
-            warnings.iter().any(|w| w.contains("ambiguous")),
+            warnings.iter().any(|w| w.message.contains("ambiguous")),
             "text render warning must be returned; got: {warnings:?}"
         );
     }

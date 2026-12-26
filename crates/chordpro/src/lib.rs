@@ -47,6 +47,7 @@ pub mod transpose;
 mod typography;
 mod voicing_synth;
 mod voicings;
+pub mod warning;
 
 /// Chord diagrams: fretted and keyboard diagram data and their SVG and
 /// ASCII renderers.

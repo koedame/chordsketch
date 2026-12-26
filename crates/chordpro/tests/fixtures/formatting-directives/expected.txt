@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -43,6 +49,12 @@ Song {
                 ),
                 kind: TitleFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -53,6 +65,12 @@ Song {
                 ),
                 kind: TitleSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -63,6 +81,12 @@ Song {
                 ),
                 kind: TitleColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 4,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -73,6 +97,12 @@ Song {
                 ),
                 kind: ChorusFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -83,6 +113,12 @@ Song {
                 ),
                 kind: ChorusSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 6,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -93,6 +129,12 @@ Song {
                 ),
                 kind: ChorusColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -103,6 +145,12 @@ Song {
                 ),
                 kind: FooterFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -113,6 +161,12 @@ Song {
                 ),
                 kind: FooterSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -123,6 +177,12 @@ Song {
                 ),
                 kind: FooterColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 10,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -133,6 +193,12 @@ Song {
                 ),
                 kind: HeaderFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 11,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -143,6 +209,12 @@ Song {
                 ),
                 kind: HeaderSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 12,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -153,6 +225,12 @@ Song {
                 ),
                 kind: HeaderColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 13,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -163,6 +241,12 @@ Song {
                 ),
                 kind: LabelFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 14,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -173,6 +257,12 @@ Song {
                 ),
                 kind: LabelSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 15,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -183,6 +273,12 @@ Song {
                 ),
                 kind: LabelColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 16,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -193,6 +289,12 @@ Song {
                 ),
                 kind: GridFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 17,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -203,6 +305,12 @@ Song {
                 ),
                 kind: GridSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 18,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -213,6 +321,12 @@ Song {
                 ),
                 kind: GridColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 19,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -223,6 +337,12 @@ Song {
                 ),
                 kind: TocFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 20,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -233,6 +353,12 @@ Song {
                 ),
                 kind: TocSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 21,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -243,6 +369,12 @@ Song {
                 ),
                 kind: TocColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 22,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

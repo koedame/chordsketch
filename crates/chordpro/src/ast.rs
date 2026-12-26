@@ -27,6 +27,7 @@ use std::borrow::Cow;
 
 use crate::inline_markup::TextSpan;
 use crate::notation::NotationKind;
+use crate::token::Position;
 
 // ---------------------------------------------------------------------------
 // Song (root node)
@@ -580,6 +581,7 @@ pub struct LyricsSegment {
     /// without re-deriving the column from the post-lex (escape-stripped)
     /// text, which drifts after an escaped special such as `\[` (#2634).
     pub source_column: Option<usize>,
+    pub position: Option<Position>,
 }
 
 impl PartialEq for LyricsSegment {
@@ -599,6 +601,7 @@ impl LyricsSegment {
             text: text.into(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
@@ -610,6 +613,7 @@ impl LyricsSegment {
             text: text.into(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
@@ -621,6 +625,7 @@ impl LyricsSegment {
             text: String::new(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
@@ -632,6 +637,7 @@ impl LyricsSegment {
             text: text.into(),
             spans,
             source_column: None,
+            position: None,
         }
     }
 
@@ -1322,7 +1328,7 @@ pub enum DirectiveKind {
 
     // -- Image directive ----------------------------------------------------
     /// `{image: src=filename}` — embeds an image with optional attributes.
-    Image(ImageAttributes),
+    Image(Box<ImageAttributes>),
 
     // -- Config override directives -----------------------------------------
     /// `{+config.KEY: VALUE}` — overrides a configuration value for this song.
@@ -1463,7 +1469,7 @@ impl DirectiveKind {
 
             // Image — recognized but requires attribute parsing by the parser.
             // from_name returns a placeholder; the parser replaces it.
-            "image" => Self::Image(ImageAttributes::default()),
+            "image" => Self::Image(Box::default()),
 
             // Custom sections (start_of_X / end_of_X)
             other => {
@@ -1866,7 +1872,7 @@ impl DirectiveKind {
 /// assert_eq!(d.kind, DirectiveKind::StartOfChorus);
 /// assert_eq!(d.selector, None);
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Directive {
     /// The canonical directive name (e.g., `"title"`, `"start_of_chorus"`).
     pub name: String,
@@ -1879,6 +1885,16 @@ pub struct Directive {
     /// For example, `{textfont-piano: Courier}` has `selector` = `Some("piano")`.
     /// When no selector suffix is present, this is `None`.
     pub selector: Option<String>,
+    pub position: Option<Position>,
+}
+
+impl PartialEq for Directive {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.value == other.value
+            && self.kind == other.kind
+            && self.selector == other.selector
+    }
 }
 
 /// The heading of a section: the word from [`DirectiveKind::section_label`]
@@ -1923,6 +1939,7 @@ impl Directive {
             value: Some(value.into()),
             kind,
             selector: None,
+            position: None,
         }
     }
 
@@ -1940,6 +1957,7 @@ impl Directive {
             value: None,
             kind,
             selector: None,
+            position: None,
         }
     }
 
@@ -1961,6 +1979,7 @@ impl Directive {
             value,
             kind,
             selector: Some(selector.into().to_ascii_lowercase()),
+            position: None,
         }
     }
 

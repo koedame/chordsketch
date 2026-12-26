@@ -15,6 +15,7 @@
 //! field. `Err(ErrorData)` is reserved for failures the caller cannot
 //! do anything about, which here means a defect on this side.
 
+use chordsketch_chordpro::warning::Warning;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorData};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -102,7 +103,7 @@ fn json(value: &impl serde::Serialize) -> Result<CallToolResult, ErrorData> {
 /// Only ever applied to a text payload. A tool whose body is JSON
 /// carries its diagnostics as a field instead, so the body stays
 /// parseable.
-fn with_warnings(output: String, warnings: &[String]) -> String {
+fn with_warnings(output: String, warnings: &[Warning]) -> String {
     if warnings.is_empty() {
         return output;
     }
@@ -113,7 +114,7 @@ fn with_warnings(output: String, warnings: &[String]) -> String {
     body.push_str("\nWarnings:\n");
     for warning in warnings {
         body.push_str("- ");
-        body.push_str(warning);
+        body.push_str(&warning.message);
         body.push('\n');
     }
     body

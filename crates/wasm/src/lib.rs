@@ -33,6 +33,7 @@
 //! `crates/ffi/src/lib.rs`.
 
 use chordsketch_chordpro::RenderResult;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use serde::{Deserialize, Serialize};
 
 pub mod bindings;
@@ -141,7 +142,7 @@ pub(crate) fn render_string_with_warnings_core(
         i8,
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<Warning>), String> {
     let config = resolve_config_inner(opts)?;
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = render_fn(&songs, opts.transpose, &config);
@@ -162,7 +163,7 @@ pub(crate) fn render_bytes_with_warnings_core(
         i8,
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<Vec<u8>>,
-) -> std::result::Result<(Vec<u8>, Vec<String>), String> {
+) -> std::result::Result<(Vec<u8>, Vec<Warning>), String> {
     let config = resolve_config_inner(opts)?;
     let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
     let result = render_fn(&songs, opts.transpose, &config);
@@ -436,7 +437,7 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 /// Fields, in order:
 ///
 /// - `String` — the AST JSON document.
-/// - `Vec<String>` — recoverable lenient-parser warnings.
+/// - `Vec<Warning>` — recoverable lenient-parser warnings.
 /// - `Option<String>` — transposed song-primary `{key}` value;
 ///   `None` when transpose is zero or the primary key cannot be
 ///   parsed.
@@ -445,7 +446,7 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 ///   mid-song), keyed by the authored value.
 pub(crate) type ParseChordproPayload = (
     String,
-    Vec<String>,
+    Vec<Warning>,
     Option<String>,
     std::collections::BTreeMap<String, String>,
 );
@@ -515,7 +516,11 @@ pub(crate) fn do_parse_chordpro(
     // the structural recovery happens inline. Surface them to the
     // React preview as `warnings` so they ride alongside the AST
     // without aborting the render.
-    let mut warnings: Vec<String> = parse_result.errors.iter().map(|w| format!("{w}")).collect();
+    let mut warnings: Vec<Warning> = parse_result
+        .errors
+        .iter()
+        .map(|e| Warning::new(WarningKind::ParseError, e.to_string()).at(e.span.start))
+        .collect();
 
     let mut song = parse_result.song;
     // Render the canonical key on the React surface too:
@@ -542,14 +547,14 @@ pub(crate) fn do_parse_chordpro(
     // diagnostic instead of going silent. The renderer code path emits this
     // warning at the top of render_song_impl; the wasm parse path
     // is the React surface's equivalent entry point.
-    chordsketch_chordpro::internal::render_result::validate_capo(&song.metadata, &mut warnings);
+    chordsketch_chordpro::internal::render_result::validate_capo(&song, &mut warnings);
     // Mirror the Rust renderers' validate_keys invocation so the React preview
     // surfaces the same "{key} value … is not a valid key" diagnostic.
     // The lenient key
     // spellings (`G minor`, `Gmin`, …) are accepted and canonicalised above, so
     // this warns only for values that are not keys at all (chord extensions
     // like `{key: G7}`, non-note roots like `{key: H}`), which render verbatim.
-    chordsketch_chordpro::internal::render_result::validate_keys(&song.metadata, &mut warnings);
+    chordsketch_chordpro::internal::render_result::validate_keys(&song, &mut warnings);
     // Mirror the Rust renderers' validate_ambiguous_chords invocation so the
     // React preview flags ambiguous chord notation (`G13`, `C(9)`) and points
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
@@ -565,8 +570,11 @@ pub(crate) fn do_parse_chordpro(
     let composed = effective_transpose(0, cli_transpose, song_capo);
     let transpose_steps = composed.offset;
     if composed.saturated {
-        warnings.push(format!(
-            "transpose offset {cli_transpose} - capo {song_capo} exceeds i8 range, clamped to {transpose_steps}"
+        warnings.push(Warning::new(
+            WarningKind::TransposeClamped,
+            format!(
+                "transpose offset {cli_transpose} - capo {song_capo} exceeds i8 range, clamped to {transpose_steps}"
+            ),
         ));
     }
 
@@ -675,14 +683,43 @@ pub(crate) fn do_parse_chordpro(
 /// Mirrors the NAPI `ConversionWithWarnings` and the UDL
 /// `ConversionWithWarnings` dictionary so every binding presents
 /// the same surface — `output` is the converted string, `warnings`
-/// is a list of `"<kind>: <message>"` diagnostic strings.
+/// is a list of [`WarningPayload`] records.
 ///
 /// `Debug` is required for the `{result:?}` formatter used by the
 /// `assert!` calls in the unit tests below.
 #[derive(Debug, Serialize)]
 pub(crate) struct ConversionWithWarnings {
     pub(crate) output: String,
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<WarningPayload>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WarningPayload {
+    pub(crate) kind: &'static str,
+    pub(crate) message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) column: Option<u32>,
+}
+
+impl From<Warning> for WarningPayload {
+    fn from(warning: Warning) -> Self {
+        Self {
+            kind: warning.kind.as_str(),
+            line: warning
+                .position
+                .map(|p| u32::try_from(p.line).unwrap_or(u32::MAX)),
+            column: warning
+                .position
+                .map(|p| u32::try_from(p.column).unwrap_or(u32::MAX)),
+            message: warning.message,
+        }
+    }
+}
+
+pub(crate) fn warning_payloads(warnings: Vec<Warning>) -> Vec<WarningPayload> {
+    warnings.into_iter().map(WarningPayload::from).collect()
 }
 
 /// Run the ChordPro → iReal pipeline; native-test helper used by
@@ -706,7 +743,7 @@ fn conversion_result(
     result
         .map(|c| ConversionWithWarnings {
             output: c.output,
-            warnings: c.warnings,
+            warnings: warning_payloads(c.warnings),
         })
         .map_err(|e| format!("conversion failed: {e}"))
 }
@@ -841,6 +878,28 @@ pub(crate) fn do_render_ireal_pdf(input: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_type_declarations_list_every_warning_kind() {
+        let declarations = include_str!("bindings.rs");
+        let union = declarations
+            .split("export type WarningKind =")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .expect("bindings.rs declares the WarningKind union");
+        let listed: Vec<&str> = union.split('\'').skip(1).step_by(2).collect();
+        let known: Vec<&str> = WarningKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        assert_eq!(listed, known);
+    }
+
+    #[test]
+    fn a_parse_warning_reaches_the_payload_with_its_kind_and_position() {
+        let (_, warnings, _, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
+        let payload = warning_payloads(warnings);
+        assert_eq!(payload[0].kind, "parse-error");
+        assert_eq!(payload[0].line, Some(2));
+        assert!(payload[0].column.is_some());
+    }
     use crate::bindings::{render_html, render_html_body, render_html_css, render_text, version};
 
     #[cfg(feature = "png-pdf")]
@@ -1109,7 +1168,10 @@ mod tests {
             .output;
         let payload = do_convert_irealb_to_chordpro_text(&url).unwrap();
         assert!(
-            payload.warnings.iter().any(|w| w.contains("ambiguous")),
+            payload
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("ambiguous")),
             "text render warning must be returned; got: {:?}",
             payload.warnings
         );
@@ -1304,7 +1366,9 @@ mod tests {
         let (json, warnings, transposed_key, transposed_key_directives) =
             do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
         assert!(
-            warnings.iter().any(|w| w.contains("not a valid key")),
+            warnings
+                .iter()
+                .any(|w| w.message.contains("not a valid key")),
             "non-key `G7` must emit a validation warning; got: {warnings:?}"
         );
         assert_eq!(transposed_key, None);
@@ -1328,7 +1392,9 @@ mod tests {
         let (json, warnings, transposed_key, directives) =
             do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
         assert!(
-            !warnings.iter().any(|w| w.contains("not a valid key")),
+            !warnings
+                .iter()
+                .any(|w| w.message.contains("not a valid key")),
             "`G minor` is a recognised key and must not warn; got: {warnings:?}"
         );
         assert!(
@@ -1455,7 +1521,9 @@ mod tests {
         };
         let (_, warnings, _, _) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
-            warnings.iter().any(|w| w.contains("exceeds i8 range")),
+            warnings
+                .iter()
+                .any(|w| w.message.contains("exceeds i8 range")),
             "saturation must emit a warning, got: {warnings:?}"
         );
     }
@@ -1480,7 +1548,7 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("out of range") && w.contains("999")),
+                .any(|w| w.message.contains("out of range") && w.message.contains("999")),
             "expected the canonical {{capo}} out-of-range warning to reach the React preview, got: {warnings:?}"
         );
     }
@@ -2435,7 +2503,7 @@ mod wasm_tests {
     // future refactor of the delegation shape can't silently drop the
     // `{ output, warnings }` shape or the Uint8Array payload type.
 
-    /// `renderTextWithWarnings` returns `{ output: string, warnings: string[] }`
+    /// `renderTextWithWarnings` returns `{ output: string, warnings: ChordSketchWarning[] }`
     /// at the JS boundary. Clean input → empty warnings array.
     #[wasm_bindgen_test]
     fn render_text_with_warnings_returns_object_with_output_and_warnings() {

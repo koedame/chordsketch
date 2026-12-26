@@ -31,6 +31,7 @@ use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{
@@ -876,7 +877,7 @@ fn render_song_into_doc(
     cli_transpose: i8,
     config: &Config,
     doc: &mut PdfDocument,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
@@ -902,17 +903,20 @@ fn render_song_into_doc(
     {
         push_warning(
             warnings,
-            format!(
-                "diagrams.orientation: unrecognised value {s:?}; \
+            Warning::new(
+                WarningKind::InvalidSetting,
+                format!(
+                    "diagrams.orientation: unrecognised value {s:?}; \
                      using default (vertical)"
+                ),
             ),
         );
     }
     let diagram_orientation =
         chordsketch_chordpro::internal::chord_diagram::resolve_orientation(raw_orientation);
 
-    validate_capo(&song.metadata, warnings);
-    validate_keys(&song.metadata, warnings);
+    validate_capo(song, warnings);
+    validate_keys(song, warnings);
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, config, warnings);
@@ -1081,7 +1085,7 @@ fn render_song_into_doc(
                     continue;
                 }
                 if d.kind == DirectiveKind::Transpose {
-                    transpose.apply_directive(d.value.as_deref(), warnings);
+                    transpose.apply_directive(d, warnings);
                     continue;
                 }
                 if d.kind.is_font_size_color() {
@@ -1096,7 +1100,7 @@ fn render_song_into_doc(
                 // text.
                 if let Some(kind) = NotationKind::from_start_directive(&d.kind) {
                     render_section_label(d, doc);
-                    let placeholder = notation_skip.begin(kind, "PDF", warnings);
+                    let placeholder = notation_skip.begin(kind, "PDF", d.position, warnings);
                     doc.ensure_space(LYRICS_SIZE + LINE_GAP);
                     doc.text(&placeholder, Font::HelveticaOblique, LYRICS_SIZE);
                     doc.newline(LYRICS_SIZE + LINE_GAP);
@@ -1115,7 +1119,7 @@ fn render_song_into_doc(
                         }
                     }
                     DirectiveKind::Chorus => {
-                        if chorus.try_recall(warnings) {
+                        if chorus.try_recall(d.position, warnings) {
                             let transpose_offset = transpose.offset();
                             let prefer_flat =
                                 transposed_key_prefers_flat(&song.metadata, transpose_offset);
@@ -3140,11 +3144,14 @@ impl PdfDocument {
     /// `MAX_WARNINGS + 1 + 4 * N` entries, where `N` is the number of
     /// `from_config_with_warnings` calls per render. The extra 4-per-N
     /// term came from this function bypassing the cap.
-    fn validate_margin(value: f32, default: f32, name: &str, warnings: &mut Vec<String>) -> f32 {
+    fn validate_margin(value: f32, default: f32, name: &str, warnings: &mut Vec<Warning>) -> f32 {
         if !value.is_finite() || !(0.0..=Self::MAX_MARGIN).contains(&value) {
             push_warning(
                 warnings,
-                format!("invalid pdf.margins.{name} value {value}, using default {default}"),
+                Warning::new(
+                    WarningKind::InvalidSetting,
+                    format!("invalid pdf.margins.{name} value {value}, using default {default}"),
+                ),
             );
             default
         } else {
@@ -3167,7 +3174,7 @@ impl PdfDocument {
     }
 
     /// Create a new document reading margins from config, collecting warnings.
-    fn from_config_with_warnings(config: &Config, warnings: &mut Vec<String>) -> Self {
+    fn from_config_with_warnings(config: &Config, warnings: &mut Vec<Warning>) -> Self {
         let top = config
             .get_path("pdf.margins.top")
             .as_f64()
@@ -3199,7 +3206,7 @@ impl PdfDocument {
     /// margin, so a song's first page honours its own `pdf.margins.top`. A
     /// page that already has content keeps its cursor; call this before
     /// [`new_page`](Self::new_page) to apply the margins to the next page.
-    fn reset_margins_from_config(&mut self, config: &Config, warnings: &mut Vec<String>) {
+    fn reset_margins_from_config(&mut self, config: &Config, warnings: &mut Vec<Warning>) {
         self.margin_top = config
             .get_path("pdf.margins.top")
             .as_f64()
@@ -4293,9 +4300,9 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.orientation")
-                    && w.contains("horizonal")
-                    && w.contains("default")),
+                .any(|w| w.message.contains("diagrams.orientation")
+                    && w.message.contains("horizonal")
+                    && w.message.contains("default")),
             "expected a warning naming the bad value; got: {:?}",
             result.warnings,
         );
@@ -4317,7 +4324,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.orientation")),
+                .any(|w| w.message.contains("diagrams.orientation")),
             "empty value must not warn; got: {:?}",
             result.warnings,
         );
@@ -4340,7 +4347,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.horizontal_string_order")),
+                .any(|w| w.message.contains("diagrams.horizontal_string_order")),
             "horizontal_string_order key must not emit a warning; got: {:?}",
             result.warnings,
         );
@@ -4743,7 +4750,7 @@ Sing along
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("chorus recall limit")),
+                .any(|w| w.message.contains("chorus recall limit")),
             "should warn when chorus recall limit is exceeded"
         );
     }
@@ -5066,7 +5073,10 @@ mod transpose_tests {
         let content = String::from_utf8_lossy(&result.output);
         assert!(content.contains("(G)"), "chord should be untransposed");
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"999\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"999\"")),
             "expected warning about out-of-range value, got: {:?}",
             result.warnings
         );
@@ -5099,7 +5109,7 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo")),
+                .any(|w| w.message.contains("exceeds i8 range") && w.message.contains("capo")),
             "expected top-level saturation warning citing capo, got: {:?}",
             result.warnings,
         );
@@ -5118,7 +5128,9 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo") && w.contains("120")),
+                .any(|w| w.message.contains("exceeds i8 range")
+                    && w.message.contains("capo")
+                    && w.message.contains("120")),
             "expected saturation warning citing capo and 120, got: {:?}",
             result.warnings,
         );
@@ -5219,7 +5231,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
+                .any(|w| w.message.contains("ABC") && w.message.contains("omitted")),
             "expected at least one warning mentioning `ABC` and `omitted`; got {:?}",
             result.warnings,
         );
@@ -5240,7 +5252,12 @@ mod delegate_tests {
         let input = "{start_of_ly}\n\\relative c' { c4 d }\n{end_of_ly}";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("Lilypond")));
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("Lilypond"))
+        );
         let content = String::from_utf8_lossy(&result.output);
         assert!(content.contains("[Lilypond block omitted"));
         assert!(
@@ -5254,7 +5271,7 @@ mod delegate_tests {
         let input = "{start_of_svg}\n<svg><circle r=\"10\"/></svg>\n{end_of_svg}";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("SVG")));
+        assert!(result.warnings.iter().any(|w| w.message.contains("SVG")));
         let content = String::from_utf8_lossy(&result.output);
         assert!(content.contains("[SVG block omitted"));
         assert!(
@@ -5269,7 +5286,12 @@ mod delegate_tests {
             "{start_of_musicxml: Score}\n<score-partwise>notes</score-partwise>\n{end_of_musicxml}";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("MusicXML")));
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("MusicXML"))
+        );
         let content = String::from_utf8_lossy(&result.output);
         assert!(content.contains("[MusicXML block omitted"));
         assert!(
@@ -5286,7 +5308,7 @@ mod delegate_tests {
         let input = "{title: T}\n{start_of_abc}\nbody\n{end_of_abc}\n[C]Hello world\n";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("ABC")));
+        assert!(result.warnings.iter().any(|w| w.message.contains("ABC")));
         let content = String::from_utf8_lossy(&result.output);
         assert!(content.contains("Hello world"));
         assert!(!content.contains("body"));
@@ -5317,7 +5339,11 @@ mod delegate_tests {
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         // One ABC block seen once → at most one ABC warning. The
         // recall must NOT produce a second.
-        let abc_warnings = result.warnings.iter().filter(|w| w.contains("ABC")).count();
+        let abc_warnings = result
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("ABC"))
+            .count();
         assert_eq!(
             abc_warnings, 1,
             "exactly one ABC warning expected (recall must not re-emit); got {:?}",
@@ -5340,7 +5366,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
+            result.warnings.iter().any(|w| w.message.contains("ABC")),
             "unterminated ABC block should still emit the warning; got {:?}",
             result.warnings,
         );
@@ -5367,7 +5393,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
+                .any(|w| w.message.contains("ABC") && w.message.contains("omitted")),
             "stray `end_of_abc` must not trigger the notation-block warning; got {:?}",
             result.warnings,
         );
@@ -6802,7 +6828,7 @@ mod jpeg_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("999")),
+                .any(|w| w.message.contains("capo") && w.message.contains("999")),
             "expected out-of-range {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -6816,7 +6842,7 @@ mod jpeg_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("foo")),
+                .any(|w| w.message.contains("capo") && w.message.contains("foo")),
             "expected non-integer {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -6827,7 +6853,7 @@ mod jpeg_tests {
         let song = chordsketch_chordpro::parse("{title: T}\n{capo: 5}").unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            !result.warnings.iter().any(|w| w.contains("capo")),
+            !result.warnings.iter().any(|w| w.message.contains("capo")),
             "valid {{capo: 5}} should not warn; got {:?}",
             result.warnings
         );
@@ -6843,7 +6869,7 @@ mod jpeg_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "default settings.strict=false must not warn on missing {{key}}; got {:?}",
             result.warnings
         );
@@ -6860,7 +6886,7 @@ mod jpeg_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("{key}") && w.contains("settings.strict")),
+                .any(|w| w.message.contains("{key}") && w.message.contains("settings.strict")),
             "expected missing-{{key}} warning under settings.strict; got {:?}",
             result.warnings
         );
@@ -6877,7 +6903,7 @@ mod jpeg_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "settings.strict warning must not fire when {{key}} is present; got {:?}",
             result.warnings
         );
@@ -6899,7 +6925,12 @@ mod jpeg_tests {
             "expected exactly MAX_WARNINGS warnings plus one truncation marker"
         );
         assert!(
-            result.warnings.last().unwrap().contains("MAX_WARNINGS"),
+            result
+                .warnings
+                .last()
+                .unwrap()
+                .message
+                .contains("MAX_WARNINGS"),
             "last entry must be the truncation marker; got {:?}",
             result.warnings.last()
         );
@@ -6914,14 +6945,15 @@ mod jpeg_tests {
         // then hit the margin validator with an invalid value. If the
         // function ever reverts to bypassing the cap, the vector will grow
         // past MAX_WARNINGS + 1 and this assertion will fire.
-        let mut warnings: Vec<String> = Vec::new();
+        let filler = |message: String| Warning::new(WarningKind::Unsupported, message);
+        let mut warnings: Vec<Warning> = Vec::new();
         for i in 0..MAX_WARNINGS {
-            push_warning(&mut warnings, format!("filler warning {i}"));
+            push_warning(&mut warnings, filler(format!("filler warning {i}")));
         }
         // The cap helper appends a single truncation marker on the first
         // overflow and then short-circuits; future pushes must not grow
         // the vector further.
-        push_warning(&mut warnings, "overflow warning".to_string());
+        push_warning(&mut warnings, filler("overflow warning".to_string()));
         assert_eq!(
             warnings.len(),
             MAX_WARNINGS + 1,

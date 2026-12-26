@@ -231,6 +231,16 @@ describe("NAPI public API surface", () => {
     expect(Array.isArray(result.warnings)).toBe(true);
   });
 
+  test("renderTextWithWarnings reports the kind and the position of a warning", () => {
+    const result = m.renderTextWithWarnings("{title: T}\n{capo: 99}\n[C]Hello");
+    expect(result.warnings[0]).toMatchObject({
+      kind: "invalid-capo",
+      line: 2,
+      column: 1,
+    });
+    expect(result.warnings[0].message).toContain("99");
+  });
+
   test("convertIrealbToChordproText throws on invalid URL", () => {
     // Sister-binding parity with the Rust unit test
     // `test_convert_irealb_to_chordpro_text_invalid_url_errors`.
