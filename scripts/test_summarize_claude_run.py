@@ -161,7 +161,6 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("no record", destination.read_text())
 
-
     def test_an_output_path_that_cannot_be_written_does_not_fail(self) -> None:
         with TemporaryDirectory() as tmp:
             source = Path(tmp, "in.json")
