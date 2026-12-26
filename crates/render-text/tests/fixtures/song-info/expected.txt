@@ -1,0 +1,15 @@
+Song Info
+Sub
+[Artist: First Artist, Second Artist]
+[Composer: A Composer]
+[Lyricist: A Lyricist]
+[Arranger: An Arranger]
+[Capo: 2]
+[Duration: 3:45]
+[Album: An Album]
+[Year: 2020]
+[Copyright: 2020 A Publisher]
+[Key: A♭ major]
+
+A♭    E♭
+Hello world

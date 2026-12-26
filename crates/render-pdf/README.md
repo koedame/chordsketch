@@ -29,6 +29,8 @@ std::fs::write("output.pdf", &pdf_bytes).unwrap();
 - Multi-page support with page breaks
 - Chord diagram rendering
 - Multi-column layout
+- Song information under the title: artist, composer, lyricist, arranger,
+  capo, duration, album, year and copyright
 - Image embedding
 - Size and color directives (`{textsize}`, `{chordcolour}`, …). Font names are
   not applied: the text is drawn in Helvetica and Courier
