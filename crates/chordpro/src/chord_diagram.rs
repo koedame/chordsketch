@@ -2302,6 +2302,18 @@ pub fn resolve_diagrams_instrument(
     Some(instr.to_string())
 }
 
+/// The instrument a `{diagrams}` directive draws for when it names none: the
+/// `instrument.type` configuration value (what `--instrument` and the
+/// instrument presets set), with the same aliases as
+/// [`resolve_diagrams_instrument`]. A missing or unrecognised value gives
+/// `"guitar"`.
+#[must_use]
+pub fn default_diagrams_instrument(config: &crate::config::Config) -> String {
+    const FALLBACK: &str = "guitar";
+    resolve_diagrams_instrument(config.get_path("instrument.type").as_str(), FALLBACK)
+        .unwrap_or_else(|| FALLBACK.to_string())
+}
+
 /// Resolves the active [`Orientation`] from the `diagrams.orientation`
 /// config value.
 ///

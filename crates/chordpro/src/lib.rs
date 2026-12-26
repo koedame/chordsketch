@@ -93,15 +93,15 @@ pub use voicings::{
 #[doc(hidden)]
 pub mod internal {
     pub mod chord {
-        pub use crate::chord::{canonicalize_detail, find_bass_slash};
+        pub use crate::chord::find_bass_slash;
     }
     pub mod chord_diagram {
         pub use crate::chord_diagram_impl::{
             DEFAULT_FRETS_SHOWN, DiagramTitle, DiagramsMode, DiagramsModeKind, MAX_BASE_FRET,
             MAX_FRETS_SHOWN, MAX_RESOLVER_INPUT_LEN, MAX_STRINGS, MIN_FRETS_SHOWN, MIN_STRINGS,
-            OrientationKind, decompose_diagram_title, normalise_keyboard_keys,
-            resolve_diagrams_instrument, resolve_diagrams_mode, resolve_orientation,
-            try_parse_diagrams_mode, try_parse_orientation_value,
+            OrientationKind, decompose_diagram_title, default_diagrams_instrument,
+            normalise_keyboard_keys, resolve_diagrams_instrument, resolve_diagrams_mode,
+            resolve_orientation, try_parse_diagrams_mode, try_parse_orientation_value,
         };
     }
     pub mod escape {

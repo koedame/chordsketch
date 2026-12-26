@@ -142,7 +142,7 @@ html = Chordsketch.parse_and_render_html(source, "ukulele", 2)
 # Inline RRJSON configuration
 html = Chordsketch.parse_and_render_html(
   source,
-  '{"settings": {"notation": "solfege"}}',
+  '{"settings": {"transpose": 2}}',
   nil,
 )
 ```

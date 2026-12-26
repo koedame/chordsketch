@@ -689,14 +689,9 @@ impl Parser {
         // Comment directives without a selector → Line::Comment with appropriate style.
         // Comment directives WITH a selector are kept as Line::Directive so
         // the selector information is preserved for downstream filtering.
-        if kind.is_comment() && selector.is_none() {
-            let style = match kind {
-                DirectiveKind::Comment => CommentStyle::Normal,
-                DirectiveKind::CommentItalic => CommentStyle::Italic,
-                DirectiveKind::CommentBox => CommentStyle::Boxed,
-                DirectiveKind::Highlight => CommentStyle::Highlight,
-                _ => CommentStyle::Normal,
-            };
+        if let Some(style) = kind.comment_style()
+            && selector.is_none()
+        {
             let text = value.unwrap_or_default();
             return Ok(Line::Comment(style, text));
         }

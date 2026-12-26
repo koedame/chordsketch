@@ -145,7 +145,11 @@ sections below describe where the output differs.
   `chordsketch.json` and the keys listed in
   [`docs/configuration.md`](configuration.md). An existing
   `chordpro.json` is not picked up, and upstream keys that ChordSketch does
-  not implement are ignored.
+  not implement are ignored. Among them are `settings.lyrics-only`,
+  `settings.suppress-empty-chords`, `keys.*`, `chords.show`,
+  `metadata.separator`, and the `pdf.papersize`, `pdf.theme`, `pdf.fonts`,
+  `pdf.spacing` and `pdf.chorus` settings: ChordSketch prints A4 pages with its
+  own fonts and spacing.
 - Delegate environments (`{start_of_abc}`, `{start_of_ly}`) need ABC or
   LilyPond tooling installed on the machine and the matching `delegates.*`
   key set to `true` (they are off by default). Without both the section is
