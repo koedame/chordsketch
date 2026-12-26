@@ -21,7 +21,7 @@
 //! - Dynamics, articulations, slurs
 //! - Chord diagrams
 
-use crate::xml::{Element, parse};
+use super::xml::{Element, parse};
 use chordsketch_chordpro::ast::{Chord, Directive, Line, LyricsLine, LyricsSegment, Song};
 
 // ---------------------------------------------------------------------------
@@ -711,7 +711,7 @@ mod tests {
         let xml = r#"<note>
   <lyric number="1"><syllabic>single</syllabic><text>hi</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "hi ");
     }
 
@@ -720,7 +720,7 @@ mod tests {
         let xml = r#"<note>
   <lyric number="1"><syllabic>begin</syllabic><text>a</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "a-");
     }
 
@@ -731,7 +731,7 @@ mod tests {
   <lyric number="1"><syllabic>single</syllabic><text></text></lyric>
   <lyric number="2"><syllabic>single</syllabic><text>ok</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "ok ");
     }
 
@@ -745,7 +745,7 @@ mod tests {
   <lyric number="1"><syllabic>single</syllabic><text>Amazing</text></lyric>
   <lyric number="2"><syllabic>single</syllabic><text>'Twas</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "Amazing / 'Twas ");
     }
 
@@ -757,7 +757,7 @@ mod tests {
   <lyric number="1"><syllabic>begin</syllabic><text>a</text></lyric>
   <lyric number="2"><syllabic>single</syllabic><text>word</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "a- / word ");
     }
 
@@ -770,7 +770,7 @@ mod tests {
   <lyric number="1"><syllabic>single</syllabic><text>a</text></lyric>
   <lyric number="2"><syllabic>begin</syllabic><text>word</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "a / word-");
     }
 
@@ -786,7 +786,7 @@ mod tests {
   <lyric number="1"><syllabic>middle</syllabic><text>a</text></lyric>
   <lyric number="2"><syllabic>single</syllabic><text>word</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "a- / word ");
     }
 
@@ -802,7 +802,7 @@ mod tests {
   <lyric number="2"><syllabic>single</syllabic><text>two</text></lyric>
   <lyric number="3"><syllabic>single</syllabic><text>three</text></lyric>
 </note>"#;
-        let element = crate::xml::parse(xml).unwrap();
+        let element = super::super::xml::parse(xml).unwrap();
         assert_eq!(collect_lyric_text(&element), "one / two / three ");
     }
 }

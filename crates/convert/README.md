@@ -6,13 +6,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/chordsketch-convert)](https://crates.io/crates/chordsketch-convert)
 
-ChordPro ↔ iReal Pro format-conversion bridge (trait scaffold).
-
-This crate is the trait scaffold for the bidirectional converter
-tracked under [#2050](https://github.com/koedame/chordsketch/issues/2050).
-It deliberately ships only the public API shape — every conversion
-function returns `ConversionError::NotImplemented` until the
-direction-specific follow-up issues land.
+Converters between ChordPro, iReal Pro and MusicXML.
 
 Part of the [ChordSketch](https://github.com/koedame/chordsketch) project.
 
@@ -31,11 +25,11 @@ Or pin manually — replace `VERSION` with the value shown on the badge above:
 chordsketch-convert = "VERSION"
 ```
 
-## Quick start
+## ChordPro ↔ iReal Pro
 
 ```rust
 use chordsketch_chordpro::ast::Song;
-use chordsketch_convert::{ConversionError, chordpro_to_ireal};
+use chordsketch_convert::chordpro_to_ireal;
 
 let song = Song::new();
 match chordpro_to_ireal(&song) {
@@ -45,41 +39,63 @@ match chordpro_to_ireal(&song) {
             eprintln!("warning: {} ({:?})", warning.message, warning.kind);
         }
     }
-    Err(ConversionError::NotImplemented(tracking)) => {
-        eprintln!("conversion stub — see {tracking}");
-    }
     Err(e) => eprintln!("conversion failed: {e}"),
 }
 ```
-
-## API
 
 | Item | Signature | Notes |
 |---|---|---|
 | `chordpro_to_ireal`, `ireal_to_chordpro` | `fn(&Song) / fn(&IrealSong) -> Result<ConversionOutput<_>, ConversionError>` | The two conversion directions. |
 | `ConversionOutput<T>` | struct with `output: T` and `warnings: Vec<ConversionWarning>` | Successful (possibly lossy) result. `lossless(t)` and `with_warnings(t, ws)` constructors. |
-| `ConversionError` | enum (`NotImplemented`, `InvalidSource`, `UnrepresentableTarget`) | Failure modes; new variants are appended only. |
+| `ConversionError` | enum (`InvalidSource`, `UnrepresentableTarget`) | Failure modes; new variants are appended only. |
 | `ConversionWarning`, `WarningKind` | struct + 3-variant enum (`LossyDrop`, `Approximated`, `Unsupported`) | Non-fatal information loss surfaced to the caller. |
 
-## Roadmap
+The lossy and approximated cases are listed in
+[`known-deviations.md`](https://github.com/koedame/chordsketch/blob/main/crates/convert/known-deviations.md).
 
-| Direction | Tracking issue |
-|---|---|
-| iReal → ChordPro (tempo / style as directives) | [#2053](https://github.com/koedame/chordsketch/issues/2053) |
-| ChordPro → iReal (lossy lyrics drop) | [#2061](https://github.com/koedame/chordsketch/issues/2061) |
-| Auto-detect input format in CLI | [#2066](https://github.com/koedame/chordsketch/issues/2066) |
-| Expose across WASM / NAPI / FFI | [#2067](https://github.com/koedame/chordsketch/issues/2067) |
+## ChordPro ↔ MusicXML
 
-## Relationship to `chordsketch-convert-musicxml`
+```rust
+use chordsketch_chordpro::ast::{Chord, Line, LyricsLine, LyricsSegment, Song};
+use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 
-`chordsketch-convert-musicxml` predates this crate and binds the
-ChordPro AST to MusicXML directly via free functions. The new
-`chordsketch-convert` crate is the conversion home for formats that
-share a small intermediate concept set (warnings, lossy drops,
-approximations) — namely the ChordPro ↔ iReal bridge and its
-expected MusicXML / Guitar Pro siblings. Consolidating the
-musicxml converter into this crate is tracked in a future cleanup;
-it would be a breaking change that does not block v0.3.0.
+let mut song = Song::new();
+song.metadata.title = Some("My Song".to_string());
+let mut ll = LyricsLine::new();
+ll.segments = vec![
+    LyricsSegment::new(Some(Chord::new("C")), "Hello "),
+    LyricsSegment::new(Some(Chord::new("G")), "world"),
+];
+song.lines.push(Line::Lyrics(ll));
+
+let xml = to_musicxml(&song);
+let reimported = from_musicxml(&xml).unwrap();
+assert_eq!(reimported.metadata.title.as_deref(), Some("My Song"));
+```
+
+| Function | Input | Output |
+|----------|-------|--------|
+| `musicxml::from_musicxml(xml)` | MusicXML 4.0 string | `Result<Song, musicxml::ImportError>` |
+| `musicxml::to_musicxml(song)` | `&Song` | MusicXML string |
+
+A round trip preserves the song title and composer/artist metadata, key
+signature and tempo, chord symbols (root, accidental, quality, extension, bass
+note), lyrics text and section structure (verse/chorus/bridge).
+
+Limitations:
+
+- Only the first `<part>` of a multi-part MusicXML file is imported
+- Rhythmic values are not preserved: all exported notes are whole notes
+- Staff notation (pitches, durations, articulations) is discarded on import
+- Chord diagrams, PDF layout settings, and inline markup are not exported
+
+`from_musicxml` rejects a document with an error, rather than truncating it, when it exceeds any of:
+
+| Limit | Value | Why |
+|-------|-------|-----|
+| Input size | 50 MiB (`musicxml::MAX_INPUT_BYTES`) | Bounds the work done on adversarial input |
+| Element count | 2,000,000 | Every element becomes an in-memory node (about 150 bytes), so a 50 MiB file of `<a/>` would otherwise need about 2 GB. Real scores average 15–25 bytes per element, so the limit covers scores of 30–40 MiB, and caps the tree at roughly 300 MB |
+| Nesting depth | 200 | Prevents stack overflow; real files are under 20 levels deep |
 
 ## Links
 

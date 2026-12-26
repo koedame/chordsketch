@@ -2,12 +2,7 @@
 
 /// Reason a conversion can fail.
 ///
-/// The `NotImplemented` variant is the placeholder every
-/// pre-implementation function returns. Subsequent issues
-/// (#2053 iReal→ChordPro, #2061 ChordPro→iReal) replace those
-/// returns with real implementations; new variants are added at
-/// the bottom of the enum to preserve compatibility with code that
-/// matches on the existing variants.
+/// New variants are added at the bottom of the enum.
 ///
 /// Marked `#[non_exhaustive]` so adding a new variant in a follow-up
 /// PR is non-breaking for downstream `match` expressions, matching
@@ -25,11 +20,6 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConversionError {
-    /// The conversion direction is recognised but not yet
-    /// implemented in this crate version. The contained `&'static
-    /// str` is the URL of the issue tracking the implementation
-    /// so callers can give a useful diagnostic.
-    NotImplemented(&'static str),
     /// The source value was structurally invalid and could not be
     /// converted at all (distinct from a lossy-but-successful
     /// conversion, which returns `Ok` with warnings).
@@ -43,12 +33,6 @@ pub enum ConversionError {
 impl std::fmt::Display for ConversionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotImplemented(tracking_url) => {
-                write!(
-                    f,
-                    "conversion not yet implemented (tracked at {tracking_url})"
-                )
-            }
             Self::InvalidSource(msg) => write!(f, "invalid source: {msg}"),
             Self::UnrepresentableTarget(msg) => {
                 write!(f, "unrepresentable target: {msg}")

@@ -367,7 +367,7 @@ impl Metadata {
     ///   parsed as a non-negative integer.
     ///
     /// The `1..=24` range matches the MusicXML importer's existing
-    /// validation (`crates/convert-musicxml/src/import.rs`); `{capo}`
+    /// validation (`crates/convert/src/musicxml/import.rs`); `{capo}`
     /// is a field that must be validated consistently across every
     /// renderer.
     #[must_use]

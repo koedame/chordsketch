@@ -6,9 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-keywords = ["chordpro", "ireal", "music", "converter"]
+keywords = ["chordpro", "ireal", "musicxml", "music", "converter"]
 categories = ["parser-implementations", "text-processing"]
-description = "ChordPro ↔ iReal Pro format-conversion bridge (trait scaffold)"
+description = "Converters between ChordPro, iReal Pro and MusicXML"
 readme = "README.md"
 
 [dependencies]
@@ -16,3 +16,6 @@ chordsketch-chordpro = { version = "0.11.0", path = "../chordpro" }
 chordsketch-ireal = { version = "0.11.0", path = "../ireal" }
 # `strings::irealb_to_chordpro_text` renders the converted song as text.
 chordsketch-render-text = { version = "0.11.0", path = "../render-text" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
