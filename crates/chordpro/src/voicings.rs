@@ -775,8 +775,15 @@ pub fn lookup_diagram(
         "charango" => None,
         _ => guitar_voicing(chord_name),
     };
-    if curated.is_some() {
-        return curated;
+    if let Some(mut data) = curated {
+        let highest = data.frets.iter().copied().max().unwrap_or(0).max(0) as usize;
+        data.frets_shown = frets_shown
+            .clamp(
+                crate::chord_diagram_impl::MIN_FRETS_SHOWN,
+                crate::chord_diagram_impl::MAX_FRETS_SHOWN,
+            )
+            .max(highest);
+        return Some(data);
     }
 
     // 3. Algorithmic synthesis. The curated tables cover only a few chord
@@ -1313,6 +1320,18 @@ mod tests {
     use super::*;
 
     // --- guitar lookups ---
+
+    #[test]
+    fn a_built_in_shape_shows_the_requested_number_of_frets() {
+        let diagram = lookup_diagram("Am", &[], "guitar", 8).unwrap();
+        assert_eq!(diagram.frets_shown, 8);
+    }
+
+    #[test]
+    fn a_built_in_shape_keeps_enough_frets_for_its_highest_finger() {
+        let diagram = lookup_diagram("Am", &[], "guitar", 1).unwrap();
+        assert_eq!(diagram.frets_shown, 2);
+    }
 
     #[test]
     fn guitar_major_open_positions() {

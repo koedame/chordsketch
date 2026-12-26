@@ -155,7 +155,7 @@ val html = parseAndRenderHtml(source, "ukulele", 2)
 // Inline RRJSON configuration
 val html = parseAndRenderHtml(
     source,
-    """{"settings": {"notation": "solfege"}}""",
+    """{"settings": {"transpose": 2}}""",
     null,
 )
 ```

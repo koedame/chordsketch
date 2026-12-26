@@ -5,7 +5,7 @@
 //! 1. **Strict JSON** — standard JSON
 //! 2. **Relaxed JSON** — comments (`//`, `/* */`), trailing commas, unquoted
 //!    keys, single-quoted strings
-//! 3. **RRJSON** — dot-separated keys (`pdf.chorus.indent = 20`), optional
+//! 3. **RRJSON** — dot-separated keys (`pdf.margins.top = 36`), optional
 //!    outer braces, `include` directives
 //!
 //! # Examples

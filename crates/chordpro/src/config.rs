@@ -446,19 +446,7 @@ impl Config {
         /// Top-level config key prefixes that are safe for song-level
         /// overrides. These control rendering and display only — no
         /// external tool execution or filesystem access.
-        const ALLOWED_PREFIXES: &[&str] = &[
-            "settings.",
-            "pdf.",
-            "html.",
-            "chords.",
-            "metadata.",
-            "instrument.",
-            "diagrams.",
-        ];
-
-        /// Top-level config keys (without sub-keys) that are safe for
-        /// song-level overrides. These require exact match, not prefix.
-        const ALLOWED_EXACT_KEYS: &[&str] = &["tuning"];
+        const ALLOWED_PREFIXES: &[&str] = &["settings.", "pdf.", "instrument.", "diagrams."];
 
         /// Maximum number of song-level config overrides processed per song.
         /// Prevents CPU exhaustion from malicious inputs with thousands of
@@ -479,8 +467,7 @@ impl Config {
         for &(key, value) in overrides.iter().take(MAX_SONG_OVERRIDES) {
             let allowed = ALLOWED_PREFIXES
                 .iter()
-                .any(|prefix| key.starts_with(prefix))
-                || ALLOWED_EXACT_KEYS.contains(&key);
+                .any(|prefix| key.starts_with(prefix));
             if !allowed {
                 push_warning(
                     warnings,
@@ -830,11 +817,12 @@ fn config_dir() -> Option<PathBuf> {
 /// rendering. These values can be overridden at any level of the config
 /// hierarchy.
 const DEFAULT_CONFIG: &str = r#"{
+    // Only keys that a renderer or the CLI reads belong here: a key listed
+    // without a reader looks like a setting and changes nothing.
+    // `crates/cli/tests/config_keys.rs` checks every documented key.
+
     // General settings
     settings: {
-        columns: 1,
-        suppress_empty_chords: true,
-        lyrics_only: false,
         transpose: 0,
         // Strict mode. When true, render-time validators (currently the
         // missing-{key} check, see render_result::validate_strict_key) emit
@@ -852,81 +840,14 @@ const DEFAULT_CONFIG: &str = r#"{
         wraplines: true
     },
 
-    // Keys & enharmonic spelling (ChordPro R6.100.0).
-    //
-    // Reference: `lib/ChordPro/Chords/Parser.pm` `is_key_flat`,
-    // `is_key_toosharp`, `keyname` in upstream R6.100.0.
-    keys: {
-        // When true, normalize chord display names to their "common notation":
-        // too-sharp roots {C#, D#, G#, A#} render as their flat enharmonics
-        // {Db, Eb, Ab, Bb}. When false, the source spelling is preserved
-        // verbatim. Default true matches upstream.
-        "force-common": true,
-        // Controls only the F#/Gb ambiguous case. When false (default), the
-        // ambiguous root renders as F# (sharp). When true, it renders as Gb
-        // (flat) — the same flat-side normalization rule used for the rest
-        // of the toosharp set. Has no effect when force-common is false.
-        flats: false
-    },
-
     // PDF rendering
     pdf: {
-        papersize: "a4",
-        theme: {
-            foreground: "black",
-            background: "white"
-        },
-        fonts: {
-            title: { name: "Helvetica-Bold", size: 18 },
-            subtitle: { name: "Helvetica", size: 13 },
-            text: { name: "Helvetica", size: 11 },
-            chord: { name: "Helvetica-Bold", size: 9 },
-            comment: { name: "Helvetica-Oblique", size: 9 },
-            tab: { name: "Courier", size: 9 }
-        },
-        spacing: {
-            title: 6,
-            subtitle: 4,
-            lyrics: 4,
-            chords: 2,
-            grid: 4,
-            tab: 2,
-            empty: 8
-        },
-        chorus: {
-            indent: 20,
-            bar: { offset: 8, width: 1, color: "black" },
-            recall: { type: "comment" }
-        },
         margins: {
             top: 56,
             bottom: 56,
             left: 56,
             right: 56
-        },
-        columns: {
-            gap: 20
         }
-    },
-
-    // HTML rendering
-    html: {
-        styles: {
-            body: "font-family: sans-serif;",
-            chord: "color: red; font-weight: bold;",
-            comment: "color: gray; font-style: italic;"
-        }
-    },
-
-    // Chord display
-    chords: {
-        show: "all",
-        capo: { show: true }
-    },
-
-    // Metadata
-    metadata: {
-        separator: "; "
     },
 
     // Delegate environments (external tool integration).
@@ -945,47 +866,22 @@ const DEFAULT_CONFIG: &str = r#"{
 // Built-in preset configurations
 // ---------------------------------------------------------------------------
 
-/// Guitar preset configuration (standard tuning, 6 strings).
+/// Guitar preset configuration.
 static PRESET_GUITAR: &str = r#"{
-    instrument: {
-        type: "guitar",
-        description: "Guitar, standard tuning"
-    },
-    tuning: ["E2", "A2", "D3", "G3", "B3", "E4"],
-    diagrams: {
-        strings: 6,
-        frets: 5
-    }
+    instrument: { type: "guitar" },
+    diagrams: { frets: 5 }
 }"#;
 
-/// Ukulele preset configuration (standard tuning, 4 strings).
+/// Ukulele preset configuration.
 static PRESET_UKULELE: &str = r#"{
-    instrument: {
-        type: "ukulele",
-        description: "Ukulele, standard tuning"
-    },
-    tuning: ["G4", "C4", "E4", "A4"],
-    diagrams: {
-        strings: 4,
-        frets: 5
-    }
+    instrument: { type: "ukulele" },
+    diagrams: { frets: 5 }
 }"#;
 
-/// Charango preset configuration (5 strings, standard Andean tuning).
-///
-/// Physical string order G4, C5, E4, A4, E5 — re-entrant (string 3 = E4 is
-/// the lowest pitch). `crates/chordpro/src/voicing_synth.rs` searches the
-/// charango chord shapes in this same string order.
+/// Charango preset configuration.
 static PRESET_CHARANGO: &str = r#"{
-    instrument: {
-        type: "charango",
-        description: "Charango, 5 strings, standard tuning"
-    },
-    tuning: ["G4", "C5", "E4", "A4", "E5"],
-    diagrams: {
-        strings: 5,
-        frets: 5
-    }
+    instrument: { type: "charango" },
+    diagrams: { frets: 5 }
 }"#;
 
 // ===========================================================================
@@ -1059,10 +955,7 @@ mod tests {
     #[test]
     fn test_get_path() {
         let config = Config::defaults();
-        assert_eq!(
-            config.get_path("pdf.fonts.title.size"),
-            &Value::Number(18.0)
-        );
+        assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(56.0));
     }
 
     #[test]
@@ -1150,7 +1043,7 @@ mod tests {
     #[test]
     fn test_defaults_settings() {
         let config = Config::defaults();
-        assert_eq!(config.get_path("settings.columns"), &Value::Number(1.0));
+        assert_eq!(config.get_path("settings.wraplines"), &Value::Bool(true));
         assert_eq!(config.get_path("settings.transpose"), &Value::Number(0.0));
         assert_eq!(config.get_path("settings.strict"), &Value::Bool(false));
     }
@@ -1292,7 +1185,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("guitar".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(6.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1302,7 +1195,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("ukulele".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(4.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1312,7 +1205,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("charango".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(5.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1355,39 +1248,6 @@ mod tests {
     }
 
     #[test]
-    fn test_guitar_tuning_has_6_strings() {
-        let config = Config::preset("guitar").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 6),
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
-    fn test_charango_tuning_has_5_strings() {
-        let config = Config::preset("charango").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => {
-                assert_eq!(arr.len(), 5);
-                // Upstream order: G4, C5, E4, A4, E5 — pin the third entry
-                // (E4) since that's the lowest-pitched string and most
-                // likely to surface a re-ordering regression.
-                assert_eq!(arr[2], Value::String("E4".to_string()));
-            }
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
-    fn test_ukulele_tuning_has_4_strings() {
-        let config = Config::preset("ukulele").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 4),
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
     fn test_define_empty_value() {
         let config = Config::empty().with_define("key=").unwrap();
         assert_eq!(config.get("key"), &Value::String(String::new()));
@@ -1400,13 +1260,13 @@ mod tests {
         let dir = tempdir().unwrap();
         std::fs::write(
             dir.path().join("chordsketch.json"),
-            r#"{ "settings": { "columns": 3 } }"#,
+            r#"{ "settings": { "transpose": 3 } }"#,
         )
         .unwrap();
 
         let result = Config::load(Some(dir.path().to_str().unwrap()), None);
         assert_eq!(
-            result.config.get_path("settings.columns"),
+            result.config.get_path("settings.transpose"),
             &Value::Number(3.0)
         );
         // Defaults should still be present for non-overridden keys
@@ -1434,16 +1294,16 @@ mod tests {
         let project_dir = tempdir().unwrap();
         let song_dir = tempdir().unwrap();
 
-        // Project sets columns=2 and transpose=5
+        // Project sets margins.top=2 and transpose=5
         std::fs::write(
             project_dir.path().join("chordsketch.json"),
-            r#"{ "settings": { "columns": 2, "transpose": 5 } }"#,
+            r#"{ "pdf": { "margins": { "top": 2 } }, "settings": { "transpose": 5 } }"#,
         )
         .unwrap();
 
-        // Song overrides columns=4
+        // Song overrides margins.top=4
         let song_path = song_dir.path().join("song.json");
-        std::fs::write(&song_path, r#"{ "settings": { "columns": 4 } }"#).unwrap();
+        std::fs::write(&song_path, r#"{ "pdf": { "margins": { "top": 4 } } }"#).unwrap();
 
         let result = Config::load(
             Some(project_dir.path().to_str().unwrap()),
@@ -1451,7 +1311,7 @@ mod tests {
         );
         // Song overrides project
         assert_eq!(
-            result.config.get_path("settings.columns"),
+            result.config.get_path("pdf.margins.top"),
             &Value::Number(4.0)
         );
         // Project setting not overridden by song
@@ -1864,24 +1724,33 @@ mod tests {
         let mut warnings = Vec::new();
         let overrides = vec![
             ("settings.transpose", "2"),
-            ("pdf.papersize", "\"letter\""),
-            ("html.styles.body", "\"color: red;\""),
-            ("chords.show", "\"none\""),
-            ("metadata.separator", "\", \""),
+            ("pdf.margins.top", "100"),
             ("instrument.type", "\"ukulele\""),
             ("diagrams.frets", "4"),
         ];
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         assert_eq!(config.get_path("settings.transpose"), &Value::Number(2.0));
+        assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(100.0));
         assert_eq!(
-            config.get_path("pdf.papersize"),
-            &Value::String("letter".to_string())
+            config.get_path("instrument.type"),
+            &Value::String("ukulele".to_string())
         );
-        assert_eq!(
-            config.get_path("chords.show"),
-            &Value::String("none".to_string())
-        );
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(4.0));
+    }
+
+    #[test]
+    fn test_song_overrides_reject_removed_sections() {
+        let mut warnings = Vec::new();
+        let overrides = vec![
+            ("html.styles.body", "\"color: red;\""),
+            ("chords.show", "\"none\""),
+            ("metadata.separator", "\", \""),
+            ("tuning", "[\"E2\"]"),
+        ];
+        let config = Config::defaults().with_song_overrides(&overrides, &mut warnings);
+        assert_eq!(warnings.len(), overrides.len(), "{warnings:?}");
+        assert_eq!(config, Config::defaults());
     }
 
     #[test]
@@ -1927,30 +1796,6 @@ mod tests {
             song2_config.get_path("pdf.margins.top"),
             &Value::Number(56.0)
         );
-    }
-
-    #[test]
-    fn test_song_overrides_reject_tuning_prefix_mismatch() {
-        let config = Config::defaults();
-        let mut warnings = Vec::new();
-        let overrides = vec![("tuningXYZ", "true")];
-        let config = config.with_song_overrides(&overrides, &mut warnings);
-        assert_eq!(config.get_path("tuningXYZ"), &Value::Null);
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("tuningXYZ"));
-    }
-
-    #[test]
-    fn test_song_overrides_accept_tuning_exact() {
-        let config = Config::defaults();
-        let mut warnings = Vec::new();
-        let overrides = vec![("tuning", "[\"E2\",\"A2\",\"D3\",\"G3\",\"B3\",\"E4\"]")];
-        let config = config.with_song_overrides(&overrides, &mut warnings);
-        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 6),
-            other => panic!("expected array, got {other:?}"),
-        }
     }
 
     #[test]

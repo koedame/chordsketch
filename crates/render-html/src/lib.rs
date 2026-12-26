@@ -33,7 +33,9 @@ use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, Ly
 use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::{Config, Delegate};
 use chordsketch_chordpro::inline_markup::{SpanAttributes, TextSpan};
-use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::chord_diagram::{
+    default_diagrams_instrument, resolve_diagrams_instrument,
+};
 use chordsketch_chordpro::internal::escape::escape_xml as escape;
 use chordsketch_chordpro::internal::formatting::{
     StyleElement, StyleProperty, parse_font_size, style_target,
@@ -215,6 +217,8 @@ fn render_song_body_into(
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
+    // Built from the caller's config, before the song-level overrides below.
+    let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     let song_overrides = song.config_overrides();
     let song_config;
@@ -228,8 +232,6 @@ fn render_song_body_into(
     };
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
-    // The base config transpose is already folded into cli_transpose by the caller.
-    let mut transpose = SongTranspose::new(song, cli_transpose, warnings);
     let mut fmt_state = FormattingState::default();
     // `<article>` is the semantic root for a self-contained song —
     // a single ChordPro document is a "composition complete in
@@ -310,11 +312,7 @@ fn render_song_body_into(
     // Instrument for the auto-inject diagram block at end of song.
     // Set by {diagrams: guitar/ukulele/charango/on}; cleared by {diagrams: off} / {no_diagrams}.
     // None means no auto-inject grid is rendered.
-    let default_instrument = config
-        .get_path("diagrams.instrument")
-        .as_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "guitar".to_string());
+    let default_instrument = default_diagrams_instrument(config);
     let mut auto_diagrams_instrument: Option<String> = None;
     // (Walker-time `active_bpm` tracking was retired together
     // with the conductor-pattern animation on the time-signature
@@ -4445,7 +4443,7 @@ Verse text\n\
             &chordsketch_chordpro::parse("{diagrams}\n[Am]Hello").unwrap(),
             0,
             &chordsketch_chordpro::config::Config::defaults()
-                .with_define("diagrams.instrument=charango")
+                .with_define("instrument.type=charango")
                 .unwrap(),
         );
         assert!(
@@ -4463,7 +4461,7 @@ Verse text\n\
         // use guitar (6-string Am) not ukulele (4-string Am).
         let song = chordsketch_chordpro::parse("{diagrams: guitar}\n[Am]Hello").unwrap();
         let config = chordsketch_chordpro::config::Config::defaults()
-            .with_define("diagrams.instrument=ukulele")
+            .with_define("instrument.type=ukulele")
             .unwrap();
         let html = render_song_with_transpose(&song, 0, &config);
         assert!(
@@ -5531,6 +5529,23 @@ mod delegate_tests {
         assert!(
             html.contains("200"),
             "extreme chordsize should be clamped to MAX_FONT_SIZE (200)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod configured_transpose_tests {
+    use super::*;
+
+    #[test]
+    fn configured_transpose_renders_like_the_same_transpose_argument() {
+        let song = chordsketch_chordpro::parse("{key: C}\n[C]La").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=2")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 2, &Config::defaults())
         );
     }
 }

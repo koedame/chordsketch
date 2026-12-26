@@ -99,7 +99,9 @@ impl SelectorContext {
     /// Filter a song's lines based on the active selector context.
     ///
     /// - Directives without selectors are always kept.
-    /// - Directives with matching selectors are kept.
+    /// - Directives with matching selectors are kept. A matching comment
+    ///   directive becomes a [`Line::Comment`](crate::ast::Line::Comment), the
+    ///   form the renderers draw.
     /// - Directives with non-matching selectors are removed.
     /// - When a non-matching section-start directive is removed, all lines
     ///   until (and including) its corresponding section-end are also removed.
@@ -137,7 +139,12 @@ impl SelectorContext {
                         continue;
                     }
 
-                    filtered_lines.push(line.clone());
+                    filtered_lines.push(match d.kind.comment_style() {
+                        Some(style) if d.selector.is_some() => {
+                            crate::ast::Line::Comment(style, d.value.clone().unwrap_or_default())
+                        }
+                        _ => line.clone(),
+                    });
                 }
                 _ => {
                     if suppress_depth == 0 {
@@ -173,6 +180,23 @@ impl SelectorContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_matching_comment_with_a_selector_becomes_a_comment_line() {
+        let song = crate::parse(
+            "{comment-john: a}\n{ci-john: b}\n{comment_box-john: c}\n{highlight-jane: d}",
+        )
+        .unwrap();
+        let filtered = SelectorContext::new(None, Some("john")).filter_song(&song);
+        assert_eq!(
+            filtered.lines,
+            vec![
+                crate::ast::Line::Comment(crate::ast::CommentStyle::Normal, "a".to_string()),
+                crate::ast::Line::Comment(crate::ast::CommentStyle::Italic, "b".to_string()),
+                crate::ast::Line::Comment(crate::ast::CommentStyle::Boxed, "c".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn test_no_selector_always_matches() {
