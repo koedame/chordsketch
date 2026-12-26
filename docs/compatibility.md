@@ -181,7 +181,9 @@ package, changes of those kinds need a major version from `1.0.0`.
 The oldest Rust that can build the workspace.
 
 **Today.** The minimum is Rust 1.89, declared once as `rust-version` in the
-workspace `Cargo.toml` and inherited by every crate. CI builds and tests with
+workspace `Cargo.toml` and inherited by every crate except the desktop app
+(`apps/desktop/src-tauri`), which declares 1.90 and is not one of the
+workspace's default members. CI builds and tests with
 1.89.0 and with the current stable on Linux, macOS and Windows, and
 `scripts/check-msrv-consistency.py` fails when the Dockerfiles or the README
 name a different number. It was raised from 1.88 in 0.11.0, in a `0.x` release,

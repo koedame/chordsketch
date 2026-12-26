@@ -62,7 +62,7 @@ let source = """
 
 let html = try parseAndRenderHtml(input: source, configJson: nil, transpose: nil)
 let text = try parseAndRenderText(input: source, configJson: nil, transpose: nil)
-let pdf  = try parseAndRenderPdf(input: source, configJson: nil, transpose: nil)  // [UInt8]
+let pdf  = try parseAndRenderPdf(input: source, configJson: nil, transpose: nil)  // Data
 
 print(version())
 ```
@@ -90,7 +90,7 @@ All render functions accept three parameters:
 |----------|---------|--------|-------------|
 | `parseAndRenderText(input:configJson:transpose:)` | `String` | `ChordSketchError` | Plain text output |
 | `parseAndRenderHtml(input:configJson:transpose:)` | `String` | `ChordSketchError` | Full HTML document |
-| `parseAndRenderPdf(input:configJson:transpose:)` | `[UInt8]` | `ChordSketchError` | Raw PDF bytes |
+| `parseAndRenderPdf(input:configJson:transpose:)` | `Data` | `ChordSketchError` | Raw PDF bytes |
 
 ### iReal Pro conversion
 
@@ -99,8 +99,8 @@ All render functions accept three parameters:
 | `convertChordproToIrealb(input:)` | `ConversionWithWarnings` | `ChordSketchError` | ChordPro → `irealb://` URL (lossy: drops lyrics, fonts, capo) |
 | `convertIrealbToChordproText(input:)` | `ConversionWithWarnings` | `ChordSketchError` | `irealb://` URL → rendered ChordPro text |
 | `renderIrealSvg(input:)` | `String` (SVG document) | `ChordSketchError` | `irealb://` URL → iReal Pro-style SVG chart |
-| `renderIrealPng(input:)` | `[UInt8]` (PNG bytes) | `ChordSketchError` | `irealb://` URL → PNG image (300 DPI default, A4-equivalent canvas) |
-| `renderIrealPdf(input:)` | `[UInt8]` (PDF bytes) | `ChordSketchError` | `irealb://` URL → single-page A4 PDF document |
+| `renderIrealPng(input:)` | `Data` (PNG bytes) | `ChordSketchError` | `irealb://` URL → PNG image (300 DPI default, A4-equivalent canvas) |
+| `renderIrealPdf(input:)` | `Data` (PDF bytes) | `ChordSketchError` | `irealb://` URL → single-page A4 PDF document |
 | `parseIrealb(input:)` | `String` (JSON) | `ChordSketchError` | `irealb://` URL → AST-shaped JSON mirroring `IrealSong` |
 | `serializeIrealb(input:)` | `String` (URL) | `ChordSketchError` | AST-shaped JSON → `irealb://` URL (round-trips with `parseIrealb`) |
 

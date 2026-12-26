@@ -28,9 +28,11 @@ cd chordsketch/packages/zed-extension
 ## Quick Start
 
 1. Install the extension (see above)
-2. Install the language server:
+2. Install the language server, from a
+   [release archive](https://github.com/koedame/chordsketch/blob/main/docs/editors.md#installing-chordsketch-lsp)
+   or from source:
    ```bash
-   cargo install chordsketch-lsp
+   cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp
    ```
 3. Open any `.cho` file in Zed — syntax highlighting and LSP features activate
    automatically

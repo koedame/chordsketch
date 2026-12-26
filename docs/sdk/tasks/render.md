@@ -131,13 +131,12 @@ import ChordSketch
 
 let html = try parseAndRenderHtml(input: input, configJson: nil, transpose: nil)
 let text = try parseAndRenderText(input: input, configJson: nil, transpose: nil)
-let pdf  = try parseAndRenderPdf(input: input, configJson: nil, transpose: nil)  // [UInt8]
+let pdf  = try parseAndRenderPdf(input: input, configJson: nil, transpose: nil)  // Data
 ```
 
 UniFFI converts the snake_case Rust function names to camelCase
-Swift names automatically. PDF output is `[UInt8]` (the
-`bytes` UDL type → Swift's byte sequence, per the Swift package
-README).
+Swift names automatically. PDF output is `Data` (the Swift type
+UniFFI generates for the `bytes` UDL type).
 
 ## Kotlin
 

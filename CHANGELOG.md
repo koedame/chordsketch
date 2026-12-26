@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title, and the text after `{columns: 1}` was drawn over the first column.
   Every column now starts where `{columns}` appears, and the text after a
   column layout continues below its longest column.
+- **The Zed extension can be installed as a dev extension.** Building it from
+  a checkout failed because Cargo took it for a member of the repository's
+  workspace, and `extension.toml` named a placeholder where the grammar's
+  commit belongs.
 
 ## [0.11.0] - 2026-12-23
 

@@ -148,9 +148,10 @@ sections below describe where the output differs.
   not implement are ignored.
 - Delegate environments (`{start_of_abc}`, `{start_of_ly}`) need ABC or
   LilyPond tooling installed on the machine and the matching `delegates.*`
-  key set to `true` (they are off by default). Without both the section is
-  not drawn. In the HTML run above, Perl failed on the corpus files that use
-  these tools.
+  key set to `true` (they are off by default). Without both the notation is
+  not drawn: HTML shows the section label and the source lines as text, while
+  plain text and PDF show the label and leave the body out with a note. In the
+  HTML run above, Perl failed on the corpus files that use these tools.
 
 ## Font, size and colour directives
 
