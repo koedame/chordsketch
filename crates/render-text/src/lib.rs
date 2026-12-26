@@ -6,6 +6,7 @@
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
 };
@@ -34,6 +35,9 @@ pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 ///
 /// The output format:
 /// - Title and subtitle are rendered as header lines.
+/// - `{artist}`, `{composer}`, `{lyricist}`, `{arranger}`, `{capo}`,
+///   `{duration}`, `{album}`, `{year}` and `{copyright}` follow them, one
+///   `[Label: value]` line each.
 /// - Section markers (chorus, verse, bridge, tab) render as labeled headers.
 /// - Lyrics with chords produce two lines: chords above, lyrics below.
 /// - Lyrics without chords produce a single lyrics line.
@@ -41,8 +45,12 @@ pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 /// - The `{chorus}` directive recalls (re-renders) the most recently defined
 ///   chorus section. If no chorus has been defined yet, a `[Chorus]` marker
 ///   is emitted instead.
-/// - Metadata directives (artist, key, capo, etc.) are silently consumed
-///   (they populate [`Song::metadata`] but do not appear in the text body).
+/// - `{key}`, `{tempo}` and `{time}` are printed where they occur, as
+///   `[Key: ...]`, `[Tempo: ...]` and `[Time: ...]`. The key is transposed
+///   the same way as the chords, so with `{capo}` it is the key of the chord
+///   shapes on the page.
+/// - `{tag}`, `{sorttitle}`, `{sortartist}` and custom metadata are not
+///   printed.
 /// - Empty lines are preserved.
 #[must_use]
 pub fn render_song(song: &Song) -> String {
@@ -490,7 +498,7 @@ pub fn render(input: &str) -> String {
 // Metadata header
 // ---------------------------------------------------------------------------
 
-/// Render the song metadata (title, subtitle) as a header block.
+/// Render the song title, subtitles and song information as a header block.
 ///
 /// No trailing blank line is added — the document's own empty lines
 /// provide spacing between the metadata header and the song body.
@@ -500,6 +508,9 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
     }
     for subtitle in &metadata.subtitles {
         output.push(subtitle.clone());
+    }
+    for (label, value) in song_info(metadata) {
+        output.push(format!("[{label}: {value}]"));
     }
 }
 
@@ -901,16 +912,12 @@ mod tests {
 
     #[test]
     fn test_render_metadata_not_duplicated() {
-        // Header-only metadata (`{artist}`) is still suppressed from
-        // the body — only `{title}` / `{subtitle}` make it into the
-        // text-render header today (see `render_metadata`). `{key}`
-        // / `{tempo}` / `{time}` are now surfaced *inline* at their
-        // source position because the ChordPro spec marks them as
-        // `[Nx] [Pos]` — every declaration applies forward from
-        // where it appears. Phase B of #2454.
         let input = "{title: Test}\n{artist: Someone}\n{key: G}\nLyrics here";
         let output = render(input);
-        assert_eq!(output, "Test\n[Key: G major]\nLyrics here\n");
+        assert_eq!(
+            output,
+            "Test\n[Artist: Someone]\n[Key: G major]\nLyrics here\n"
+        );
     }
 
     /// Inline marker for every `[Pos]` metadata directive — sister-site

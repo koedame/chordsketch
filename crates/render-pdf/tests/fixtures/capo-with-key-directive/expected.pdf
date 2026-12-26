@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 241 >>
+<< /Length 279 >>
 stream
 BT
 /F2 18 Tf
@@ -32,28 +32,33 @@ BT
 (Capo Three In G) Tj
 ET
 BT
-/F3 9 Tf
+/F1 9 Tf
 56 764 Td
+(Capo: 3) Tj
+ET
+BT
+/F3 9 Tf
+56 751 Td
 (Key: E major) Tj
 ET
 BT
 /F2 9 Tf
-56 743 Td
+56 730 Td
 (E) Tj
 ET
 BT
 /F2 9 Tf
-84.12 743 Td
+84.12 730 Td
 (A) Tj
 ET
 BT
 /F2 9 Tf
-113.45 743 Td
+113.45 730 Td
 (B) Tj
 ET
 BT
 /F1 11 Tf
-56 732 Td
+56 719 Td
 (Hello world today) Tj
 ET
 endstream
@@ -73,9 +78,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000001103 00000 n 
+0000001141 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-1199
+1237
 %%EOF

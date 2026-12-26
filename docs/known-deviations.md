@@ -73,7 +73,7 @@ removes a presentation choice described under "Text Renderer Differences":
 | Accidentals | ChordSketch's `♭` and `♯` become `b` and `#`. |
 | Hyphen fill | On both sides, runs of hyphens next to a space (`la la la-`, `- note`) become spaces. |
 | Blank lines | Blank lines and trailing spaces are ignored. |
-| ChordSketch-only lines | The metadata lines (`[Key: ...]`, `[Tempo: ...]`, ...), `[Image: ...]` lines and grid rows are dropped. |
+| ChordSketch-only lines | The metadata lines (`[Artist: ...]`, `[Capo: ...]`, `[Key: ...]`, ...), `[Image: ...]` lines and grid rows are dropped. |
 | Perl-only lines | `-- New page`, `-- Column break` and `-- New song` are dropped. |
 
 What the rules keep: chord names, the column of each chord over the lyrics,
@@ -226,9 +226,16 @@ with style indicators.
 
 ### Metadata Lines
 
-Rust prints `{key}` and `{tempo}` as `[Key: G major]` and
-`[Tempo: 120 BPM (Allegro)]` under the title. Perl prints no such line in its
-text output.
+Rust prints the song information under the title and subtitles, one line per
+field: `[Artist: ...]`, `[Composer: ...]`, `[Lyricist: ...]`,
+`[Arranger: ...]`, `[Capo: ...]`, `[Duration: ...]`, `[Album: ...]`,
+`[Year: ...]` and `[Copyright: ...]`. It prints `{key}`, `{tempo}` and `{time}`
+where they occur, as `[Key: G major]`, `[Tempo: 120 BPM (Allegro)]` and
+`[Time: 4/4]`. Perl prints no such lines in its text output.
+
+The HTML, PDF and text outputs show the same fields; only the wording and
+layout differ (HTML shows `by ...`, PDF `Artist: ...`). None of them prints
+`{tag}`, `{sorttitle}`, `{sortartist}` or custom metadata.
 
 ### Grid Sections
 
@@ -260,7 +267,9 @@ output.
 ### Capo
 
 `{capo: N}` lowers every displayed chord by N semitones, so the chords are the
-shapes to play with a capo on fret N.
+shapes to play with a capo on fret N. The `[Key: ...]` line is lowered with
+them: `{key: Bb}` with `{capo: 2}` shows `A♭ major`, the key of those shapes,
+and the `[Capo: 2]` line above it says where the capo goes.
 Perl prints the chords as written. In the corpus this accounts for
 `directives/01-metadata.cho` and `multi-song/03-songs-with-metadata.cho`.
 

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: text and PDF output show the song information.** `{artist}`,
+  `{composer}`, `{lyricist}`, `{arranger}`, `{capo}`, `{duration}`, `{album}`,
+  `{year}` and `{copyright}` appeared only in the HTML header; text and PDF
+  output now print them under the subtitles, one line each (`[Capo: 2]` in
+  text, `Capo: 2` in PDF). The output of a song that sets any of them has new
+  lines, also through the bindings. With `{capo}`, the `Key:` line stays the
+  key of the chord shapes shown, as before. See
+  [the migration note](docs/migration/v0.12.md#song-information-in-text-and-pdf-output).
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
