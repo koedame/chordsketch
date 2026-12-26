@@ -47,4 +47,18 @@ describe('renderChordproAst on a parsed source', () => {
 
     expect(texts(container, '.section-label')).toEqual(['V 1', 'Refrain', 'Again']);
   });
+
+  test.each([
+    ["label='V 2' flush=center", 'V 2'],
+    ['LABEL = Bridge', 'Bridge'],
+    ['flush="center"', 'Verse'],
+    ['x = 1', 'x = 1'],
+    ['label="open', 'label="open'],
+    ['label="a"b', 'label="a"b'],
+    ['Intro = slow build', 'Intro = slow build'],
+  ])('heads a verse started with %s as %s', (value, heading) => {
+    const container = renderSource(`{start_of_verse: ${value}}\none\n{end_of_verse}`);
+
+    expect(texts(container, '.section-label')).toEqual([heading]);
+  });
 });
