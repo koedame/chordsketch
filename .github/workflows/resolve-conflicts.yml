@@ -1,0 +1,216 @@
+name: Resolve Conflicts
+
+# Answers the request auto-resolve-conflicts.yml posts on a pull request.
+#
+# Claude rebases the branch and resolves the conflicts in a job whose token
+# cannot write repository contents, so nothing it does there reaches the pull
+# request. The rebased commit leaves that job as a git bundle. A second job,
+# which holds no secrets, compiles it. Only when it compiles does the third
+# job move the pull request branch to it.
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  resolve:
+    name: Resolve with Claude
+    # The request goes through CLAUDE_PAT, which belongs to unchidev.
+    # `claude.yml` leaves comments carrying this marker to this workflow.
+    if: |
+      github.event.sender.login == 'unchidev' &&
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, '@claude') &&
+      contains(github.event.comment.body, '<!-- auto-resolve-conflicts -->')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: claude-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    # `contents` stays `read`: this is what keeps Claude from pushing.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    outputs:
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      state: ${{ steps.export.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Only pull requests from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+        run: bash .github/scripts/require-same-repo-pr.sh "$PR"
+
+      - name: Record the head to resolve
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '"head_ref=\(.head.ref)\nhead_sha=\(.head.sha)"' >> "$GITHUB_OUTPUT"
+
+      # Copied while the checkout is still main.
+      - name: Keep the hand-over script
+        run: cp .github/scripts/conflict_resolution.py "$RUNNER_TEMP/"
+
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        env:
+          # `git rebase --continue` would otherwise open an editor.
+          GIT_EDITOR: "true"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The job's own token, not CLAUDE_PAT.
+          github_token: ${{ github.token }}
+          track_progress: true
+          include_comments_by_actor: unchidev
+          bot_name: unchidev
+          bot_id: "69432552"
+          claude_args: |
+            --permission-mode acceptEdits
+            --allowedTools "Edit,Write,Read,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git ls-files:*),Bash(git rev-parse:*),Bash(git branch:*),Bash(git fetch:*),Bash(git checkout:*),Bash(git restore:*),Bash(git rebase:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git commit:*)"
+            --disallowedTools "Bash(git push:*)"
+          settings: '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}'
+          prompt: |
+            Write everything in English (code, comments, commit messages, PR text).
+
+      - name: Export the rebased commit
+        id: export
+        env:
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          state=$(python3 -I "$RUNNER_TEMP/conflict_resolution.py" export "$HEAD_SHA" "$RUNNER_TEMP/resolution.bundle")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "rebase: $state"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.export.outputs.state == 'resolved'
+        with:
+          name: conflict-resolution
+          path: ${{ runner.temp }}/resolution.bundle
+          retention-days: 1
+
+  # Compiling runs code from the branch (build scripts, proc macros), so this
+  # job has no secrets and no write permission, and it restores no cache.
+  verify:
+    name: Compile the resolution
+    needs: resolve
+    if: needs.resolve.outputs.state == 'resolved'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: conflict-resolution
+          path: ${{ runner.temp }}/resolution
+
+      - name: Check that compiling covers the resolution
+        id: check
+        env:
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+        run: |
+          cp .github/scripts/conflict_resolution.py "$RUNNER_TEMP/"
+          git fetch "$RUNNER_TEMP/resolution/resolution.bundle" refs/heads/conflict-resolution
+          sha=$(git rev-parse FETCH_HEAD)
+          python3 -I "$RUNNER_TEMP/conflict_resolution.py" check "$HEAD_SHA" "$sha" origin/main
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git checkout --detach "$sha"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      # The desktop crates need system libraries, and a resolution that
+      # touches them is refused above.
+      - name: cargo check
+        run: cargo check --workspace --exclude chordsketch-desktop --all-targets
+
+      - name: cargo check (chordsketch-render-ireal --features png,pdf)
+        run: cargo check -p chordsketch-render-ireal --features png,pdf --all-targets
+
+      - name: cargo check (wasm32)
+        run: cargo check --target wasm32-unknown-unknown -p chordsketch-wasm --all-targets
+
+  publish:
+    name: Update the pull request branch
+    needs: [resolve, verify]
+    if: ${{ !cancelled() && needs.resolve.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # CLAUDE_PAT, so that the push starts CI. Nothing from the branch is
+      # checked out or run here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.verify.result == 'success'
+        with:
+          token: ${{ secrets.CLAUDE_PAT }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.verify.result == 'success'
+        with:
+          name: conflict-resolution
+          path: ${{ runner.temp }}/resolution
+
+      - name: Push the compiled commit
+        id: push
+        if: needs.verify.result == 'success'
+        env:
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          git fetch "$RUNNER_TEMP/resolution/resolution.bundle" refs/heads/conflict-resolution
+          # The lease refuses the push if the branch moved during the run.
+          git push --force-with-lease="refs/heads/$HEAD_REF:$HEAD_SHA" \
+            origin "$SHA:refs/heads/$HEAD_REF"
+
+      - name: Report on the pull request
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+          PUSHED: ${{ steps.push.outcome }}
+          SHA: ${{ needs.verify.outputs.sha }}
+          STATE: ${{ needs.resolve.outputs.state }}
+          VERIFY: ${{ needs.verify.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$PUSHED" = success ]; then
+            body="Conflict resolution: \`cargo check\` passed on the rebased commit $SHA, and this branch now points to it."
+          else
+            if [ "$VERIFY" = success ]; then
+              reason="the push was rejected (the branch may have moved during the run)"
+            elif [ "$VERIFY" = failure ]; then
+              reason="the rebased commit failed the compile check, or changes files that the check does not cover"
+            elif [ "$STATE" = unchanged ] || [ "$STATE" = unfinished ]; then
+              reason="the rebase was left $STATE"
+            else
+              reason="the resolution run did not finish"
+            fi
+            body="Conflict resolution was not pushed: $reason. The branch is unchanged. Merge main into it and resolve the conflicts where the result can be built."
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body
+
+          [Workflow run]($RUN_URL)"
