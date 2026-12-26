@@ -2610,11 +2610,16 @@ mod wasm_tests {
         // Pin the message shape so a future rename of the validate_capo
         // warning template surfaces here instead of silently decoupling
         // this regression gate from the real warning path.
-        let first = arr.get(0).as_string().unwrap_or_default();
+        let field =
+            |name: &str| js_sys::Reflect::get(&arr.get(0), &JsValue::from_str(name)).unwrap();
+        let message = field("message").as_string().unwrap_or_default();
         assert!(
-            first.contains("capo"),
-            "warning should mention `capo`; got: {first}",
+            message.contains("capo"),
+            "warning should mention `capo`; got: {message}",
         );
+        assert_eq!(field("kind").as_string().as_deref(), Some("invalid-capo"));
+        assert_eq!(field("line").as_f64(), Some(2.0));
+        assert_eq!(field("column").as_f64(), Some(1.0));
     }
 
     /// `version()` returns a non-empty string through the `JsValue`
