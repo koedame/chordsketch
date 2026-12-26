@@ -5,7 +5,7 @@
 //! storing unknown keys in the custom metadata vector.
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line};
-use chordsketch_chordpro::parser::parse;
+use chordsketch_chordpro::parse;
 
 /// Reads a fixture file relative to the fixtures directory.
 fn fixture(name: &str) -> String {

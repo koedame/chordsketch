@@ -23,7 +23,7 @@ use chordsketch_ireal::{
     TimeSignature,
 };
 use chordsketch_render_ireal::{
-    PAGE_HEIGHT, PAGE_WIDTH,
+    internal::{PAGE_HEIGHT, PAGE_WIDTH},
     png::{DEFAULT_DPI, MAX_DPI, PngError, PngOptions, render_png},
 };
 

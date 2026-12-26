@@ -6,10 +6,10 @@
 //! they replace the `NotImplemented` returns with real
 //! conversions.
 
-use chordsketch_chordpro::ast::Song;
+use chordsketch_chordpro::ast::{Line, Song};
 use chordsketch_convert::{
-    ChordProToIreal, ConversionError, ConversionOutput, ConversionWarning, Converter,
-    IrealToChordPro, WarningKind, chordpro_to_ireal, ireal_to_chordpro,
+    ConversionError, ConversionOutput, ConversionWarning, WarningKind, chordpro_to_ireal,
+    ireal_to_chordpro,
 };
 use chordsketch_ireal::IrealSong;
 
@@ -44,34 +44,19 @@ fn ireal_to_chordpro_returns_song_after_2053() {
 }
 
 #[test]
-fn marker_types_dispatch_through_trait_and_free_fn() {
-    // The trait method and the free-function wrapper must agree
-    // in both directions. The markers are stateless so the two
-    // paths must produce byte-identical outputs; we compare the
-    // serialised JSON shape (via `chordsketch_ireal::ToJson` /
-    // `chordsketch-chordpro` line counts) as a coarse equality
-    // check.
-    let chordpro = Song::new();
-    let ireal = IrealSong::new();
+fn a_title_survives_the_round_trip_through_both_directions() {
+    let mut chordpro = Song::new();
+    chordpro.metadata.title = Some("Round Trip".into());
 
-    let trait_a = ChordProToIreal
-        .convert(&chordpro)
-        .expect("ChordProToIreal succeeds post-#2061");
-    let free_a = chordpro_to_ireal(&chordpro).expect("free-fn matches");
-    assert_eq!(
-        trait_a.output.title, free_a.output.title,
-        "ChordProToIreal trait/free-fn divergence on title"
-    );
+    let ireal = chordpro_to_ireal(&chordpro).expect("ChordPro → iReal succeeds");
+    assert_eq!(ireal.output.title, "Round Trip");
 
-    let trait_b = IrealToChordPro
-        .convert(&ireal)
-        .expect("iReal→ChordPro succeeds post-#2053");
-    let free_b = ireal_to_chordpro(&ireal).expect("free-fn matches");
-    assert_eq!(
-        trait_b.output.lines.len(),
-        free_b.output.lines.len(),
-        "IrealToChordPro trait/free-fn divergence"
-    );
+    let back = ireal_to_chordpro(&ireal.output).expect("iReal → ChordPro succeeds");
+    let text = back.output.lines.iter().find_map(|line| match line {
+        Line::Directive(d) if d.name == "title" => d.value.as_deref(),
+        _ => None,
+    });
+    assert_eq!(text, Some("Round Trip"));
 }
 
 #[test]

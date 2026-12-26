@@ -20,7 +20,7 @@
 
 use chordsketch_chordpro::{
     ast::{DirectiveKind, Line, Song},
-    chord::parse_chord,
+    parse_chord,
 };
 
 // ---------------------------------------------------------------------------
@@ -348,8 +348,8 @@ fn chord_to_musicxml(chord_name: &str) -> Option<ChordXml> {
     })
 }
 
-fn note_to_step(note: chordsketch_chordpro::chord::Note) -> &'static str {
-    use chordsketch_chordpro::chord::Note;
+fn note_to_step(note: chordsketch_chordpro::Note) -> &'static str {
+    use chordsketch_chordpro::Note;
     match note {
         Note::C => "C",
         Note::D => "D",
@@ -361,8 +361,8 @@ fn note_to_step(note: chordsketch_chordpro::chord::Note) -> &'static str {
     }
 }
 
-fn accidental_to_alter(acc: Option<chordsketch_chordpro::chord::Accidental>) -> i32 {
-    use chordsketch_chordpro::chord::Accidental;
+fn accidental_to_alter(acc: Option<chordsketch_chordpro::Accidental>) -> i32 {
+    use chordsketch_chordpro::Accidental;
     match acc {
         Some(Accidental::Sharp) => 1,
         Some(Accidental::Flat) => -1,
@@ -376,10 +376,10 @@ fn accidental_to_alter(acc: Option<chordsketch_chordpro::chord::Accidental>) -> 
 /// The `text` attribute is returned as an owned `String` to avoid memory leaks
 /// for uncommon extensions that are not in the static lookup table.
 fn quality_ext_to_kind(
-    quality: chordsketch_chordpro::chord::ChordQuality,
+    quality: chordsketch_chordpro::ChordQuality,
     ext: &str,
 ) -> (&'static str, String) {
-    use chordsketch_chordpro::chord::ChordQuality;
+    use chordsketch_chordpro::ChordQuality;
 
     match (quality, ext) {
         (ChordQuality::Major, "") => ("major", String::new()),
@@ -432,7 +432,7 @@ fn quality_ext_to_kind(
 /// major's count: A minor is 0 and C minor is -3. It round-trips with
 /// [`fifths_to_key`].
 fn key_to_fifths(key: &str) -> (i32, &'static str) {
-    use chordsketch_chordpro::chord::{Accidental, Note};
+    use chordsketch_chordpro::{Accidental, Note};
 
     let Some(parsed) = chordsketch_chordpro::parse_key(key) else {
         return (0, "major");

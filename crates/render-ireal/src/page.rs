@@ -41,15 +41,6 @@ pub const BAR_ROW_HEIGHT: i32 = 64;
 /// `design-system/ui_kits/web/editor-irealb.html` §"Section marker".
 pub const SECTION_MARKER_SIZE: i32 = 18;
 
-/// Inter-line vertical gap between rows. Mirrors the 32-px gap in
-/// `editor-irealb.html` so section markers can sit in the gap
-/// without colliding with the previous line's bars.
-pub const ROW_GAP: i32 = 16;
-
-/// Reserved indent at the left of every line. Holds the time
-/// signature (line 1) and section-marker squares (`[A]`, `[B]`, …).
-pub const LINE_LEFT_INDENT: i32 = 28;
-
 /// Vertical padding (in SVG user units) added above a row per
 /// level of `Bar::system_break_space` carried by the row's first
 /// bar. Matches the iReal Pro spec's `Y` / `YY` / `YYY` tokens
@@ -115,13 +106,6 @@ pub const CHORD_QUALITY_DY: i32 = 5;
 /// to the root letter. Matches `editor-irealb.html`'s
 /// `.chord-acc { vertical-align: 0.18em }` flipped for SVG-down.
 pub const CHORD_ACCIDENTAL_DY: i32 = -10;
-
-/// Retained for backward-compat with callers that still read the
-/// old "superscript dy" name; equals `CHORD_QUALITY_DY` because
-/// the engraved-chart rewrite repurposed the quality span as a
-/// subscript while the constant name stayed the same.
-#[deprecated(note = "use CHORD_QUALITY_DY")]
-pub const CHORD_SUPERSCRIPT_DY: i32 = CHORD_QUALITY_DY;
 
 /// Maximum number of sections the renderer lays out before
 /// truncating.

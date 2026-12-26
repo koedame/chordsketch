@@ -21,7 +21,7 @@
 //! ```
 
 use crate::render_result::push_warning;
-use crate::rrjson::{self, NULL, Value};
+use crate::rrjson_impl::{self as rrjson, NULL, Value};
 
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1989,8 +1989,8 @@ mod tests {
     #[test]
     fn test_deep_merge_type_change_object_to_scalar() {
         // When overlay replaces an object with a scalar, the scalar wins.
-        let base = crate::rrjson::parse_rrjson(r#"{"a": {"b": 1}}"#).unwrap();
-        let overlay = crate::rrjson::parse_rrjson(r#"{"a": 42}"#).unwrap();
+        let base = crate::rrjson_impl::parse_rrjson(r#"{"a": {"b": 1}}"#).unwrap();
+        let overlay = crate::rrjson_impl::parse_rrjson(r#"{"a": 42}"#).unwrap();
         let merged = deep_merge(base, overlay);
         if let Value::Object(entries) = merged {
             let val = entries.iter().find(|(k, _)| k == "a").map(|(_, v)| v);

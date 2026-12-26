@@ -38,7 +38,7 @@
 //! function accepts both spellings (e.g., "Bb" resolves to the same entry
 //! as "A#").
 
-use crate::chord_diagram::{DEFAULT_FRETS_SHOWN, DiagramData};
+use crate::chord_diagram_impl::{DEFAULT_FRETS_SHOWN, DiagramData};
 
 // ---------------------------------------------------------------------------
 // Internal data type
@@ -55,7 +55,7 @@ impl StaticVoicing {
         let frets = self.frets.to_vec();
         // Synthesise a fingering from the shape so curated voicings show the
         // same finger numbers as every other generated diagram.
-        let fingers = crate::chord_diagram::assign_fingers(&frets);
+        let fingers = crate::chord_diagram_impl::assign_fingers(&frets);
         DiagramData {
             name: self.name.to_string(),
             display_name: None,
@@ -743,7 +743,7 @@ pub fn lookup_diagram(
     defines: &[(String, String)],
     instrument: &str,
     frets_shown: usize,
-) -> Option<crate::chord_diagram::DiagramData> {
+) -> Option<crate::chord_diagram_impl::DiagramData> {
     // Keyboard instruments have no fretted diagrams.
     if matches!(
         instrument.to_ascii_lowercase().as_str(),
@@ -763,7 +763,7 @@ pub fn lookup_diagram(
         let canonical_n = canonical_n_owned.as_deref().unwrap_or(n.as_str());
         canonical_n == canonical_chord
     }) {
-        return crate::chord_diagram::DiagramData::from_raw_infer_frets(
+        return crate::chord_diagram_impl::DiagramData::from_raw_infer_frets(
             chord_name,
             raw,
             frets_shown,
@@ -790,7 +790,7 @@ pub fn lookup_diagram(
 // Piano / keyboard voicings
 // ---------------------------------------------------------------------------
 
-use crate::chord_diagram::KeyboardVoicing;
+use crate::chord_diagram_impl::KeyboardVoicing;
 
 /// Internal static piano voicing record.
 struct StaticKeyVoicing {
@@ -1255,7 +1255,7 @@ pub fn lookup_keyboard_voicing(
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::voicings::diagram_pitches;
+/// use chordsketch_chordpro::diagram_pitches;
 ///
 /// // Open C major on guitar (x32010): C3 E3 G3 C4 E4.
 /// assert_eq!(
@@ -1280,7 +1280,7 @@ pub fn diagram_pitches(
             // same built-in / synthesised voicing it draws.
             let voicing = lookup_keyboard_voicing(chord_name, &[])?;
             let (keys, _root) =
-                crate::chord_diagram::normalise_keyboard_keys(&voicing.keys, voicing.root_key);
+                crate::chord_diagram_impl::normalise_keyboard_keys(&voicing.keys, voicing.root_key);
             // `normalise_keyboard_keys` is length-preserving (maps 1-to-1,
             // no filtering). This call passes `&[]` for keyboard_defines, so
             // `lookup_keyboard_voicing` only reaches the curated or synthesiser

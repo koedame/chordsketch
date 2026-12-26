@@ -4,8 +4,8 @@
 //! chord annotations in a `.cho` input file.
 
 use chordsketch_chordpro::ast::Line;
-use chordsketch_chordpro::chord::{Accidental, ChordQuality, Note};
 use chordsketch_chordpro::parse;
+use chordsketch_chordpro::{Accidental, ChordQuality, Note};
 
 /// Reads the fixture file and parses it.
 fn parse_fixture() -> chordsketch_chordpro::ast::Song {

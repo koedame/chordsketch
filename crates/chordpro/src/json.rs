@@ -26,9 +26,35 @@ use crate::ast::{
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
 use crate::inline_markup::{SpanAttributes, TextSpan};
 
+mod sealed {
+    /// Keeps the JSON traits implementable only inside this crate, so
+    /// methods can be added to them without a breaking change.
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for Song {}
+impl sealed::Sealed for Metadata {}
+impl sealed::Sealed for Line {}
+impl sealed::Sealed for CommentStyle {}
+impl sealed::Sealed for LyricsLine {}
+impl sealed::Sealed for LyricsSegment {}
+impl sealed::Sealed for TextSpan {}
+impl sealed::Sealed for SpanAttributes {}
+impl sealed::Sealed for Chord {}
+impl sealed::Sealed for ChordDetail {}
+impl sealed::Sealed for Note {}
+impl sealed::Sealed for Accidental {}
+impl sealed::Sealed for ChordQuality {}
+impl sealed::Sealed for ImageAttributes {}
+impl sealed::Sealed for ChordDefinition {}
+impl sealed::Sealed for Directive {}
+impl sealed::Sealed for DirectiveKind {}
+
 /// Anything that knows how to write itself as JSON into a `String`
 /// buffer.
-pub trait ToJson {
+///
+/// This trait is sealed: only the AST types of this crate implement it.
+pub trait ToJson: sealed::Sealed {
     /// Append this value's JSON form to `out`.
     fn to_json(&self, out: &mut String);
 

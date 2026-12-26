@@ -25,9 +25,7 @@ use chordsketch_ireal::{Chord, ChordQuality, ChordRoot};
 use crate::note_glyph_or_fallback;
 
 /// Role of a typography span. The renderer maps each role to a
-/// font size and baseline shift; see
-/// [`crate::CHORD_FONT_SIZE_BASE`] /
-/// [`crate::CHORD_FONT_SIZE_SUPERSCRIPT`] for the constants.
+/// font size and baseline shift.
 ///
 /// Engraved-chart layout (`design-system/ui_kits/web/editor-irealb.html`)
 /// renders the root letter at full size on the chord baseline, with

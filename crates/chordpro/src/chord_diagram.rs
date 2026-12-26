@@ -538,7 +538,7 @@ fn extract_alterations(quality: &str) -> (String, Vec<String>) {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord_diagram::decompose_diagram_title;
+/// use chordsketch_chordpro::internal::chord_diagram::decompose_diagram_title;
 ///
 /// let t = decompose_diagram_title("Dmaj7(9,11,13)");
 /// assert_eq!(t.base, "Dmaj7");
@@ -2272,7 +2272,7 @@ pub fn render_keyboard_svg_with_size(voicing: &KeyboardVoicing, size: DiagramSiz
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord_diagram::resolve_diagrams_instrument;
+/// use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
 ///
 /// assert_eq!(resolve_diagrams_instrument(None, "guitar"), Some("guitar".to_string()));
 /// assert_eq!(resolve_diagrams_instrument(Some("off"), "guitar"), None);
@@ -2322,7 +2322,7 @@ pub fn resolve_diagrams_instrument(
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord_diagram::{Orientation, resolve_orientation};
+/// use chordsketch_chordpro::{chord_diagram::Orientation, internal::chord_diagram::resolve_orientation};
 ///
 /// assert_eq!(resolve_orientation(None), Orientation::Vertical);
 /// assert_eq!(resolve_orientation(Some("vertical")), Orientation::Vertical);
@@ -2442,7 +2442,7 @@ pub enum DiagramsModeKind {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord_diagram::{DiagramsModeKind, try_parse_diagrams_mode};
+/// use chordsketch_chordpro::internal::chord_diagram::{DiagramsModeKind, try_parse_diagrams_mode};
 ///
 /// assert_eq!(try_parse_diagrams_mode(Some("inline")), Some(DiagramsModeKind::Inline));
 /// assert_eq!(try_parse_diagrams_mode(Some("HOVER")), Some(DiagramsModeKind::Hover));
@@ -2477,7 +2477,7 @@ pub fn try_parse_diagrams_mode(value: Option<&str>) -> Option<DiagramsModeKind> 
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord_diagram::{DiagramsMode, resolve_diagrams_mode};
+/// use chordsketch_chordpro::internal::chord_diagram::{DiagramsMode, resolve_diagrams_mode};
 ///
 /// assert_eq!(resolve_diagrams_mode(None), DiagramsMode::Section);
 /// assert_eq!(resolve_diagrams_mode(Some("inline")), DiagramsMode::Inline);

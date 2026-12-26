@@ -63,8 +63,8 @@ fn main() -> Result<(), chordsketch_mcp::ServeError> {
 }
 ```
 
-`chordsketch_mcp::ops` holds the same operations as plain functions, with
-no MCP types in the signatures.
+`serve_stdio` and its `ServeError` are the whole public API of the
+library; the tools themselves are reached over MCP.
 
 ## Documentation
 

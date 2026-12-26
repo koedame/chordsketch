@@ -18,7 +18,7 @@
 //! The [`parse`] function combines lexing and parsing into a single step:
 //!
 //! ```
-//! use chordsketch_chordpro::parser::parse;
+//! use chordsketch_chordpro::parse;
 //!
 //! let song = parse("{title: Hello}\n[Am]World").unwrap();
 //! assert_eq!(song.metadata.title.as_deref(), Some("Hello"));
@@ -30,12 +30,12 @@
 //! The parser returns [`ParseError`] when the token stream contains structural
 //! problems such as unclosed directives, unclosed chords, or empty directives.
 
-use crate::Lexer;
 use crate::ast::{
     Chord, CommentStyle, Directive, DirectiveKind, ImageAttributes, Line, LyricsLine,
     LyricsSegment, Song,
 };
 use crate::inline_markup;
+use crate::lexer::Lexer;
 use crate::token::{Position, Span, Token, TokenKind};
 
 // ---------------------------------------------------------------------------
@@ -94,7 +94,7 @@ impl std::error::Error for ParseError {}
 
 /// The result of a lenient parse, containing a partial AST and any errors.
 ///
-/// When using [`Parser::parse_lenient`] or [`parse_lenient`], the parser
+/// When using [`parse_lenient`], the parser
 /// recovers from errors by skipping problematic lines and continuing.
 /// The `song` field contains all successfully parsed lines, and `errors`
 /// contains all problems encountered.
@@ -102,7 +102,7 @@ impl std::error::Error for ParseError {}
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::parser::parse_lenient;
+/// use chordsketch_chordpro::parse_lenient;
 ///
 /// let result = parse_lenient("{title: Test}\n[Am\nHello world");
 /// assert_eq!(result.song.metadata.title.as_deref(), Some("Test"));
@@ -230,20 +230,14 @@ impl Parser {
         Ok(song)
     }
 
-    /// Parses the token stream leniently, collecting all errors.
+    /// Parses the token stream leniently, collecting errors.
     ///
     /// Unlike [`parse`], this method does not stop at the first error.
     /// When a line cannot be parsed, the error is recorded and the parser
     /// skips to the next line to continue. The returned [`ParseResult`]
     /// contains the partial AST (all successfully parsed lines) and a
-    /// list of all errors encountered.
-    #[must_use = "callers must handle the parse result"]
-    pub fn parse_lenient(self) -> ParseResult {
-        self.parse_lenient_limited(0)
-    }
-
-    /// Like [`parse_lenient`](Self::parse_lenient), but stops collecting errors
-    /// after `max_errors` have been recorded. Set to `0` to disable the limit.
+    /// list of the errors encountered. It stops collecting errors after
+    /// `max_errors` have been recorded; `0` disables the limit.
     #[must_use = "callers must handle the parse result"]
     pub fn parse_lenient_limited(mut self, max_errors: usize) -> ParseResult {
         let mut song = Song::new();
@@ -1050,7 +1044,7 @@ impl Parser {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::parser::parse;
+/// use chordsketch_chordpro::parse;
 ///
 /// let song = parse("{title: Hello World}\n[Am]La la la").unwrap();
 /// assert_eq!(song.metadata.title.as_deref(), Some("Hello World"));
@@ -1126,7 +1120,7 @@ pub fn parse_with_options(input: &str, options: &ParseOptions) -> Result<Song, P
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::parser::parse_lenient;
+/// use chordsketch_chordpro::parse_lenient;
 ///
 /// let result = parse_lenient("{title: Test}\n{bad\n[G]Hello");
 /// assert!(result.has_errors());
@@ -1321,7 +1315,7 @@ fn split_at_new_song(input: &str) -> Vec<SongSegment<'_>> {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::parser::parse_multi;
+/// use chordsketch_chordpro::parse_multi;
 ///
 /// let input = "{title: Song One}\nLyrics one\n{new_song}\n{title: Song Two}\nLyrics two";
 /// let songs = parse_multi(input).unwrap();
@@ -1384,7 +1378,7 @@ pub fn parse_multi_with_options(
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::parser::parse_multi_lenient;
+/// use chordsketch_chordpro::parse_multi_lenient;
 ///
 /// let input = "{title: Song One}\n[Am\n{new_song}\n{title: Song Two}\n[G]Hello";
 /// let result = parse_multi_lenient(input);
@@ -1458,16 +1452,6 @@ fn truncate_string(s: String, max_bytes: usize) -> String {
 /// The value string is expected to contain `key=value` pairs separated by
 /// whitespace. Quoted values (e.g., `title="Album Cover"`) are supported.
 /// Unknown keys are silently ignored.
-///
-/// # Examples
-///
-/// ```
-/// # use chordsketch_chordpro::parser::parse_image_attributes;
-/// # use chordsketch_chordpro::ast::ImageAttributes;
-/// let attrs = parse_image_attributes("src=photo.jpg width=200");
-/// assert_eq!(attrs.src, "photo.jpg");
-/// assert_eq!(attrs.width.as_deref(), Some("200"));
-/// ```
 #[must_use]
 pub fn parse_image_attributes(input: &str) -> ImageAttributes {
     let mut attrs = ImageAttributes::default();
@@ -3615,6 +3599,13 @@ mod tests {
     }
 
     // --- parse_image_attributes unit tests ---
+
+    #[test]
+    fn parse_image_attributes_src_and_width() {
+        let attrs = super::parse_image_attributes("src=photo.jpg width=200");
+        assert_eq!(attrs.src, "photo.jpg");
+        assert_eq!(attrs.width.as_deref(), Some("200"));
+    }
 
     #[test]
     fn parse_image_attributes_empty_input() {

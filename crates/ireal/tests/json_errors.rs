@@ -12,8 +12,8 @@
 
 use chordsketch_ireal::{
     Bar, BarChord, BarChordKind, BarLine, BeatGrouping, BeatPosition, Chord, ChordQuality,
-    ChordRoot, ChordSize, Ending, FromJson, IrealSong, JsonError, JsonValue, MusicalSymbol,
-    Section, SectionLabel, StaffText, ToJson, parse_json,
+    ChordRoot, ChordSize, Ending, IrealSong, MusicalSymbol, Section, SectionLabel, StaffText,
+    json::{FromJson, JsonError, JsonValue, ToJson, parse_json},
 };
 
 fn minimal_song_json_with(field: &str, value: &str) -> String {

@@ -20,19 +20,25 @@
 //! resolve. A caller that wants to render a file reads the file itself
 //! and passes the contents.
 //!
-//! # Layout
+//! # Public API
 //!
-//! [`ops`] holds the ChordPro operations as plain functions and knows
-//! nothing about MCP. [`ChordSketchServer`] is the protocol adapter over
-//! it. The split keeps every tool's behaviour testable without a
-//! transport.
+//! [`serve_stdio`] and [`ServeError`]. The tools themselves are reached
+//! over MCP, not as Rust functions.
 //!
 //! [ChordSketch CLI]: https://github.com/koedame/chordsketch
 
-pub mod ops;
+mod ops;
 mod server;
 
-pub use server::{ChordDiagramParams, ChordSketchServer, RenderParams, SourceParams};
+use server::ChordSketchServer;
+
+/// What the crate's own tests drive over an in-memory transport. **Not
+/// public API**: anything here may change or disappear in any release.
+#[doc(hidden)]
+pub mod internal {
+    pub use crate::ops::MAX_CHORD_BYTES;
+    pub use crate::server::ChordSketchServer;
+}
 
 use std::fmt;
 
@@ -81,7 +87,7 @@ impl std::error::Error for ServeError {
 /// Nothing may be written to stdout other than protocol messages — the
 /// stream *is* the transport — so this function installs no logging.
 ///
-/// The size limits in [`ops`] are per **argument**, checked once a
+/// The size limits the tools apply are per **argument**, checked once a
 /// request has been decoded; the SDK's stdio transport reads a whole
 /// line before that and exposes no bound on it. The peer here is the
 /// process that spawned this one, so an unbounded line is the local

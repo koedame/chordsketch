@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the Rust crates no longer publish their internals, and every
+  item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
+  `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
+  make implementation modules private: among them the lexer and `Parser`, the
+  helpers only the renderers use, the page layout of the iReal chart, the
+  `Converter` trait, and everything in `chordsketch-mcp` except `serve_stdio`
+  and `ServeError`. Items that stay public but were reachable by two paths now
+  have only one (for example `chordsketch_chordpro::parse`, not
+  `chordsketch_chordpro::parser::parse`). `ToJson` and `FromJson` can no
+  longer be implemented outside their crate. The `#[doc(hidden)]` `internal`
+  modules are not public API. The bindings and the CLI behave as before. The
+  [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
+  that moved or was removed.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
@@ -26,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   show as F♯ minor). Major keys are unchanged. This changes the output for
   every minor key: a MusicXML file written by an earlier version is read as a
   different key by this version. Export such songs again from the ChordPro
-  source; see [the migration note](docs/migration/v0.12.md).
+  source; see [the migration note](docs/migration/v0.12.md#musicxml-files-written-before-the-minor-key-fix).
 
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the

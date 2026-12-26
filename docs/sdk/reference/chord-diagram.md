@@ -20,7 +20,7 @@ import '@chordsketch/react/styles.css';
 |---|---|---|---|
 | `chord` | `string` | (required) | Chord name (e.g. `"Am"`, `"C#m7"`, `"Bb"`). |
 | `instrument` | `'guitar' \| 'ukulele' \| 'piano' \| ...` | `'guitar'` | Instrument family. See `ChordDiagramInstrument`. |
-| `defines` | `ReadonlyArray<readonly [name, raw]>` | — | Optional song-level `{define}` voicings to consult before falling back to the built-in database. Format mirrors `chordsketch_chordpro::voicings::lookup_diagram`. |
+| `defines` | `ReadonlyArray<readonly [name, raw]>` | — | Optional song-level `{define}` voicings to consult before falling back to the built-in database. Format mirrors `chordsketch_chordpro::lookup_diagram`. |
 | `loadingFallback` | `ReactNode` | `role="status"` placeholder | Shown while wasm loads. |
 | `notFoundFallback` | `(chord, instrument) => ReactNode \| ReactNode` | inline `role="note"` | Rendered when the chord is unknown. |
 | `errorFallback` | `(error: Error) => ReactNode \| null` | inline `role="alert"` | Pass `null` to suppress. |

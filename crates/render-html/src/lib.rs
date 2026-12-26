@@ -30,32 +30,35 @@ mod svg_sanitize;
 use svg_sanitize::sanitize_svg_content;
 
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
-use chordsketch_chordpro::canonical_chord_name;
+use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::{Config, Delegate};
-use chordsketch_chordpro::escape::escape_xml as escape;
-use chordsketch_chordpro::formatting::{
+use chordsketch_chordpro::inline_markup::{SpanAttributes, TextSpan};
+use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::escape::escape_xml as escape;
+use chordsketch_chordpro::internal::formatting::{
     StyleElement, StyleProperty, parse_font_size, style_target,
 };
-use chordsketch_chordpro::inline_markup::{SpanAttributes, TextSpan};
-use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::render_result::{
-    RenderResult, push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
-    validate_multiple_capo, validate_strict_key,
-};
-use chordsketch_chordpro::resolve_diagrams_instrument;
-use chordsketch_chordpro::song_walk::{
+use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, SongTranspose, replay_chorus_body,
 };
+use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
-use chordsketch_chordpro::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::{
+    RenderResult,
+    internal::render_result::{
+        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        validate_multiple_capo, validate_strict_key,
+    },
+};
 
 /// Maximum number of warnings the renderer accumulates per render pass.
 /// Re-exported from `chordsketch-chordpro::render_result` so callers can
 /// keep importing `chordsketch_render_html::MAX_WARNINGS` unchanged
 /// (issue #1874).
-pub use chordsketch_chordpro::render_result::MAX_WARNINGS;
+pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 
 /// Maximum number of CSS columns allowed.
 /// Matches `MAX_COLUMNS` in the PDF renderer.
@@ -250,7 +253,7 @@ fn render_song_body_into(
     let mut svg_buf: Option<String> = None;
     // Tracks whether the body cursor is currently inside a
     // `{start_of_grid}` section. Grid body lines render via
-    // the structured tokeniser (`chordsketch_chordpro::grid`)
+    // the structured tokeniser (`chordsketch_chordpro::internal::grid`)
     // instead of the generic chord-over-lyrics path.
     let mut in_grid = false;
     // Whether each external notation tool may be run. Only an explicit `true`
@@ -276,7 +279,7 @@ fn render_song_body_into(
 
     // Read configurable frets_shown for chord diagrams.
     let diagram_frets = config.get_path("diagrams.frets").as_f64().map_or(
-        chordsketch_chordpro::chord_diagram::DEFAULT_FRETS_SHOWN,
+        chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
         |n| (n as usize).max(1),
     );
 
@@ -290,7 +293,8 @@ fn render_song_body_into(
     let raw_orientation = config.get_path("diagrams.orientation").as_str();
     if let Some(s) = raw_orientation
         && !s.trim().is_empty()
-        && chordsketch_chordpro::chord_diagram::try_parse_orientation_value(Some(s)).is_none()
+        && chordsketch_chordpro::internal::chord_diagram::try_parse_orientation_value(Some(s))
+            .is_none()
     {
         push_warning(
             warnings,
@@ -301,7 +305,7 @@ fn render_song_body_into(
         );
     }
     let diagram_orientation =
-        chordsketch_chordpro::chord_diagram::resolve_orientation(raw_orientation);
+        chordsketch_chordpro::internal::chord_diagram::resolve_orientation(raw_orientation);
 
     // Instrument for the auto-inject diagram block at end of song.
     // Set by {diagrams: guitar/ukulele/charango/on}; cleared by {diagrams: off} / {no_diagrams}.
@@ -1702,7 +1706,7 @@ fn render_abc_with_fallback(
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
-    match chordsketch_chordpro::external_tool::invoke_abc2svg(abc_content) {
+    match chordsketch_chordpro::internal::external_tool::invoke_abc2svg(abc_content) {
         Ok(svg_fragment) => {
             render_section_open("abc", NotationKind::Abc.label(), label, html);
             html.push_str(&sanitize_svg_content(&svg_fragment));
@@ -1741,9 +1745,9 @@ fn render_abc_with_fallback(
 ///
 /// Re-export shared image-src validation from `chordsketch-chordpro`.
 ///
-/// The actual allowlist logic lives in `chordsketch_chordpro::image_path::is_safe_image_src`
+/// The actual allowlist logic lives in `chordsketch_chordpro::internal::image_path::is_safe_image_src`
 /// so every renderer (text, HTML, PDF) applies the same check.
-use chordsketch_chordpro::image_path::is_safe_image_src;
+use chordsketch_chordpro::internal::image_path::is_safe_image_src;
 
 /// Render Lilypond notation content using lilypond, falling back to preformatted text.
 ///
@@ -1757,7 +1761,7 @@ fn render_ly_with_fallback(
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
-    match chordsketch_chordpro::external_tool::invoke_lilypond(ly_content) {
+    match chordsketch_chordpro::internal::external_tool::invoke_lilypond(ly_content) {
         Ok(svg) => {
             render_section_open("ly", NotationKind::Lilypond.label(), label, html);
             html.push_str(&sanitize_svg_content(&svg));
@@ -1804,7 +1808,7 @@ fn render_musicxml_with_fallback(
     html: &mut String,
     warnings: &mut Vec<String>,
 ) {
-    match chordsketch_chordpro::external_tool::invoke_musescore(musicxml_content) {
+    match chordsketch_chordpro::internal::external_tool::invoke_musescore(musicxml_content) {
         Ok(svg) => {
             render_section_open("musicxml", NotationKind::MusicXml.label(), label, html);
             html.push_str(&sanitize_svg_content(&svg));
@@ -1942,8 +1946,10 @@ fn render_section_open(class: &str, label: &str, value: &Option<String>, html: &
 /// the two surfaces emit equivalent DOM shapes so the
 /// `.grid-*` CSS picks them up identically.
 fn render_grid_line(raw: &str, html: &mut String) {
-    use chordsketch_chordpro::grid::{GridBarline, GridRowKind, GridToken, classify_grid_row};
-    use chordsketch_chordpro::typography::unicode_accidentals;
+    use chordsketch_chordpro::internal::grid::{
+        GridBarline, GridRowKind, GridToken, classify_grid_row,
+    };
+    use chordsketch_chordpro::internal::typography::unicode_accidentals;
 
     let row = classify_grid_row(raw);
     let row_class = if matches!(row.kind, GridRowKind::Strum) {
@@ -2380,7 +2386,7 @@ mod tests {
     use super::*;
 
     // `unicode_accidentals_*` tests moved to
-    // `chordsketch_chordpro::typography::tests` together with
+    // `chordsketch_chordpro::internal::typography::tests` together with
     // the helper itself.
 
     #[test]
@@ -4597,7 +4603,7 @@ Verse text\n\
     #[test]
     fn test_abc_section_fallback_preformatted() {
         // With delegate enabled but abc2svg not available, falls back to <pre>
-        if chordsketch_chordpro::external_tool::has_abc2svg() {
+        if chordsketch_chordpro::internal::external_tool::has_abc2svg() {
             return; // Skip on machines with abc2svg installed
         }
         let input = "{start_of_abc}\nX:1\nT:Test\nK:C\n{end_of_abc}";
@@ -4614,7 +4620,7 @@ Verse text\n\
 
     #[test]
     fn test_abc_section_with_label_delegate_fallback() {
-        if chordsketch_chordpro::external_tool::has_abc2svg() {
+        if chordsketch_chordpro::internal::external_tool::has_abc2svg() {
             return;
         }
         let input = "{start_of_abc: Melody}\nX:1\n{end_of_abc}";
@@ -4703,7 +4709,7 @@ Verse text\n\
 
     #[test]
     fn test_ly_section_fallback_preformatted() {
-        if chordsketch_chordpro::external_tool::has_lilypond() {
+        if chordsketch_chordpro::internal::external_tool::has_lilypond() {
             return;
         }
         let input = "{start_of_ly}\n\\relative c' { c4 }\n{end_of_ly}";

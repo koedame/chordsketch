@@ -26,7 +26,7 @@
 //! matching pair in `crates/wasm/src/{lib.rs, bindings.rs}` and
 //! `crates/ffi/src/lib.rs`.
 
-use chordsketch_chordpro::render_result::RenderResult;
+use chordsketch_chordpro::RenderResult;
 
 pub mod bindings;
 
@@ -196,7 +196,7 @@ pub(crate) fn render_html_css_with_options_inner(
 /// Pure-Rust implementation of [`bindings::chord_diagram_svg`] /
 /// [`bindings::chord_diagram_svg_with_defines`]. `defines` is a slice of
 /// `(name, raw)` pairs matching
-/// `chordsketch_chordpro::voicings::lookup_diagram`'s contract —
+/// `chordsketch_chordpro::lookup_diagram`'s contract —
 /// the built-in voicing database is consulted only when no entry
 /// in `defines` matches the chord name.
 pub(crate) fn chord_diagram_svg_inner(
@@ -223,7 +223,7 @@ pub(crate) fn chord_pitches_inner(chord: &str) -> Option<Vec<u8>> {
 /// numbers **sounded** by the chord diagram drawn for `(chord, instrument)`,
 /// or `None` when no diagram is available.
 ///
-/// Routes through [`chordsketch_chordpro::voicings::diagram_pitches`] with
+/// Routes through [`chordsketch_chordpro::diagram_pitches`] with
 /// `frets_shown = 5`, matching the SVG path so a diagram and its audio resolve
 /// to the same voicing. Sister-site to the wasm `diagram_pitches_inner` and the
 /// FFI binding's `diagram_pitches`.
@@ -282,7 +282,7 @@ pub(crate) fn key_tonic_triad_inner(key: &str) -> Option<Vec<u8>> {
 /// transmit `null` / `undefined` and the resolver picks the project
 /// default (vertical layout). Unrecognised strings are silently
 /// treated as the default to match the behaviour of
-/// [`chordsketch_chordpro::chord_diagram::resolve_orientation`].
+/// [`chordsketch_chordpro::internal::chord_diagram::resolve_orientation`].
 pub(crate) fn chord_diagram_svg_inner_with_orientation(
     chord: &str,
     instrument: &str,
@@ -349,14 +349,14 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> std::result::Result<String, St
 /// [`do_convert_chordpro_to_irealb`] for the `Result<_, String>`
 /// rationale.
 pub(crate) fn do_parse_irealb(input: &str) -> std::result::Result<String, String> {
-    use chordsketch_ireal::ToJson;
+    use chordsketch_ireal::json::ToJson;
     let song = chordsketch_ireal::parse(input).map_err(|e| format!("parse failed: {e}"))?;
     Ok(song.to_json_string())
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper.
 pub(crate) fn do_serialize_irealb(input: &str) -> std::result::Result<String, String> {
-    use chordsketch_ireal::FromJson;
+    use chordsketch_ireal::json::FromJson;
     let song = chordsketch_ireal::IrealSong::from_json_str(input)
         .map_err(|e| format!("invalid AST JSON: {e}"))?;
     Ok(chordsketch_ireal::irealb_serialize(&song))
@@ -426,7 +426,7 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 /// `Array<[name, raw]>` as `Vec<Vec<String>>` and rejects malformed
 /// inner arrays at the boundary. The helper returns the canonical
 /// `Vec<(String, String)>` shape that
-/// `chordsketch_chordpro::voicings::lookup_diagram` consumes.
+/// `chordsketch_chordpro::lookup_diagram` consumes.
 ///
 /// Pure-Rust — see [`resolve_config_inner`] for the
 /// `napi::Error::Drop` linkage rationale.

@@ -327,9 +327,9 @@ impl LanguageServer for Backend {
             }
         };
 
-        let formatted = chordsketch_chordpro::formatter::format(
+        let formatted = chordsketch_chordpro::format_chordpro(
             &text,
-            &chordsketch_chordpro::formatter::FormatOptions::default(),
+            &chordsketch_chordpro::FormatOptions::default(),
         );
 
         // No-op if already formatted.

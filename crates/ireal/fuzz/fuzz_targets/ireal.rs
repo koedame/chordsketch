@@ -1,6 +1,6 @@
 #![no_main]
 
-use chordsketch_ireal::{FromJson, IrealSong, irealb_serialize, irealbook_serialize};
+use chordsketch_ireal::{IrealSong, irealb_serialize, irealbook_serialize, json::FromJson};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

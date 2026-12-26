@@ -12,7 +12,7 @@ Part of the [ChordSketch](https://github.com/koedame/chordsketch) project.
 ## Usage
 
 ```rust
-use chordsketch_chordpro::parser::parse;
+use chordsketch_chordpro::parse;
 
 let input = "{title: Amazing Grace}\n[G]Amazing [G7]grace";
 let song = parse(input).unwrap();

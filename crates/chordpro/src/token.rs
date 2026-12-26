@@ -130,6 +130,7 @@ impl Token {
     /// [`Token::with_utf16_col`], which also tracks the true UTF-16 column so
     /// astral-plane input stays accurate.
     #[must_use]
+    #[cfg(test)]
     pub fn new(kind: TokenKind, span: Span) -> Self {
         let utf16_col = span.start.column.saturating_sub(1);
         Self {

@@ -1195,7 +1195,7 @@ jobs:
           } > "$SCRATCH/Cargo.toml"
           if [ "$INCLUDE_IREAL" = "1" ]; then
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parser::parse;
+          use chordsketch_chordpro::parse;
           use chordsketch_render_text::render_song;
 
           use chordsketch_ireal::parse as parse_ireal;
@@ -1227,7 +1227,7 @@ jobs:
           EOF
           else
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parser::parse;
+          use chordsketch_chordpro::parse;
           use chordsketch_render_text::render_song;
 
           fn main() {

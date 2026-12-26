@@ -7,8 +7,9 @@
 //! foundation in their own crates.
 //!
 //! The AST shape, and the field/variant choices made up front to keep
-//! the follow-up crates non-breaking, are documented on the types in
-//! [`ast`].
+//! the follow-up crates non-breaking, are documented on the types at
+//! the crate root ([`IrealSong`] and what it contains). The JSON traits
+//! and value type live in [`json`].
 //!
 //! # Dependency policy
 //!
@@ -19,22 +20,17 @@
 
 #![forbid(unsafe_code)]
 
-pub mod ast;
+mod ast;
 pub mod json;
-pub mod parser;
-pub mod serialize;
+mod parser;
+mod serialize;
 
-// Re-export the AST types so call sites can write
-// `chordsketch_ireal::IrealSong` instead of
-// `chordsketch_ireal::ast::IrealSong`. Mirrors the re-export style
-// `chordsketch-chordpro` uses for its frequently-typed names.
 pub use ast::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatGrouping, BeatPosition, Chord,
     ChordQuality, ChordRoot, ChordSize, Ending, IrealSong, JumpTarget, KeyMode, KeySignature,
     MusicalSymbol, Section, SectionLabel, StaffText, TimeSignature,
 };
-pub use json::{FromJson, JsonError, JsonValue, ToJson, parse_json};
-pub use parser::{ParseError, parse, parse_collection};
+pub use parser::{MAX_INPUT_BYTES, ParseError, parse, parse_collection};
 pub use serialize::{
     irealb_serialize, irealbook_serialize, serialize_open_protocol,
     serialize_open_protocol_collection,

@@ -130,7 +130,7 @@ impl core::fmt::Display for ChordQuality {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord::{ChordDetail, Note, Accidental, ChordQuality, parse_chord};
+/// use chordsketch_chordpro::{ChordDetail, Note, Accidental, ChordQuality, parse_chord};
 ///
 /// let detail = parse_chord("C#m7").unwrap();
 /// assert_eq!(detail.root, Note::C);
@@ -305,9 +305,9 @@ const VOICING_ROOT_MIDI: u8 = 48;
 /// This is the musical-theory source of truth shared by every consumer
 /// that needs to *sound* a chord (the wasm / napi / ffi bindings drive the
 /// React chord-audio surface from it). It is deliberately independent of
-/// the fretted / keyboard voicing database in
-/// [`voicings`](crate::voicings): those map a chord to one *instrument's*
-/// fingering, whereas this maps a chord to its abstract constituent
+/// the fretted / keyboard voicing database behind
+/// [`lookup_diagram`](crate::lookup_diagram): that maps a chord to one
+/// *instrument's* fingering, whereas this maps a chord to its abstract constituent
 /// pitches, so it covers every parseable chord rather than only the
 /// shapes the diagram tables enumerate.
 ///
@@ -718,11 +718,12 @@ pub struct ChordTones {
 ///
 /// This is the pitch-class companion to [`chord_pitches`]: where that function
 /// returns absolute MIDI notes for audio, this returns octave-independent
-/// pitch classes plus the essential subset, which the voicing synthesiser in
-/// [`crate::voicings`] searches the fretboard against.
+/// pitch classes plus the essential subset, which the voicing synthesiser
+/// behind [`guitar_voicing`](crate::guitar_voicing) searches the fretboard
+/// against.
 ///
 /// ```
-/// use chordsketch_chordpro::chord::chord_tones;
+/// use chordsketch_chordpro::chord_tones;
 ///
 /// let t = chord_tones("Cmaj7").unwrap();
 /// assert_eq!(t.root_pc, 0);
@@ -960,7 +961,7 @@ fn degree_to_semitone(degree: &str) -> Option<u8> {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::chord::{parse_chord, Note, ChordQuality};
+/// use chordsketch_chordpro::{parse_chord, Note, ChordQuality};
 ///
 /// let detail = parse_chord("Am").unwrap();
 /// assert_eq!(detail.root, Note::A);

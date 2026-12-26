@@ -5,12 +5,12 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
+use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::input_limit::{
     MAX_INPUT_BYTES, ReadLimitedError, read_to_string_limited,
 };
 use chordsketch_chordpro::parse_multi_lenient;
-use chordsketch_chordpro::render_result::RenderResult;
 
 /// Parse the supplied ChordPro source, render every song it contains
 /// with the requested transposition, and write the result to `path`.
@@ -224,7 +224,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{MAX_INPUT_BYTES, open_file, render_and_write, updates_itself};
-    use chordsketch_chordpro::render_result::RenderResult;
+    use chordsketch_chordpro::RenderResult;
     use std::path::PathBuf;
 
     /// A file under the temp dir, removed on drop, named per test so the

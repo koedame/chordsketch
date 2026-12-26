@@ -11,7 +11,7 @@
 //! # Examples
 //!
 //! ```
-//! use chordsketch_chordpro::rrjson::{parse_rrjson, Value};
+//! use chordsketch_chordpro::{internal::rrjson::parse_rrjson, rrjson::Value};
 //!
 //! let input = r#"{ "key": "value", "num": 42 }"#;
 //! let value = parse_rrjson(input).unwrap();

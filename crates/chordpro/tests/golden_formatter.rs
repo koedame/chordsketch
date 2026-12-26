@@ -56,9 +56,9 @@ fn formatter_golden_tests() {
             .expect(&expected_msg)
             .replace("\r\n", "\n");
 
-        let actual = chordsketch_chordpro::formatter::format(
+        let actual = chordsketch_chordpro::format_chordpro(
             &input,
-            &chordsketch_chordpro::formatter::FormatOptions::default(),
+            &chordsketch_chordpro::FormatOptions::default(),
         );
 
         if actual != expected {

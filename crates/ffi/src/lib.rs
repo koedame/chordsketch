@@ -3,7 +3,7 @@
 //! Exposes ChordPro parsing and rendering (text, HTML, PDF) to Python,
 //! Swift, Kotlin, and Ruby via [UniFFI](https://mozilla.github.io/uniffi-rs/).
 
-use chordsketch_chordpro::render_result::RenderResult;
+use chordsketch_chordpro::RenderResult;
 
 // WORKAROUND: `uniffi::include_scaffolding!` expands the UDL-derived metadata
 // buffer as a `const` rather than a `static`, which trips
@@ -53,7 +53,7 @@ fn resolve_config(
 ///
 /// `parse_multi_lenient` always returns at least one `ParseResult`
 /// (`split_at_new_song` unconditionally pushes the trailing segment, even
-/// for empty input — see `chordsketch_chordpro::parser`), so the resulting
+/// for empty input — see the `chordsketch-chordpro` parser), so the resulting
 /// `Vec<Song>` is never empty. The previous `is_empty()` guard was dead
 /// code. See #1083.
 ///
@@ -542,7 +542,7 @@ pub fn chord_diagram_svg(
 /// voicing database. `defines` is a list of `(chord_name, raw)`
 /// tuples — `raw` is the directive body (e.g.
 /// `"base-fret 1 frets 3 3 0 0 1 3"`). Mirrors
-/// `chordsketch_chordpro::voicings::lookup_diagram`'s
+/// `chordsketch_chordpro::lookup_diagram`'s
 /// "song-level defines take priority" rule so user-defined
 /// chords show up here exactly like the Rust HTML renderer's
 /// `<section class="chord-diagrams">` block. Sister-site to
@@ -572,7 +572,7 @@ pub fn chord_diagram_svg_with_defines(
 /// `orientation` accepts `"vertical"` (default) or `"horizontal"`
 /// (case-insensitive). Horizontal mode is reader-view only
 /// (high pitch on top). `None` and unrecognised strings fall back to the default,
-/// matching [`chordsketch_chordpro::chord_diagram::resolve_orientation`].
+/// matching [`chordsketch_chordpro::internal::chord_diagram::resolve_orientation`].
 ///
 /// # Errors
 ///
@@ -622,7 +622,7 @@ pub fn chord_diagram_svg_with_defines_orientation(
 /// consults before falling back to the built-in voicing
 /// database. `raw` is the directive body (e.g.
 /// `"base-fret 1 frets 3 3 0 0 1 3"`), matching the same shape
-/// `chordsketch_chordpro::voicings::lookup_diagram` accepts.
+/// `chordsketch_chordpro::lookup_diagram` accepts.
 ///
 /// Exposed as a UniFFI record so callers in Python / Swift /
 /// Kotlin / Ruby can build the list as a native struct array.
@@ -759,7 +759,7 @@ pub fn render_ireal_svg(input: String) -> Result<String, ChordSketchError> {
 /// not a valid `irealb://` payload.
 #[must_use = "callers must handle parse errors"]
 pub fn parse_irealb(input: String) -> Result<String, ChordSketchError> {
-    use chordsketch_ireal::ToJson;
+    use chordsketch_ireal::json::ToJson;
     let song =
         chordsketch_ireal::parse(&input).map_err(|e| ChordSketchError::ConversionFailed {
             reason: e.to_string(),
@@ -781,7 +781,7 @@ pub fn parse_irealb(input: String) -> Result<String, ChordSketchError> {
 /// required fields, out-of-range values).
 #[must_use = "callers must handle serialization errors"]
 pub fn serialize_irealb(input: String) -> Result<String, ChordSketchError> {
-    use chordsketch_ireal::FromJson;
+    use chordsketch_ireal::json::FromJson;
     let song = chordsketch_ireal::IrealSong::from_json_str(&input).map_err(|e| {
         ChordSketchError::ConversionFailed {
             reason: format!("invalid AST JSON: {e}"),
@@ -1330,7 +1330,7 @@ mod tests {
     #[test]
     fn test_serialize_irealb_round_trip() {
         // parse → serialize → parse must yield byte-equal JSON. The
-        // first → JSON edge is `chordsketch_ireal::ToJson`; the JSON
+        // first → JSON edge is `chordsketch_ireal::json::ToJson`; the JSON
         // → URL → JSON loop pins the wire-format contract advertised
         // in the public docstring.
         let json1 = parse_irealb(TINY_IREAL_URL.to_string()).expect("parse succeeds");

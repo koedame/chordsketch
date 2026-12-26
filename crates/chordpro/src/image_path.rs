@@ -13,7 +13,7 @@
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::image_path::is_windows_absolute;
+/// use chordsketch_chordpro::internal::image_path::is_windows_absolute;
 ///
 /// assert!(is_windows_absolute(r"C:\photo.jpg"));
 /// assert!(is_windows_absolute(r"\\server\share"));
@@ -45,7 +45,7 @@ pub fn is_windows_absolute(path: &str) -> bool {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::image_path::has_traversal;
+/// use chordsketch_chordpro::internal::image_path::has_traversal;
 ///
 /// assert!(has_traversal("../photo.jpg"));
 /// assert!(has_traversal(r"images\..\..\etc\passwd"));
@@ -73,7 +73,7 @@ pub fn has_traversal(path: &str) -> bool {
 /// # Examples
 ///
 /// ```
-/// use chordsketch_chordpro::image_path::is_safe_image_src;
+/// use chordsketch_chordpro::internal::image_path::is_safe_image_src;
 ///
 /// assert!(is_safe_image_src("photo.jpg"));
 /// assert!(is_safe_image_src("https://example.com/photo.jpg"));

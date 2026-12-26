@@ -6,7 +6,7 @@
 //! and bar widths absorb the integer-division remainder so the
 //! rightmost cell of each row aligns exactly with the right margin.
 //!
-//! The layout is bounded by [`crate::MAX_BARS`] — surplus bars are
+//! The layout is bounded by [`crate::page::MAX_BARS`] — surplus bars are
 //! silently truncated, mirroring the renderer's saturating fold so
 //! adversarial input cannot allocate unbounded coordinates.
 //!

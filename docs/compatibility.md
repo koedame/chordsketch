@@ -67,7 +67,9 @@ and fields only in a major version is **Undecided**.
 **Not covered.** `chordsketch-wasm`, `chordsketch-napi`, `chordsketch-ffi` and
 `chordsketch-lsp` are not published to crates.io, so there is no Rust API of
 theirs to depend on; the surface of the first three is described under
-[language bindings](#4-language-bindings).
+[language bindings](#4-language-bindings). Items under a `#[doc(hidden)]`
+`internal` module of a published crate are not public API either: the crates of
+this repository share helpers through them, and they can change in any release.
 
 **Counts as breaking.** The CHANGELOG has recorded these as breaking so far:
 renaming a crate (`chordsketch-core` to `chordsketch-chordpro` in 0.3.0) and
