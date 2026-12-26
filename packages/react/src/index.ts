@@ -10,6 +10,8 @@ export {
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,
+  type UseChordDiagramOptions,
+  type UseChordDiagramPitchesOptions,
 } from './use-chord-diagram';
 export { ChordStaff, type ChordStaffProps } from './chord-staff';
 export {
@@ -25,8 +27,14 @@ export {
   type ChordRenderFormat,
   type ChordRenderOptions,
   type ChordRenderResult,
+  type UseChordRenderOptions,
 } from './use-chord-render';
-export { Transpose, type TransposeProps } from './transpose';
+export {
+  Transpose,
+  TRANSPOSE_DEFAULT_MAX,
+  TRANSPOSE_DEFAULT_MIN,
+  type TransposeProps,
+} from './transpose';
 export { Capo, type CapoProps } from './capo';
 export {
   computeBestCapoPositions,

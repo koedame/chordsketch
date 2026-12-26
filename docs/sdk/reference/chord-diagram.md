@@ -34,11 +34,20 @@ wrapper.
 ```ts
 function useChordDiagram(
   chord: string,
-  instrument: ChordDiagramInstrument,
+  options?: UseChordDiagramOptions,
   wasmLoader?: ChordDiagramWasmLoader,
-  defines?: ReadonlyArray<readonly [string, string]>,
 ): ChordDiagramResult;
 ```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `instrument` | `ChordDiagramInstrument` | `'guitar'` | Instrument family. |
+| `defines` | `ReadonlyArray<readonly [string, string]>` | — | Song-level `{define}` voicings, as `[chordName, raw]`. |
+| `orientation` | `'vertical' \| 'horizontal'` | `'vertical'` | Diagram orientation. |
+| `compact` | `boolean` | `false` | Smaller above-a-lyric layout. |
+
+The Vue and Svelte packages take the same `(chord, options)`
+arguments.
 
 Returns:
 
@@ -47,7 +56,6 @@ Returns:
 | `svg` | `string \| null` | Inline SVG string when a voicing is found; `null` otherwise. |
 | `loading` | `boolean` | True until the first resolution completes. |
 | `error` | `Error \| null` | Non-null when the underlying call rejected. |
-| `notFound` | `boolean` | True when the voicing database has no entry. |
 
 Use the hook directly when the host needs the raw SVG (to embed
 it in a tooltip body, a popover, or a custom container).

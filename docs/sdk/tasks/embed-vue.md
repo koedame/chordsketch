@@ -215,7 +215,7 @@ Then drop in `<PdfExport>`:
 
 ```vue
 <script setup lang="ts">
-import { PdfExport } from '@chordsketch/vue';
+import { PdfExport } from '@chordsketch/vue/pdf';
 
 const source = `{title: Amazing Grace}
 {key: G}
@@ -251,7 +251,8 @@ page load does not pay for it. The default slot is the button label
 `onError(err)` callbacks. A failed render also renders through the
 `error` slot.
 
-`usePdfExport()` returns the same `exportPdf` pipeline as state
+`usePdfExport()`, from the same `@chordsketch/vue/pdf` entry point,
+returns the same `exportPdf` pipeline as state
 (`{ exportPdf, loading, error }`) for custom UIs — dropdown items,
 command palettes, and so on.
 

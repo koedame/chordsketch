@@ -55,7 +55,7 @@ extractPreview(chart);
 | `ChartFormat` | `'chordpro' \| 'irealb'` | Type. |
 | `PreviewLine` | `{ chords: string[]; lyric: string }` | Type. |
 | `PreviewOptions` | see below | Type. |
-| `version` | `string` | The package version. |
+| `version()` | `() => string` | The package version. |
 
 ### `PreviewOptions`
 

@@ -234,7 +234,7 @@ Then drop in `<PdfExport>`:
 
 ```svelte
 <script lang="ts">
-  import { PdfExport } from '@chordsketch/svelte';
+  import { PdfExport } from '@chordsketch/svelte/pdf';
 
   const source = `{title: Amazing Grace}
 {key: G}
@@ -262,7 +262,8 @@ button label (default: `Export PDF`), attributes such as `class` /
 `onError` are the same callbacks React takes. A failed render also
 renders through the `error` snippet.
 
-`usePdfExport()` returns the same `exportPdf` pipeline as state
+`usePdfExport()`, from the same `@chordsketch/svelte/pdf` entry
+point, returns the same `exportPdf` pipeline as state
 (`{ exportPdf, loading, error }`) for custom UIs — dropdown items,
 command palettes, and so on. Like `useTranspose` it registers no
 `$effect`, so it is not restricted to component initialisation.

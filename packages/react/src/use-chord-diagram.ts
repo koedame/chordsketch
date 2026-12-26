@@ -114,6 +114,31 @@ export type ChordDiagramInstrument =
   | 'keyboard'
   | 'keys';
 
+/** Options accepted by {@link useChordDiagram}. */
+export interface UseChordDiagramOptions {
+  /** Instrument family. Defaults to `"guitar"`. */
+  instrument?: ChordDiagramInstrument;
+  /**
+   * Song-level `{define: <name> <raw>}` voicings consulted before
+   * the built-in voicing database, as `[chord_name, raw]` tuples.
+   */
+  defines?: ReadonlyArray<readonly [string, string]>;
+  /** Diagram orientation. Defaults to the renderer's vertical layout. */
+  orientation?: ChordDiagramOrientation;
+  /** Render the compact above-a-lyric layout. Defaults to `false`. */
+  compact?: boolean;
+}
+
+/** Options accepted by {@link useChordDiagramPitches}. */
+export interface UseChordDiagramPitchesOptions {
+  /** Instrument family. Defaults to `"guitar"`. */
+  instrument?: ChordDiagramInstrument;
+  /** Song-level `{define}` voicings, as for {@link useChordDiagram}. */
+  defines?: ReadonlyArray<readonly [string, string]>;
+  /** Pass `false` to skip the lookup. Defaults to `true`. */
+  enabled?: boolean;
+}
+
 /** State exposed by {@link useChordDiagram}. */
 export interface ChordDiagramResult {
   /**
@@ -179,24 +204,22 @@ export function __resetStaleBundleWarnings(): void {
  * cached per hook instance. Results are keyed against the
  * argument tuple so a re-render with the same inputs is a no-op.
  *
- * `defines` is an optional list of `[chordName, raw]` tuples
+ * `options.defines` is an optional list of `[chordName, raw]` tuples
  * extracted from the song's `{define: …}` directives — pass them
  * in to make `<ChordDiagram>` honour user-defined voicings
- * the same way the Rust HTML renderer does. Omitting the
- * argument keeps the built-in-voicings-only behaviour.
+ * the same way the Rust HTML renderer does. Omitting it keeps the
+ * built-in-voicings-only behaviour.
  *
  * ```ts
- * const { svg, loading, error } = useChordDiagram('Am', 'guitar');
+ * const { svg, loading, error } = useChordDiagram('Am', { instrument: 'guitar' });
  * ```
  */
 export function useChordDiagram(
   chord: string,
-  instrument: ChordDiagramInstrument,
+  options: UseChordDiagramOptions = {},
   loader: ChordDiagramWasmLoader = defaultLoader,
-  defines?: ReadonlyArray<readonly [string, string]>,
-  orientation?: ChordDiagramOrientation,
-  compact?: boolean,
 ): ChordDiagramResult {
+  const { instrument = 'guitar', defines, orientation, compact } = options;
   const [svg, setSvg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -359,21 +382,20 @@ export function __resetStalePitchesWarnings(): void {
  * emitted in that last case). Callers should fall back to the chord-name play
  * path when this is `null` so audio degrades gracefully.
  *
- * `enabled` gates the wasm work: pass `false` (e.g. when chord-audio is off)
+ * `options.enabled` gates the wasm work: pass `false` (e.g. when chord-audio is off)
  * to skip the lookup entirely. The hook is still called unconditionally per
  * the rules of hooks.
  *
  * ```ts
- * const pitches = useChordDiagramPitches('Am', 'guitar', undefined, defines, audioOn);
+ * const pitches = useChordDiagramPitches('Am', { defines, enabled: audioOn });
  * ```
  */
 export function useChordDiagramPitches(
   chord: string,
-  instrument: ChordDiagramInstrument,
+  options: UseChordDiagramPitchesOptions = {},
   loader: ChordDiagramWasmLoader = defaultLoader,
-  defines?: ReadonlyArray<readonly [string, string]>,
-  enabled = true,
 ): number[] | null {
+  const { instrument = 'guitar', defines, enabled = true } = options;
   const [pitches, setPitches] = useState<number[] | null>(null);
 
   const rendererRef = useRef<DiagramRenderer | null>(null);

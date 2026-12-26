@@ -43,9 +43,9 @@ describe('<PreviewToolbar>', () => {
     expect(screen.getByRole('group', { name: 'Export' })).toBeTruthy();
   });
 
-  test('forwards exportFilename to the inner <PdfExport> download anchor', async () => {
+  test('forwards pdfFilename to the inner <PdfExport> download anchor', async () => {
     // The toolbar wraps <PdfExport> and is responsible for plumbing
-    // `exportFilename` through to `<PdfExport filename={...}>`. If a
+    // `pdfFilename` through to `<PdfExport filename={...}>`. If a
     // future refactor drops or renames the prop, the underlying anchor
     // falls back to the <PdfExport> default (`chordsketch-output.pdf`),
     // and the user receives the wrong filename on click with zero
@@ -76,7 +76,7 @@ describe('<PreviewToolbar>', () => {
           onSourceChange={vi.fn()}
           transpose={0}
           onTransposeChange={vi.fn()}
-          exportFilename="my-song.pdf"
+          pdfFilename="my-song.pdf"
           wasmLoader={makePdfLoader(stub)}
           pdfExportComponent={PdfExport}
         />,

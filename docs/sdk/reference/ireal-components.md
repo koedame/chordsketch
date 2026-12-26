@@ -22,21 +22,21 @@ const URL =
   '%5B%2AAT44C7%20%7CF7%20%7CC7%20%7CC7%20%7CF7%20%7CF7%20%7CC7%20%7CC7%20' +
   '%7CG7%20%7CF7%20%7CC7%20%7CG7%20Z';
 
-<IrealProEditor defaultValue={URL} />
+<IrealProEditor defaultSource={URL} />
 ```
 
 | Prop | Type | Default | Description |
 |---|---|---|---|
-| `defaultValue` | `string` | sample chart | Initial uncontrolled `irealb://` URL. |
-| `source` | `string` | — | Controlled URL. Pair with `onChange`. |
-| `onChange` | `(url: string) => void` | — | Fires on every edit. |
+| `defaultSource` | `string` | `''` | Initial uncontrolled `irealb://` URL. |
+| `source` | `string` | — | Controlled URL. Pair with `onSourceChange`. |
+| `onSourceChange` | `(url: string) => void` | — | Fires on every edit. |
 | `readOnly` | `boolean` | `false` | Disables all form controls; the preview remains live. |
-| `hideUrl` | `boolean` | `false` | Hide the URL textarea inside the editor pane. |
-| `hideBars` | `boolean` | `false` | Hide the bar-grid editor inside the editor pane. |
-| `hidePreview` | `boolean` | `false` | Hide the SVG preview pane. |
+| `showUrl` | `boolean` | `true` | Show the URL textarea inside the editor pane. |
+| `showBars` | `boolean` | `true` | Show the bar-grid editor inside the editor pane. |
+| `showPreview` | `boolean` | `true` | Show the SVG preview pane. |
 | `className`, `style` | — | — | Forwarded to the wrapper. |
 | `errorFallback` | `((err: Error) => ReactNode) \| null` | inline message | Renderer for parse / serialise errors. |
-| `loader`, `previewLoader` | loader callables | — | Test-only overrides. |
+| `wasmLoader`, `previewWasmLoader` | loader callables | — | Test-only overrides. |
 
 ## `<IrealBarGrid>`
 
@@ -46,7 +46,7 @@ Available standalone for hosts that want their own preview layout.
 | Prop | Type | Description |
 |---|---|---|
 | `source` | `string` | Controlled URL value (no uncontrolled mode). |
-| `onChange` | `(url: string) => void` | Fires on every edit. |
+| `onSourceChange` | `(url: string) => void` | Fires on every edit. |
 | `readOnly` | `boolean` | Force read-only display. |
 | `showUrl` | `boolean` | Whether to show the raw-URL textarea. Defaults to `true`. |
 | `showBars` | `boolean` | Whether to show the bar-grid editor. Defaults to `true`. |
@@ -54,7 +54,7 @@ Available standalone for hosts that want their own preview layout.
 | `confirmDeleteSection` | `(label) => boolean` | Override the confirm UX for deleting sections. Defaults to `window.confirm`. |
 | `errorFallback` | `((err: Error) => ReactNode) \| null` | Parse / serialise error renderer. |
 | `className`, `style` | — | Forwarded to the wrapper. |
-| `loader` | loader callable | Test-only override. |
+| `wasmLoader` | loader callable | Test-only override. |
 
 ## `<IrealPreview>`
 
@@ -67,7 +67,7 @@ produces.
 | `source` | `string` | `irealb://` URL to render. |
 | `errorFallback` | `((err: Error) => ReactNode) \| null` | Rendered on parse failure. |
 | `className`, `style` | — | Forwarded to the wrapper. |
-| `loader` | loader callable | Test-only override. |
+| `wasmLoader` | loader callable | Test-only override. |
 
 `<IrealPreview>` does not embed pan / zoom controls; hosts wrap
 it with their own viewport when needed.

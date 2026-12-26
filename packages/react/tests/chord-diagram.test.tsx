@@ -437,7 +437,7 @@ describe('useChordDiagram', () => {
   test('re-renders with new SVG when chord prop changes', async () => {
     const stub = makeStub();
     function Harness({ chord }: { chord: string }) {
-      const { svg } = useChordDiagram(chord, 'guitar', makeLoader(stub));
+      const { svg } = useChordDiagram(chord, { instrument: 'guitar' }, makeLoader(stub));
       return <pre data-testid="out">{svg ?? 'NONE'}</pre>;
     }
     const { rerender } = render(<Harness chord="Am" />);

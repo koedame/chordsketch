@@ -1795,13 +1795,11 @@ function ChordCell(props: {
   // here. Looked up by `chordName` (the rendered/`display` spelling) to match
   // the diagram drawn; falls back to the raw-name block voicing when the
   // diagram has no pitches (unparseable display, stale bundle).
-  const hoverDiagramPitches = useChordDiagramPitches(
-    chordName,
+  const hoverDiagramPitches = useChordDiagramPitches(chordName, {
     instrument,
-    undefined,
     defines,
-    audioOn && mode === 'hover',
-  );
+    enabled: audioOn && mode === 'hover',
+  });
   const playHoverChord = (): void => {
     if (chordAudio?.playPitches && hoverDiagramPitches && hoverDiagramPitches.length > 0) {
       chordAudio.playPitches(hoverDiagramPitches);

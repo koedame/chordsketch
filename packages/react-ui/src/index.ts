@@ -32,4 +32,6 @@ export {
 } from './form';
 
 /** The package version, read from `package.json`. */
-export const version: string = packageJson.version;
+export function version(): string {
+  return packageJson.version;
+}

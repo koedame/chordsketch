@@ -35,6 +35,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied anywhere;
   [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
   has the full table.
+- **Breaking: the React, Vue and Svelte packages share one public shape.**
+  `useChordRender`, `useChordDiagram` and `useChordDiagramPitches` in
+  `@chordsketch/react` take `(input, options, loader)` like their Vue and
+  Svelte counterparts, and `useChordRender` with `format: 'html'` returns the
+  body fragment instead of a complete HTML document. `PdfExport` and
+  `usePdfExport` moved from the Vue and Svelte package roots to
+  `@chordsketch/vue/pdf` and `@chordsketch/svelte/pdf`. Several React
+  component props were renamed (`onSourceChange`, `defaultSource`,
+  `wasmLoader`, `pdfFilename`, `showUrl` / `showBars` / `showPreview`). All
+  three packages now export `TRANSPOSE_MIN`, `TRANSPOSE_MAX`,
+  `TRANSPOSE_DEFAULT_MIN` and `TRANSPOSE_DEFAULT_MAX`. The
+  [v0.12 migration guide](docs/migration/v0.12.md#react-vue-and-svelte-packages)
+  shows each change.
+- **Breaking: `version` is a function in `@chordsketch/chordpro-lite` and
+  `@chordsketch/react-ui`.** Call `version()`, as in the other packages.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or

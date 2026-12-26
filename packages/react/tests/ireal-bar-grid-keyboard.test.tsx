@@ -58,7 +58,7 @@ async function renderEditor(barsCount: number) {
     async () => stub as unknown as Awaited<ReturnType<IrealBarGridLoader>>,
   );
   const result = render(
-    <IrealBarGrid source="irealb://x" loader={loader} onChange={onChange} />,
+    <IrealBarGrid source="irealb://x" wasmLoader={loader} onSourceChange={onChange} />,
   );
   await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
   return { ...result, stub, onChange };

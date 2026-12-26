@@ -72,15 +72,3 @@ export function loadWasm<T extends WasmModule>(loader: () => Promise<T>): Promis
 export function defaultWasmLoader<T>(): Promise<T> {
   return import('@chordsketch/wasm') as unknown as Promise<T>;
 }
-
-/**
- * Lazy import of `@chordsketch/wasm-export` — the heavy bundle that
- * owns the PDF renderer. Kept separate from
- * {@link defaultWasmLoader} so a consumer that never exports never
- * downloads it.
- *
- * @internal
- */
-export function defaultWasmExportLoader<T>(): Promise<T> {
-  return import('@chordsketch/wasm-export') as unknown as Promise<T>;
-}

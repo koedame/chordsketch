@@ -167,14 +167,18 @@ the stale previous render stay visible.
 ```tsx
 import { useChordRender } from '@chordsketch/react';
 
-const { output, loading, error } = useChordRender(source, 'html', {
+const { output, loading, error } = useChordRender(source, {
+  format: 'html', // or 'text'
   transpose: 2,
 });
 ```
 
-Same render pipeline as `<ChordSheet>` but exposed as raw state —
-wire the output into a custom container (e.g. a diff view, a
-multi-pane preview). The renderer is memoised against
+Render-to-string hook for custom containers (e.g. a diff view, a
+multi-pane preview). The `html` output is the body of the song only,
+with no `<!DOCTYPE>`, `<html>` or `<style>`, so it can be placed
+inside a live page. It carries no styling of its own: take the
+matching stylesheet from `render_html_css()` in `@chordsketch/wasm`,
+or call `render_html()` there for a complete document. The renderer is memoised against
 `(source, format, transpose, config)`, so re-renders with
 unchanged inputs do not re-parse.
 
@@ -346,7 +350,9 @@ instruments surface via `errorFallback` (default: inline
 ```tsx
 import { useChordDiagram } from '@chordsketch/react';
 
-const { svg, loading, error } = useChordDiagram('Am', 'guitar');
+const { svg, loading, error } = useChordDiagram('Am', {
+  instrument: 'guitar', // also: defines, orientation, compact
+});
 ```
 
 Returns the raw SVG string (or `null` when not in the database),
@@ -449,7 +455,9 @@ The component renders a native `<select>` whose options list every
 semitone offset, highest-first (`+6 … 0 … -6`); keyboard and
 screen-reader support come from the native select. The default
 option range is `±6` semitones — narrower than the feature ceiling
-`TRANSPOSE_MIN` / `TRANSPOSE_MAX` (`±11`) — so hosts that want a
+`TRANSPOSE_MIN` / `TRANSPOSE_MAX` (`±11`); the select's own
+default is exported as `TRANSPOSE_DEFAULT_MIN` /
+`TRANSPOSE_DEFAULT_MAX` — so hosts that want a
 wider range pass explicit `min` / `max` props (down to `-11` /
 up to `+11`). The controlled `value` is resolved to the nearest
 rendered option at render time (so an out-of-range or off-step
@@ -486,14 +494,15 @@ const URL =
   '%7CG7%20%7CF7%20%7CC7%20%7CG7%20Z';
 
 export function Chart() {
-  return <IrealProEditor defaultValue={URL} />;
+  return <IrealProEditor defaultSource={URL} />;
 }
 ```
 
 The composite shows the editor pane (header form + interactive bar
 grid + URL textarea) next to the SVG preview. Pass `source` +
-`onChange` for controlled use; `hidePreview`, `hideBars`, and
-`hideUrl` trim the layout for narrower hosts.
+`onSourceChange` for controlled use; `showPreview={false}`,
+`showBars={false}`, and `showUrl={false}` trim the layout for
+narrower hosts.
 
 ### `<IrealBarGrid>` — bar-grid editor surface (Tier 1 atom)
 
@@ -503,14 +512,14 @@ import { IrealBarGrid } from '@chordsketch/react';
 
 export function ChartEditor() {
   const [url, setUrl] = useState('');
-  return <IrealBarGrid source={url} onChange={setUrl} />;
+  return <IrealBarGrid source={url} onSourceChange={setUrl} />;
 }
 ```
 
 Edits to title / composer / style / key root + accidental + mode /
 time numerator + denominator / tempo / transpose round-trip through
 `@chordsketch/wasm`'s `parseIrealb` / `serializeIrealb` and fire
-`onChange` with the new URL. The bar grid is fully interactive:
+`onSourceChange` with the new URL. The bar grid is fully interactive:
 
 - **Structural editing.** Per-section rename / move up / move
   down / delete + a `+ Add section` trailer; per-bar move left /

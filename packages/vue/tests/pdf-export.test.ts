@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { h } from 'vue';
 
-import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/index';
+import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/pdf';
 import { triggerDownload, type WasmLoader } from '../src/use-pdf-export';
 
 const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF" magic bytes

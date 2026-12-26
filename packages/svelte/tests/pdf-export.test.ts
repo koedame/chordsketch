@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/index';
+import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/pdf';
 import { triggerDownload, type WasmLoader } from '../src/use-pdf-export.svelte';
 import PdfExportSnippets from './harness/PdfExportSnippets.svelte';
 

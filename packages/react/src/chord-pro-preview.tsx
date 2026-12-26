@@ -64,7 +64,10 @@ export interface ChordProPreviewProps
   transposeMin?: number;
   /** Maximum transpose offset emitted by the control. Defaults to `11`. */
   transposeMax?: number;
-  /** Filename used for the PDF download. */
+  /**
+   * Filename used for the PDF download, both by `format="pdf"` and by
+   * the Export control of `toolbar="performance"`.
+   */
   pdfFilename?: string;
   /**
    * The `PdfExport` component from `@chordsketch/react/pdf`, forwarded
@@ -106,8 +109,6 @@ export interface ChordProPreviewProps
    * forward this through that channel.
    */
   onSourceChange?: (next: string) => void;
-  /** Forwarded to {@link PreviewToolbar} when toolbar="performance". */
-  pdfExportFilename?: string;
   /** Forwarded to the underlying {@link RendererPreview}. */
   chordDiagramsInstrument?: ChordDiagramInstrument;
   /**
@@ -180,7 +181,6 @@ export function ChordProPreview({
   chordDiagramsInstrument,
   toolbar = 'transpose-only',
   onSourceChange,
-  pdfExportFilename,
   activeSourceLine,
   caretColumn,
   caretLineLength,
@@ -375,7 +375,7 @@ export function ChordProPreview({
           onTransposeChange={handleTransposeChange}
           transposeMin={effectiveTransposeMin}
           transposeMax={effectiveTransposeMax}
-          exportFilename={pdfExportFilename}
+          pdfFilename={pdfFilename}
           pdfExportComponent={pdfExportComponent}
         />
       ) : null}

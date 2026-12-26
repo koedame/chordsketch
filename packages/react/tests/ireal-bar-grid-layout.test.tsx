@@ -59,7 +59,7 @@ async function renderEditor(song: IrealSong) {
   const stub = makeStub(song);
   const onChange = vi.fn();
   const result = render(
-    <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+    <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
   );
   await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
   return { ...result, stub, onChange };

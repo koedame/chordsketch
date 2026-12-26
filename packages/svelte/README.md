@@ -14,11 +14,17 @@ Svelte 5 components for [ChordPro](https://www.chordpro.org/) — the plain-text
 npm install @chordsketch/svelte svelte
 ```
 
-`svelte` (5.0 or newer) is a peer dependency — the components are written with runes and are not compatible with Svelte 4. `@chordsketch/wasm` comes along as a dependency; `<PdfExport>` additionally needs the heavier export bundle, which is an **optional** peer — install it only if you export PDFs:
+`svelte` (5.0 or newer) is a peer dependency — the components are written with runes and are not compatible with Svelte 4. `@chordsketch/wasm` comes along as a dependency; `<PdfExport>` and `usePdfExport` live behind the `@chordsketch/svelte/pdf` entry point and additionally need the heavier export bundle, which is an **optional** peer — install it only if you export PDFs:
 
 ```bash
 npm install @chordsketch/wasm-export
 ```
+
+```ts
+import { PdfExport, usePdfExport } from '@chordsketch/svelte/pdf';
+```
+
+The separate entry point keeps bundlers that resolve dynamic imports at build time (webpack, Turbopack) from requiring the optional peer in apps that never export.
 
 The package ships uncompiled `.svelte` sources (the Svelte convention), so your bundler compiles them with your app. It also ships one stylesheet — import it once at your app root (see Quick start).
 
@@ -57,7 +63,7 @@ The package ships uncompiled `.svelte` sources (the Svelte convention), so your 
 | `<ChordTextarea>` | `value`, `transpose`, `config`, `previewFormat`, `readOnly`, `debounceMs` (default `250`), `placeholder`, `textareaAriaLabel`, `transposeMin` / `transposeMax` | `value`, `transpose` | `loading`, `error` (forwarded to the preview) |
 | `<ChordDiagram>` | `chord` (required), `instrument` (default `guitar`), `defines`, `orientation`, `compact` | — | `loading`, `notFound` (`{ chord, instrument }`), `error` (the `Error`) |
 | `<Transpose>` | `value`, `min` (default `-6`), `max` (default `+6`), `step`, `label`, `formatValue` | `value` | — |
-| `<PdfExport>` | `source` (required), `filename`, `options`, `disabled`, `onExported`, `onError` | — | `children` (label), `error` (the `Error`) |
+| `<PdfExport>` (from `@chordsketch/svelte/pdf`) | `source` (required), `filename`, `options`, `disabled`, `onExported`, `onError` | — | `children` (label), `error` (the `Error`) |
 
 Every component forwards unrecognised attributes (`id`, `class`, `data-*`, `aria-*`) to its root element — the button, for `<PdfExport>`.
 
@@ -71,8 +77,8 @@ The helpers are plain functions backed by runes, not Svelte `use:` actions. Reac
 |---|---|---|
 | `useChordRender` | `(source, options?)` | `{ output, loading, error }`; `options` takes `format` / `transpose` / `config` |
 | `useChordDiagram` | `(chord, options?)` | `{ svg, loading, error }`; `options` takes `instrument` / `defines` / `orientation` / `compact` |
-| `usePdfExport` | `()` | `{ exportPdf(source, filename, options?), loading, error }` |
-| `useTranspose` | `(options?)` | `{ value, increment, decrement, reset, setValue }`; `options` takes `initial` / `min` / `max` (default `±11`) |
+| `usePdfExport` (from `@chordsketch/svelte/pdf`) | `()` | `{ exportPdf(source, filename, options?), loading, error }` |
+| `useTranspose` | `(options?)` | `{ value, increment, decrement, reset, setValue }`; `options` takes `initial` / `min` / `max` (default `TRANSPOSE_MIN` / `TRANSPOSE_MAX`, `±11`) |
 | `useDebounced` | `(value, delay)` | `{ current }` — follows `value` once `delay` ms have passed without a change |
 | `version` | `()` | the installed package version |
 
@@ -96,7 +102,7 @@ The component and prop names match [`@chordsketch/react`](https://www.npmjs.com/
 - **Render props become snippets.** React's `loadingFallback` / `errorFallback` / `notFoundFallback` props are the `loading` / `error` / `notFound` snippets here. Pass an empty snippet (`{#snippet error(_e)}{/snippet}`) to suppress an inline fallback, which is what `errorFallback={null}` does in React.
 - **Value callbacks become bindings.** React's `value` + `onChange` pair is a single `bind:value`, and `onTransposeChange` is `bind:transpose`. There is no controlled / uncontrolled split: bind the prop to own the value, or leave it unbound and the component keeps its own.
 - **Event callbacks stay callbacks.** `<PdfExport>`'s `onExported` / `onError` are props, as in React.
-- **Helpers take getters and return objects with reactive properties**, rather than React's positional hook arguments and tuple returns.
+- **Helpers take the same `(input, options)` arguments as the React hooks** and produce the same output, but accept getters for reactive inputs and return objects with reactive properties.
 - **`<ChordSheet format="html">` renders the engine's HTML** (`render_html_body` plus the engine stylesheet), where the React package walks the AST into React elements. The output is the same chord-over-lyrics layout; the React-only interaction props built on that walker (in-preview chord selection, drag-to-reposition, chord audio) have no equivalent here.
 - **`<ChordTextarea>`'s transpose shortcut always intercepts `Ctrl`/`Cmd`+`ArrowUp`/`ArrowDown`.** React only calls `preventDefault()` when `onTransposeChange` is supplied, and Vue only when `v-model:transpose` is bound, so an uninterested host keeps the browser's own paragraph-navigation shortcut (notably in Firefox). Svelte's `$bindable` gives the child no way to detect whether `bind:transpose` was used, so this component cannot replicate that opt-out — the shortcut always fires, whether or not you bind `transpose`.
 

@@ -11,7 +11,6 @@ export {
   TRANSPOSE_DEFAULT_MAX,
   TRANSPOSE_DEFAULT_MIN,
 } from './Transpose.svelte';
-export { default as PdfExport, PDF_EXPORT_DEFAULT_LABEL } from './PdfExport.svelte';
 
 export {
   useChordRender,
@@ -28,12 +27,9 @@ export {
   type UseChordDiagramOptions,
 } from './use-chord-diagram.svelte';
 export {
-  usePdfExport,
-  type PdfExportOptions,
-  type UsePdfExportResult,
-} from './use-pdf-export.svelte';
-export {
   useTranspose,
+  TRANSPOSE_MAX,
+  TRANSPOSE_MIN,
   type UseTransposeOptions,
   type UseTransposeResult,
 } from './use-transpose.svelte';

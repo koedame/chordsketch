@@ -2,6 +2,15 @@ import { ref, type Ref } from 'vue';
 
 import { clamp } from './clamp';
 
+/**
+ * Lowest semitone offset the transpose controls emit by default. A
+ * full octave is the identity, so `-12` and `0` render the same
+ * chords.
+ */
+export const TRANSPOSE_MIN = -11;
+/** Highest semitone offset the transpose controls emit by default. See {@link TRANSPOSE_MIN}. */
+export const TRANSPOSE_MAX = 11;
+
 /** Value returned by {@link useTranspose}. */
 export interface UseTransposeResult {
   /**
@@ -62,7 +71,7 @@ export interface UseTransposeOptions {
  * ```
  */
 export function useTranspose(options: UseTransposeOptions = {}): UseTransposeResult {
-  const { initial = 0, min = -11, max = 11 } = options;
+  const { initial = 0, min = TRANSPOSE_MIN, max = TRANSPOSE_MAX } = options;
   const initialClamped = clamp(initial, min, max);
   const value = ref<number>(initialClamped);
 

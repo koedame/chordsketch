@@ -10,16 +10,14 @@ describe('package surface', () => {
     expect(pkg.version()).toBe(packageJson.version);
   });
 
-  test('exports the five components and their composables', () => {
+  test('exports the four root components and their composables', () => {
     for (const name of [
       'ChordSheet',
       'ChordTextarea',
       'ChordDiagram',
       'Transpose',
-      'PdfExport',
       'useChordRender',
       'useChordDiagram',
-      'usePdfExport',
       'useTranspose',
       'useDebounced',
     ]) {

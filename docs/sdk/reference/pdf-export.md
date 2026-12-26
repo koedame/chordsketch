@@ -1,9 +1,11 @@
 # `<PdfExport>` + `usePdfExport`
 
 PDF export ships in a separate heavy bundle (`@chordsketch/wasm-export`,
-~6 MB gzipped), behind the `@chordsketch/react/pdf` subpath — not the
-package root. Import from there and install the optional peer
-alongside `@chordsketch/react` if you intend to use PDF export:
+~6 MB gzipped), behind the `/pdf` subpath of each framework package
+(`@chordsketch/react/pdf`, `@chordsketch/vue/pdf`,
+`@chordsketch/svelte/pdf`) — not the package root. Import from there
+and install the optional peer alongside the package if you intend to
+use PDF export:
 
 ```bash
 npm install @chordsketch/wasm-export
@@ -13,7 +15,10 @@ The heavy bundle is **lazy-loaded** on first export — the initial
 page load does not pay for it. Keeping the lazy `import()` behind a
 separate entry point also means bundlers that resolve dynamic imports
 at build time (webpack, Turbopack — notably Next.js) never require
-the peer unless the app imports `@chordsketch/react/pdf`.
+the peer unless the app imports a `/pdf` subpath. The rest of this
+page shows the React forms; see the
+[Vue](../tasks/embed-vue.md) and [Svelte](../tasks/embed-svelte.md) recipes
+for the others.
 
 To wire PDF export into `<RendererPreview format="pdf">`,
 `<PreviewToolbar>`, `<ChordProPreview>`, or `<ChordProEditor>`, pass
