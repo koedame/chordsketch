@@ -2,7 +2,7 @@
 //!
 //! Maps a ChordPro [`Song`] to an [`IrealSong`]. iReal Pro has no
 //! lyrics surface, so this direction is **lossy** — every dropped
-//! piece of information surfaces as a [`ConversionWarning`] in the
+//! piece of information surfaces as a [`Warning`] in the
 //! [`ConversionOutput`] so the caller can choose to log it,
 //! suppress it, or promote it to an error.
 //!
@@ -12,13 +12,13 @@
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::internal::chord::find_bass_slash;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord as IrealChord,
     ChordQuality, ChordRoot, ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
     TimeSignature,
 };
 
-use crate::error::{ConversionWarning, WarningKind};
 use crate::{ConversionError, ConversionOutput};
 
 /// Converts a ChordPro [`Song`] to an [`IrealSong`].
@@ -51,7 +51,7 @@ pub fn convert(source: &Song) -> Result<ConversionOutput<IrealSong>, ConversionE
     })
 }
 
-fn populate_metadata(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<ConversionWarning>) {
+fn populate_metadata(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Warning>) {
     if let Some(title) = source.metadata.title.as_deref()
         && !title.trim().is_empty()
     {
@@ -63,7 +63,7 @@ fn populate_metadata(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Co
         ireal.composer = Some(composer.clone());
     }
     if source.metadata.composers.len() > 1 {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "extra composers dropped — iReal stores only a single composer field",
         ));
@@ -86,43 +86,43 @@ fn populate_metadata(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Co
     }
     // Surface dropped metadata categories iReal cannot represent.
     if !source.metadata.subtitles.is_empty() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "subtitle dropped — iReal has no subtitle field",
         ));
     }
     if !source.metadata.artists.is_empty() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "artist dropped — iReal does not separate composer / artist",
         ));
     }
     if !source.metadata.lyricists.is_empty() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "lyricist dropped — iReal has no lyricist field",
         ));
     }
     if source.metadata.album.is_some() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "album dropped — iReal has no album field",
         ));
     }
     if source.metadata.year.is_some() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "year dropped — iReal has no year field",
         ));
     }
     if source.metadata.copyright.is_some() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "copyright dropped — iReal has no copyright field",
         ));
     }
     if !source.metadata.tags.is_empty() {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "tags dropped — iReal has no tag field",
         ));
@@ -132,7 +132,7 @@ fn populate_metadata(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Co
 fn populate_extras_from_directives(
     ireal: &mut IrealSong,
     source: &Song,
-    warnings: &mut Vec<ConversionWarning>,
+    warnings: &mut Vec<Warning>,
 ) {
     // The iReal-specific style tag is round-tripped via
     // `{meta: style <name>}`, mirroring what `from_ireal` emits.
@@ -160,12 +160,12 @@ fn populate_extras_from_directives(
             {
                 let clamped = n.clamp(-11, 11) as i8;
                 if n != i32::from(clamped) {
-                    warnings.push(ConversionWarning::new(
+                    warnings.push(Warning::new(
                                 WarningKind::LossyDrop,
                                 format!(
                                     "{{transpose: {n}}} clamped to {clamped} — iReal transpose range is [-11, 11]"
                                 ),
-                            ));
+                            ).at(d.position));
                 }
                 ireal.transpose = clamped;
             }
@@ -173,7 +173,7 @@ fn populate_extras_from_directives(
     }
 }
 
-fn populate_sections(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<ConversionWarning>) {
+fn populate_sections(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Warning>) {
     let mut sections: Vec<Section> = Vec::new();
     let mut current: Option<Section> = None;
     let mut has_default_section = false;
@@ -239,19 +239,19 @@ fn populate_sections(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Co
     push_current(&mut current, &mut sections);
 
     if had_lyric_text {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "lyrics dropped — iReal Pro has no lyrics surface",
         ));
     }
     if had_comment {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "{comment} lines dropped — iReal Pro has no inline comment surface",
         ));
     }
     if has_default_section {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::Approximated,
             "chords found outside any section directive; routed into a default `Section A`",
         ));
@@ -289,7 +289,7 @@ fn build_bar_from_lyrics(lyrics: &LyricsLine) -> (Bar, bool) {
     (bar, dropped_lyric_text)
 }
 
-fn push_unsupported_warnings(warnings: &mut Vec<ConversionWarning>, source: &Song) {
+fn push_unsupported_warnings(warnings: &mut Vec<Warning>, source: &Song) {
     let mut had_font = false;
     let mut had_color = false;
     let mut had_capo = false;
@@ -334,31 +334,31 @@ fn push_unsupported_warnings(warnings: &mut Vec<ConversionWarning>, source: &Son
     }
 
     if had_font {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "font / size directives dropped — iReal has no typography surface",
         ));
     }
     if had_color {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "colour directives dropped — iReal has no theming surface",
         ));
     }
     if had_capo {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "{capo} dropped — iReal has no capo surface",
         ));
     }
     if had_chord_def {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "{define} chord-shape directives dropped — iReal stores only chord names",
         ));
     }
     if had_other_meta {
-        warnings.push(ConversionWarning::new(
+        warnings.push(Warning::new(
             WarningKind::LossyDrop,
             "non-style {meta} directives dropped — only `meta: style …` round-trips to iReal",
         ));

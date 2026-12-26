@@ -39,6 +39,39 @@ export interface ValidationError {
   message: string;
 }
 
+export type WarningKind =
+  | 'parse-error'
+  | 'invalid-capo'
+  | 'multiple-capo'
+  | 'invalid-key'
+  | 'missing-key'
+  | 'unsupported-key-signature'
+  | 'ambiguous-chord'
+  | 'invalid-transpose'
+  | 'transpose-clamped'
+  | 'chorus-recall-limit'
+  | 'unsupported-notation'
+  | 'delegate-failed'
+  | 'rejected-image'
+  | 'invalid-setting'
+  | 'config-unreadable'
+  | 'config-invalid'
+  | 'ignored-override'
+  | 'untrusted-setting'
+  | 'unsupported-include'
+  | 'lossy-drop'
+  | 'approximated'
+  | 'unsupported'
+  | 'unknown-format'
+  | 'warnings-truncated';
+
+export interface ChordSketchWarning {
+  kind: WarningKind;
+  message: string;
+  line?: number;
+  column?: number;
+}
+
 /**
  * Structured render result returned by the `*WithWarnings` and
  * `*WithWarningsAndOptions` families (string outputs).
@@ -58,7 +91,7 @@ export interface TextRenderWithWarnings {
   /** Rendered text or HTML output. */
   output: string;
   /** Renderer warnings captured during the render pass. */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /**
@@ -72,7 +105,7 @@ export interface PdfRenderWithWarnings {
   /** PDF byte stream. */
   output: Buffer;
   /** Renderer warnings captured during the render pass. */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /** Returns the version string baked into the compiled Rust crate. */
@@ -384,15 +417,14 @@ export function keyTonicTriad(key: string): Buffer | null;
  *
  * Mirrors the WASM `ConversionWithWarnings` interface and the
  * UDL `ConversionWithWarnings` dictionary so every binding
- * presents the same surface. Each warning is a
- * `"<kind>: <message>"` string (`kind` is `lossy-drop`,
- * `approximated`, or `unsupported`).
+ * presents the same surface. Each warning names its kind in
+ * {@link ChordSketchWarning.kind}.
  */
 export interface ConversionWithWarnings {
   /** Converted output string. */
   output: string;
   /** Conversion warnings (lossy drops, approximations, unsupported features). */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /**

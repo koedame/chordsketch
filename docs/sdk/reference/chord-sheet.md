@@ -61,7 +61,8 @@ Returns `{ ast, warnings, loading, error, transposedKey }`. The
 hook lazy-loads `@chordsketch/wasm` on first call and re-parses on
 every source / option change. `ast` is the
 [`ChordproSong`](https://github.com/koedame/chordsketch/blob/main/packages/react/src/chordpro-ast.ts)
-JSON-shaped AST.
+JSON-shaped AST. Each entry of `warnings` is a
+`ChordSketchWarning`: `{ kind, message, line?, column? }`.
 
 | Option | Type | Description |
 |---|---|---|

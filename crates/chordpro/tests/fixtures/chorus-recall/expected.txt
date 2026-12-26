@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -42,6 +48,12 @@ Song {
                 value: None,
                 kind: StartOfChorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -68,6 +80,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -90,6 +108,12 @@ Song {
                         source_column: Some(
                             8,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 9,
+                            },
+                        ),
                     },
                 ],
             },
@@ -100,6 +124,12 @@ Song {
                 value: None,
                 kind: EndOfChorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -109,6 +139,12 @@ Song {
                 value: None,
                 kind: StartOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -135,6 +171,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 8,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -145,6 +187,12 @@ Song {
                 value: None,
                 kind: EndOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -154,6 +202,12 @@ Song {
                 value: None,
                 kind: Chorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 11,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -165,6 +219,12 @@ Song {
                 ),
                 kind: StartOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 13,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -191,6 +251,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 14,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -201,6 +267,12 @@ Song {
                 value: None,
                 kind: EndOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 15,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -212,6 +284,12 @@ Song {
                 ),
                 kind: Chorus,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 17,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

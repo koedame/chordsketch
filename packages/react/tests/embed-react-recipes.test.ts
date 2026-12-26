@@ -9,7 +9,7 @@ import { describe, expect, test } from 'vitest';
 // `docs/sdk/tasks/embed-react.md` promises that its recipes work when
 // pasted into a fresh app. Nothing compiled them, so they drifted from
 // the package: Recipe 1 seeded `<ChordProEditor>` through a prop it
-// ignores, and Recipe 7 read `.message` off the `string[]` that
+// ignores, and Recipe 7 disagreed with the element type that
 // `useChordproAst` returns for `warnings`, so a paste failed `tsc`.
 // These tests compile every `tsx` fence on that page against the
 // package source, so a rename or a type change that breaks a recipe
@@ -110,10 +110,10 @@ describe('embed-react.md recipes', () => {
   // shipped with.
   test.each([
     [
-      'reads `.message` off a warning string',
-      '{w}',
+      'renders a warning record as a child',
       '{w.message}',
-      /Property 'message' does not exist on type 'string'/,
+      '{w}',
+      /Type 'ChordSketchWarning' is not assignable to type 'ReactNode'/,
     ],
     [
       'seeds <ChordProEditor> through `defaultValue`',

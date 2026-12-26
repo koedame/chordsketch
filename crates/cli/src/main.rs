@@ -3,6 +3,7 @@
 //! Parses `.cho` / `.chordpro` files and renders them to text, HTML, or PDF.
 //! Also provides `chordsketch fmt` for formatting ChordPro source files.
 
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -95,18 +96,26 @@ fn json_escape(s: &str) -> String {
 /// Emit a single warning to stderr, honouring the `--warnings-json` flag.
 ///
 /// When the flag is set, the warning is emitted as a single JSONL object
-/// `{"source":"...","message":"..."}`. Otherwise the human-readable
+/// `{"source":"...","message":"...","kind":"...","line":1,"column":1}`. Otherwise the human-readable
 /// `warning: ...` form is used (matching the pre-#1827 behaviour).
-fn emit_warning(as_json: bool, source: &str, message: &str) {
+fn emit_warning(as_json: bool, source: &str, warning: &Warning) {
     if as_json {
-        eprintln!(
-            "{{\"source\":\"{source}\",\"message\":\"{message}\"}}",
-            source = json_escape(source),
-            message = json_escape(message),
-        );
+        eprintln!("{}", warning_json(source, warning));
     } else {
-        eprintln!("warning: {message}");
+        eprintln!("warning: {warning}");
     }
+}
+
+fn warning_json(source: &str, warning: &Warning) -> String {
+    let position = warning.position.map_or_else(String::new, |p| {
+        format!(",\"line\":{},\"column\":{}", p.line, p.column)
+    });
+    format!(
+        "{{\"source\":\"{source}\",\"message\":\"{message}\",\"kind\":\"{kind}\"{position}}}",
+        source = json_escape(source),
+        message = json_escape(&warning.message),
+        kind = warning.kind,
+    )
 }
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -167,7 +176,7 @@ struct Cli {
 
     /// Emit render / config warnings as JSONL on stderr instead of the
     /// default `warning: …` lines. Each warning becomes a single-line
-    /// JSON object `{"source": "...", "message": "..."}` so programmatic
+    /// JSON object `{"source", "message", "kind", "line"?, "column"?}` so programmatic
     /// consumers can aggregate or suppress warnings without scraping.
     /// (#1827)
     #[arg(long = "warnings-json")]
@@ -384,11 +393,9 @@ fn main() -> ExitCode {
         match chordsketch_chordpro::config::Config::resolve(config_name) {
             Ok(result) => {
                 for warning in &result.warnings {
-                    emit_warning(
-                        cli.warnings_json,
-                        "config",
-                        &format!("{config_name}: {warning}"),
-                    );
+                    let mut named = warning.clone();
+                    named.message = format!("{config_name}: {warning}");
+                    emit_warning(cli.warnings_json, "config", &named);
                 }
                 config = config.merge(result.config);
             }
@@ -433,9 +440,12 @@ fn main() -> ExitCode {
             emit_warning(
                 cli.warnings_json,
                 "transpose",
-                &format!(
-                    "settings.transpose value {} is out of i8 range, clamped to {}",
-                    config_transpose_f64, clamped
+                &Warning::new(
+                    WarningKind::TransposeClamped,
+                    format!(
+                        "settings.transpose value {} is out of i8 range, clamped to {}",
+                        config_transpose_f64, clamped
+                    ),
                 ),
             );
             clamped
@@ -448,9 +458,12 @@ fn main() -> ExitCode {
         emit_warning(
             cli.warnings_json,
             "transpose",
-            &format!(
-                "transpose offset {} + {} exceeds i8 range, clamped to {}",
-                config_transpose, cli.transpose, combined.offset
+            &Warning::new(
+                WarningKind::TransposeClamped,
+                format!(
+                    "transpose offset {} + {} exceeds i8 range, clamped to {}",
+                    config_transpose, cli.transpose, combined.offset
+                ),
             ),
         );
     }
@@ -1011,9 +1024,12 @@ fn run_convert(
                 emit_warning(
                     warnings_json,
                     "convert",
-                    &format!(
-                        "{label}: format could not be detected; \
-                         use --from plaintext, --from abc, or --from musicxml to force conversion"
+                    &Warning::new(
+                        WarningKind::UnknownFormat,
+                        format!(
+                            "{label}: format could not be detected; \
+                             use --from plaintext, --from abc, or --from musicxml to force conversion"
+                        ),
                     ),
                 );
                 first_failure.get_or_insert(Failure::Data);

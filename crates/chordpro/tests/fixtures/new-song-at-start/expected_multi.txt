@@ -60,6 +60,12 @@
                     ),
                     kind: Title,
                     selector: None,
+                    position: Some(
+                        Position {
+                            line: 2,
+                            column: 1,
+                        },
+                    ),
                 },
             ),
             Lyrics(
@@ -85,6 +91,12 @@
                             spans: [],
                             source_column: Some(
                                 0,
+                            ),
+                            position: Some(
+                                Position {
+                                    line: 3,
+                                    column: 1,
+                                },
                             ),
                         },
                     ],

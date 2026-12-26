@@ -231,7 +231,7 @@ export function CustomRender({ source }: { source: string }) {
           <summary>Warnings ({warnings.length})</summary>
           <ul>
             {warnings.map((w, i) => (
-              <li key={i}>{w}</li>
+              <li key={i}>{w.message}</li>
             ))}
           </ul>
         </details>
@@ -247,7 +247,8 @@ can place anywhere in your tree, song title included. Read
 `ast.metadata` (`title`, `artists`, `key`, …) when the host wants
 those fields for its own chrome — a page `<title>`, a setlist row —
 rather than for the sheet itself. `warnings` is a list of
-human-readable strings.
+`ChordSketchWarning` records: a `kind` name, a human-readable
+`message` and, where known, the `line` and `column` in the source.
 
 ## Recipe 8 — Drop in an iReal Pro playground
 

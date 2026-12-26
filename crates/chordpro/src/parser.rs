@@ -613,6 +613,7 @@ impl Parser {
     /// `comment_box`) are converted to [`Line::Comment`].
     fn parse_directive_line(&mut self) -> Result<Line, ParseError> {
         let open_span = self.peek().span;
+        let position = Some(open_span.start);
         self.advance(); // consume DirectiveOpen
 
         // Collect the directive name.
@@ -718,6 +719,7 @@ impl Parser {
                         },
                         kind,
                         selector,
+                        position,
                     };
                     return Ok(Line::Directive(directive));
                 } else if !trimmed.is_empty() {
@@ -729,6 +731,7 @@ impl Parser {
                         value: None,
                         kind,
                         selector,
+                        position,
                     };
                     return Ok(Line::Directive(directive));
                 }
@@ -739,6 +742,7 @@ impl Parser {
                 value: None,
                 kind: DirectiveKind::Unknown("meta".to_string()),
                 selector,
+                position,
             };
             return Ok(Line::Directive(directive));
         }
@@ -749,13 +753,14 @@ impl Parser {
                 Some(v) => parse_image_attributes(v),
                 None => ImageAttributes::default(),
             };
-            let kind = DirectiveKind::Image(attrs);
+            let kind = DirectiveKind::Image(Box::new(attrs));
             let canonical = kind.canonical_name().to_string();
             let directive = Directive {
                 name: canonical,
                 value,
                 kind,
                 selector,
+                position,
             };
             return Ok(Line::Directive(directive));
         }
@@ -767,6 +772,7 @@ impl Parser {
             value,
             kind,
             selector,
+            position,
         };
 
         Ok(Line::Directive(directive))
@@ -857,7 +863,7 @@ impl Parser {
         // captured from the lexer so it survives the escape-stripping the
         // text run undergoes (a chord after `\[` would otherwise be
         // mis-columned — #2634). Flushed onto the segment alongside the chord.
-        let mut current_chord_column: Option<usize> = None;
+        let mut current_chord_at: Option<(usize, Position)> = None;
         let mut current_text = String::new();
 
         loop {
@@ -871,13 +877,13 @@ impl Parser {
                         segments.push(Self::build_segment(
                             current_chord.take(),
                             core::mem::take(&mut current_text),
-                            current_chord_column.take(),
+                            current_chord_at.take(),
                         ));
                     }
 
-                    let (chord, chord_column) = self.parse_chord()?;
+                    let (chord, column, position) = self.parse_chord()?;
                     current_chord = Some(chord);
-                    current_chord_column = Some(chord_column);
+                    current_chord_at = Some((column, position));
                 }
                 TokenKind::Text(text) => {
                     current_text.push_str(text);
@@ -921,7 +927,7 @@ impl Parser {
             segments.push(Self::build_segment(
                 current_chord,
                 current_text,
-                current_chord_column,
+                current_chord_at,
             ));
         }
 
@@ -945,22 +951,23 @@ impl Parser {
     /// Builds a lyrics segment, attaching the chord's 0-based UTF-16 source
     /// column when the segment carries a chord.
     ///
-    /// `chord_column` is `Some` only when `chord` is `Some` — the two are
+    /// `chord_at` is `Some` only when `chord` is `Some` — the two are
     /// flushed together in [`Parser::parse_lyrics_line`]. A text-only segment
     /// keeps `source_column` as `None`.
     fn build_segment(
         chord: Option<Chord>,
         text: String,
-        chord_column: Option<usize>,
+        chord_at: Option<(usize, Position)>,
     ) -> LyricsSegment {
         // A source column is meaningful only for a chord-bearing segment (it
         // points at the chord's `[`). `Option::and` ties the column to the
-        // chord's presence in one expression — it keeps `chord_column` when a
+        // chord's presence in one expression — it keeps `chord_at` when a
         // chord is present and drops it otherwise — so no separate guard branch
         // is needed.
-        let source_column = chord.as_ref().and(chord_column);
+        let chord_at = chord.as_ref().and(chord_at);
         let mut segment = LyricsSegment::new(chord, text);
-        segment.source_column = source_column;
+        segment.source_column = chord_at.map(|(column, _)| column);
+        segment.position = chord_at.map(|(_, position)| position);
         segment
     }
 
@@ -992,7 +999,7 @@ impl Parser {
     /// is read straight from the lexer token, so it accounts for escaped
     /// specials earlier on the line that the post-lex text run has dropped
     /// (#2634).
-    fn parse_chord(&mut self) -> Result<(Chord, usize), ParseError> {
+    fn parse_chord(&mut self) -> Result<(Chord, usize, Position), ParseError> {
         let open_token = self.peek();
         let open_span = open_token.span;
         let open_column = open_token.utf16_col;
@@ -1024,7 +1031,7 @@ impl Parser {
             }
         }
 
-        Ok((Chord::new(name), open_column))
+        Ok((Chord::new(name), open_column, open_span.start))
     }
 }
 
@@ -2125,6 +2132,7 @@ mod tests {
                 value: Some("value".to_string()),
                 kind: DirectiveKind::Unknown("my_custom".to_string()),
                 selector: None,
+                position: None,
             })],
         );
     }
@@ -2628,6 +2636,7 @@ mod tests {
                 value: None,
                 kind: DirectiveKind::Meta("key:value:extra".to_string()),
                 selector: None,
+                position: None,
             })],
         );
 
@@ -2640,6 +2649,7 @@ mod tests {
                 value: Some("key:value:extra".to_string()),
                 kind: DirectiveKind::Unknown("custom_dir".to_string()),
                 selector: None,
+                position: None,
             })],
         );
     }

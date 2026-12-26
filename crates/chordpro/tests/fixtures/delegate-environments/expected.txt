@@ -29,6 +29,12 @@ Song {
                 value: None,
                 kind: StartOfAbc,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -39,6 +45,7 @@ Song {
                         text: "X:1",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -51,6 +58,7 @@ Song {
                         text: "T:Test",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -63,6 +71,7 @@ Song {
                         text: "M:4/4",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -75,6 +84,7 @@ Song {
                         text: "K:G",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -87,6 +97,7 @@ Song {
                         text: "|:GABc|d2d2:|",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -97,6 +108,12 @@ Song {
                 value: None,
                 kind: EndOfAbc,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -105,6 +122,12 @@ Song {
                 value: None,
                 kind: StartOfLy,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -115,6 +138,7 @@ Song {
                         text: "\\relative c' { c4 d e f | g1 }",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -125,6 +149,12 @@ Song {
                 value: None,
                 kind: EndOfLy,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 10,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -133,6 +163,12 @@ Song {
                 value: None,
                 kind: StartOfSvg,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 11,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -143,6 +179,7 @@ Song {
                         text: "<svg><circle cx=\"50\" cy=\"50\" r=\"40\"/></svg>",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -153,6 +190,12 @@ Song {
                 value: None,
                 kind: EndOfSvg,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 13,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -161,6 +204,12 @@ Song {
                 value: None,
                 kind: StartOfTextblock,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 14,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -171,6 +220,7 @@ Song {
                         text: "This is [verbatim] text with {braces} and [brackets].",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -183,6 +233,7 @@ Song {
                         text: "No chord parsing here.",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -193,6 +244,12 @@ Song {
                 value: None,
                 kind: EndOfTextblock,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 17,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -201,6 +258,12 @@ Song {
                 value: None,
                 kind: StartOfMusicxml,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 18,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -211,6 +274,7 @@ Song {
                         text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -223,6 +287,7 @@ Song {
                         text: "<score-partwise version=\"4.0\">",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -235,6 +300,7 @@ Song {
                         text: "  <part-list><score-part id=\"P1\"><part-name>Music</part-name></score-part></part-list>",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -247,6 +313,7 @@ Song {
                         text: "  <part id=\"P1\"><measure number=\"1\"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -259,6 +326,7 @@ Song {
                         text: "</score-partwise>",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -269,6 +337,12 @@ Song {
                 value: None,
                 kind: EndOfMusicxml,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 24,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -294,6 +368,12 @@ Song {
                         spans: [],
                         source_column: Some(
                             0,
+                        ),
+                        position: Some(
+                            Position {
+                                line: 25,
+                                column: 1,
+                            },
                         ),
                     },
                 ],

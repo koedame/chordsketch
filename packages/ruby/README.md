@@ -86,16 +86,17 @@ All render methods accept three arguments:
 | `Chordsketch.serialize_irealb(input)` | `String` (URL) | AST-shaped JSON → `irealb://` URL (round-trips with `parse_irealb`) |
 
 `ConversionWithWarnings` exposes `output` (String) and
-`warnings` (Array<String>). Each warning is a
-`"<kind>: <message>"` string (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`). The `output` of
+`warnings` (Array<ChordSketchWarning>). Each warning is a
+`ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source. The `output` of
 `convert_irealb_to_chordpro_text` is the rendered text
 representation of the converted song, not raw ChordPro source.
 
 ```ruby
 result = Chordsketch.convert_chordpro_to_irealb("{title: Test}\n[C]Hello")
 puts result.output    # "irealb://..."
-puts result.warnings  # ["lossy-drop: lyrics are dropped", ...]
+puts result.warnings.map { |w| "#{w.kind}: #{w.message}" }  # lossy-drop: lyrics are dropped ...
 ```
 
 ### Validation

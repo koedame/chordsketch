@@ -37,7 +37,7 @@ disconnects. There is nothing to run by hand.
 |---|---|---|
 | `render_chordpro` | `source`, `format` (`text` \| `html`), `transpose` | The rendered chart, plus any renderer warnings |
 | `parse_chordpro` | `source` | JSON with `songs` (one syntax tree per song) and `errors` |
-| `validate_chordpro` | `source` | JSON with `errors` (line / column / message) and `warnings` |
+| `validate_chordpro` | `source` | JSON with `errors` (line / column / message) and `warnings` ([`kind`](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings) / message / line / column) |
 | `format_chordpro` | `source` | Normalised ChordPro source |
 | `chord_diagram_svg` | `chord`, `instrument` (`guitar` \| `ukulele` \| `charango` \| `piano`) | An SVG fragment |
 | `list_directives` | — | Every known directive with its aliases and allowed values |

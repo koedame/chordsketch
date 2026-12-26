@@ -92,7 +92,7 @@ They answer different questions and neither replaces the other.
 
 | | `validate(src)` | `chordsketch --warnings-json` |
 |---|---|---|
-| finds | syntax errors, with line and column | renderer and config warnings |
+| finds | syntax errors, with line and column | renderer and config warnings, each with a `kind` |
 | example | `unclosed chord: expected ]` | `{transpose} value "up2" cannot be parsed as i8` |
 | on a valid file | `[]` | nothing on stderr |
 

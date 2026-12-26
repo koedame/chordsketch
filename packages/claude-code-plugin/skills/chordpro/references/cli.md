@@ -20,7 +20,7 @@ chordsketch convert [--from FMT] [--to musicxml] [-o FILE] <FILES>...
 | `-D, --define <key=value>` | Set one config value. Highest precedence below the song's own `{+config.…}` directives. |
 | `--no-default-configs` | Ignore the system / user / project config files. `-c` and `-D` still apply. |
 | `--instrument <NAME>` | Set the instrument used to resolve selector suffixes such as `{textfont-piano: Courier}`. Same as `-D instrument.type=<NAME>`. |
-| `--warnings-json` | Emit warnings to stderr as one JSON object per line instead of `warning: …` text. |
+| `--warnings-json` | Emit warnings to stderr as one JSON object per line (`source`, `message`, `kind`, and `line` / `column` when known) instead of `warning: …` text. |
 | `--from <auto\|chordpro\|ireal>` | Force input detection instead of sniffing. |
 | `--completions <SHELL>` | Print a shell completion script (`bash`, `zsh`, `fish`, `elvish`, `powershell`). |
 | `-V, --version` / `-h, --help` | — |

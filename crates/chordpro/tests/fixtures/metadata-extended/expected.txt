@@ -49,6 +49,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -59,6 +65,12 @@ Song {
                 ),
                 kind: SortTitle,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -69,6 +81,12 @@ Song {
                 ),
                 kind: Artist,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -79,6 +97,12 @@ Song {
                 ),
                 kind: SortArtist,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 4,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -89,6 +113,12 @@ Song {
                 ),
                 kind: Arranger,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -99,6 +129,12 @@ Song {
                 ),
                 kind: Arranger,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 6,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -109,6 +145,12 @@ Song {
                 ),
                 kind: Copyright,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -119,6 +161,12 @@ Song {
                 ),
                 kind: Duration,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -129,6 +177,12 @@ Song {
                 ),
                 kind: Tag,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -139,6 +193,12 @@ Song {
                 ),
                 kind: Tag,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 10,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],
