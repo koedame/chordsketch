@@ -152,6 +152,32 @@ sections below describe where the output differs.
   not drawn. In the HTML run above, Perl failed on the corpus files that use
   these tools.
 
+## Font, size and colour directives
+
+| Directives | HTML and React | PDF | Text |
+|------------|----------------|-----|------|
+| `{textsize}` / `{textcolour}` and the same for `chord`, `tab`, `grid`, `chorus`, `label` and `title` | applied | applied | not applied |
+| `{textfont}` and the same for those elements | applied | not applied: the PDF is drawn in Helvetica and Courier | not applied |
+| `{header…}` and `{footer…}` | not applied: no running header or footer is drawn | not applied | not applied |
+| `{toc…}` | not applied | not applied: the table of contents of a multi-song PDF keeps its built-in style | not applied |
+
+How the applied ones combine:
+
+- A line inside a tab, grid or chorus section takes that section's style. Each
+  property the section does not set comes from `{text…}`. A tab or grid inside
+  a chorus takes its own style first, then the chorus style.
+- Comments take the style of the lines around them.
+- Chord names keep the `{chord…}` style. In a grid, `{gridcolour}` colours the
+  chords too.
+- `{title…}` directives count only before the first lyrics line.
+- A section heading takes the `{label…}` style in force where the section
+  starts.
+- Sizes are in points. In PDF a colour is `#rgb`, `#rrggbb` or one of `black`,
+  `white`, `gray`, `grey`, `silver`, `red`, `maroon`, `yellow`, `olive`,
+  `lime`, `green`, `aqua`, `cyan`, `teal`, `blue`, `navy`, `fuchsia`,
+  `magenta`, `purple`, `orange`, `brown` and `pink`. Any other value is drawn
+  black with a warning.
+
 ## Text Renderer Differences
 
 The ChordPro specification defines the `.cho` file format but does **not**
