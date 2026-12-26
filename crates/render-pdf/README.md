@@ -30,7 +30,8 @@ std::fs::write("output.pdf", &pdf_bytes).unwrap();
 - Chord diagram rendering
 - Multi-column layout
 - Image embedding
-- Font size and color configuration
+- Size and color directives (`{textsize}`, `{chordcolour}`, …). Font names are
+  not applied: the text is drawn in Helvetica and Courier
 
 ## Links
 
