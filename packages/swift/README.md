@@ -124,15 +124,15 @@ print(result.warnings)  // ["lossy-drop: lyrics are dropped", ...]
 
 | Function | Returns | Throws | Description |
 |----------|---------|--------|-------------|
-| `chordDiagramSvg(chord:instrument:)` | `String?` (SVG markup) | `ChordSketchError` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `nil` when the chord is not in the built-in voicing database; throws `.invalidConfig` on unknown instrument. |
+| `chordDiagramSvg(chord:instrument:)` | `String?` (SVG markup) | `ChordSketchError` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `nil` when the chord is not in the built-in voicing database; throws `.unknownInstrument` on unknown instrument. |
 | `chordDiagramSvgWithDefines(chord:instrument:defines:)` | `String?` | `ChordSketchError` | Like `chordDiagramSvg` but consults song-level `{define}` voicings first. `defines` is `[ChordDefine]`. |
-| `chordDiagramSvgWithOrientation(chord:instrument:orientation:)` | `String?` | `ChordSketchError` | Orientation-aware variant. `orientation` (`String?`) accepts `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention); `nil` or an unrecognised value falls back to vertical. Horizontal mode is reader-view only (high pitch on top). |
+| `chordDiagramSvgWithOrientation(chord:instrument:orientation:)` | `String?` | `ChordSketchError` | Orientation-aware variant. `orientation` (`String?`) accepts `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention); `nil` selects vertical; any other value throws `.invalidArgument`. Horizontal mode is reader-view only (high pitch on top). |
 | `chordDiagramSvgWithDefinesOrientation(chord:instrument:defines:orientation:)` | `String?` | `ChordSketchError` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
 | `chordPitches(chord:)` | `[UInt8]?` | — | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass dropped one octave below the root); `nil` when the chord is not parseable as a chord. |
-| `diagramPitches(chord:instrument:defines:)` | `[UInt8]?` | — | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chordPitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `defines` is the same `[ChordDefine]` list `chordDiagramSvgWithDefines` accepts (ignored for keyboard). Unlike the SVG functions, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` returns `nil` rather than throwing. Also `nil` when no diagram is available for the chord. |
+| `diagramPitches(chord:instrument:defines:)` | `[UInt8]?` | `ChordSketchError` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chordPitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `defines` is the same `[ChordDefine]` list `chordDiagramSvgWithDefines` accepts (ignored for keyboard). Unlike the SVG functions, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` throws `.unknownInstrument`. Returns `nil` when no diagram is available for the chord. |
 | `chordStaffNotes(chord:)` | `[StaffNote]?` | — | Constituent tones of a chord spelled for staff notation, ascending by pitch (a slash bass sorts first). Each tone is spelled diatonically from the chord's structure so it lands on its conventional staff line (e.g. `Ebm7` → E♭ G♭ B♭ D♭, not D♯ F♯ A♯ C♯). `nil` when the chord is not parseable as a chord. |
 | `keyScalePitches(key:)` | `[UInt8]?` | — | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight values; `nil` when the key is not parseable as a chord. |
-| `keyTonicTriad(key:)` | `[UInt8]?` | — | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; extensions on the spelling are ignored (a strict key grammar rejects them outright). Three values; `nil` when the key is not a well-formed key. |
+| `keyTonicTriad(key:)` | `[UInt8]?` | — | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three values; `nil` when the key is not a well-formed key. |
 
 `ChordDefine` exposes `name: String` and `raw: String` — a single
 `{define: <name> <raw>}` voicing entry, e.g.
@@ -174,22 +174,22 @@ let html = try parseAndRenderHtml(
 
 ## Error Handling
 
-Functions throw `ChordSketchError` on invalid configuration:
+Functions throw `ChordSketchError`; each case carries a `reason: String`. They match the error codes of the WebAssembly and Node.js bindings. The message is meant for people and may change between releases.
 
 ```swift
 do {
     let html = try parseAndRenderHtml(input: source, configJson: "{ bad json !!!", transpose: nil)
 } catch ChordSketchError.invalidConfig(let reason) {
     print("Bad config: \(reason)")
-} catch ChordSketchError.noSongsFound {
-    print("No songs in input")
 }
 ```
 
-`ChordSketchError` cases:
-- `.noSongsFound` — the input produced no parseable songs
-- `.invalidConfig(reason: String)` — invalid preset name or RRJSON
-- `.conversionFailed(reason: String)` — ChordPro ↔ iReal conversion rejected the input (#2067)
+| Case | When |
+|---|---|
+| `.invalidArgument` | An argument has a value the call does not accept, such as an unknown diagram orientation |
+| `.invalidConfig` | The config argument is neither a preset name nor valid RRJSON |
+| `.unknownInstrument` | A diagram function was given an unsupported instrument |
+| `.conversionFailed` | An iReal Pro function could not convert, parse, or render its input |
 
 Parse errors in the ChordPro input are **not** thrown — the renderer is lenient
 and produces a best-effort result. Call `validate` to surface diagnostics.

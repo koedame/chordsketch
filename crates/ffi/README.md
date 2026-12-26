@@ -57,7 +57,7 @@ surface for all language bindings).
 |-----------|------|-------------|
 | `input` | `str` | ChordPro source text |
 | `config_json` | `str \| None` | Preset name (`"guitar"`, `"ukulele"`) or inline RRJSON; `None` for defaults |
-| `transpose` | `int \| None` | Semitone offset; must fit in `i8` (`-128..=127`). Out-of-range values raise `ChordSketchError.InvalidConfig`. `None` defaults to 0. |
+| `transpose` | `int \| None` | Semitone offset; must fit in `i8` (`-128..=127`). The generated binding rejects other values with the language's own error (`ValueError` in Python) before the library is called. `None` defaults to 0. |
 
 ### Basic rendering
 
@@ -71,7 +71,7 @@ surface for all language bindings).
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `parse_and_render_html_body(input, config_json, transpose)` | `str` | Body-only `<div class="song">…</div>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `render_html_css` when the host supplies its own document envelope |
+| `parse_and_render_html_body(input, config_json, transpose)` | `str` | Body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `render_html_css` when the host supplies its own document envelope |
 | `render_html_css()` | `str` | Canonical chord-over-lyrics CSS that `parse_and_render_html` embeds inside `<style>` (byte-stable; safe to hash for cache-busting) |
 | `render_html_css_with_config_json(config_json)` | `str` | Variant of `render_html_css` that honours `settings.wraplines` from the supplied config (when `wraplines` is false, `.line` emits `flex-wrap: nowrap`) |
 
@@ -134,15 +134,15 @@ for e in errors:
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `chord_diagram_svg(chord, instrument)` | `str \| None` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `None` when the chord is not in the built-in voicing database; raises `ChordSketchError.InvalidConfig` on unknown instrument. |
+| `chord_diagram_svg(chord, instrument)` | `str \| None` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `None` when the chord is not in the built-in voicing database; raises `ChordSketchError.UnknownInstrument` on unknown instrument. |
 | `chord_diagram_svg_with_defines(chord, instrument, defines)` | `str \| None` | Same as `chord_diagram_svg` but consults song-level `{define}` voicings first. `defines` is a list of `(name, raw)` tuples. |
-| `chord_diagram_svg_with_orientation(chord, instrument, orientation=None)` | `str \| None` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Unrecognised strings fall back to vertical. |
+| `chord_diagram_svg_with_orientation(chord, instrument, orientation=None)` | `str \| None` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. |
 | `chord_diagram_svg_with_defines_orientation(chord, instrument, defines, orientation=None)` | `str \| None` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
 | `chord_pitches(chord)` | `list[int] \| None` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below); `None` when the chord is not parseable. |
-| `diagram_pitches(chord, instrument, defines)` | `list[int] \| None` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chord_pitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `ChordDefine` list `chord_diagram_svg_with_defines` consults. `None` when no diagram is available. |
+| `diagram_pitches(chord, instrument, defines)` | `list[int] \| None` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chord_pitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `ChordDefine` list `chord_diagram_svg_with_defines` consults. `None` when no diagram is available; raises `ChordSketchError.UnknownInstrument` on unknown instrument. |
 | `chord_staff_notes(chord)` | `list[StaffNote] \| None` | Constituent tones of a chord spelled for staff notation, ascending by pitch (a slash bass sorts first). Each tone is spelled diatonically from the chord's structure so it lands on its conventional staff line (e.g. `Ebm7` → E♭ G♭ B♭ D♭, not D♯ F♯ A♯ C♯). `None` when the chord is not parseable. |
 | `key_scale_pitches(key)` | `list[int] \| None` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight notes; `None` when the key is not parseable. |
-| `key_tonic_triad(key)` | `list[int] \| None` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; extensions on the spelling are ignored. Three notes; `None` when the key is not parseable. |
+| `key_tonic_triad(key)` | `list[int] \| None` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three notes; `None` when the key is not parseable. |
 
 `StaffNote` exposes `letter: str` (`"A"`–`"G"`), `accidental: int`
 (signed semitone offset from the letter, `-3..=3`), `octave: int`
@@ -175,19 +175,21 @@ html = chordsketch.parse_and_render_html(
 
 ## Error handling
 
-Functions raise `chordsketch.ChordSketchError` on invalid configuration:
+Functions raise a subclass of `chordsketch.ChordSketchError`. They match the error codes of the WebAssembly and Node.js bindings. The message is meant for people and may change between releases.
 
 ```python
 try:
     html = chordsketch.parse_and_render_html(source, "{ bad json !!!", None)
-except chordsketch.ChordSketchError as e:
-    print(e)
+except chordsketch.ChordSketchError.InvalidConfig as e:
+    print(e.reason)
 ```
 
-`ChordSketchError` has three variants:
-- `NoSongsFound` — the input produced no parseable songs (rare with lenient parsing)
-- `InvalidConfig(reason)` — the `config_json` argument is not a known preset and not valid RRJSON, or `transpose` is outside the `i8` range, or `chord_diagram_svg` was called with an unsupported instrument
-- `ConversionFailed(reason)` — a ChordPro ↔ iReal Pro conversion failed (`convert_chordpro_to_irealb`, `convert_irealb_to_chordpro_text`, `render_ireal_*`, `parse_irealb`, `serialize_irealb`)
+| Error | When |
+|---|---|
+| `InvalidArgument` | An argument has a value the call does not accept, such as an unknown diagram orientation |
+| `InvalidConfig` | The config argument is neither a preset name nor valid RRJSON |
+| `UnknownInstrument` | A diagram function was given an unsupported instrument |
+| `ConversionFailed` | An iReal Pro function could not convert, parse, or render its input |
 
 Parse errors in the ChordPro input are **not** raised — the renderer is lenient
 and produces a best-effort result. Call `validate()` to surface diagnostics.

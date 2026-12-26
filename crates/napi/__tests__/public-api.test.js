@@ -115,7 +115,7 @@ describe("NAPI public API surface", () => {
     // `chord_diagram_svg_inner_unknown_chord_returns_none` in
     // `crates/wasm/src/lib.rs`). Without defines, the bare
     // `chordDiagramSvg` lookup returns `null`. With a matching
-    // define, the wrapper must route through `validate_defines_pairs`
+    // define, the wrapper must route through `define_pairs`
     // → `lookup_diagram` and produce an SVG — proving the defines
     // path runs (not the built-in fallback). Sister-site to wasm's
     // `chord_diagram_svg_with_defines_empty_array_matches_bare`
@@ -129,9 +129,6 @@ describe("NAPI public API surface", () => {
   });
 
   test("chordDiagramSvgWithDefines throws on a malformed defines entry", () => {
-    // The wrapper maps the helper's `String` error into
-    // `Status::InvalidArg` — exercise that map_err to catch a future
-    // refactor that accidentally drops it.
     expect(() => m.chordDiagramSvgWithDefines("C", "guitar", [["bad"]])).toThrow(
       /defines\[0\].*length 2/,
     );
@@ -162,14 +159,10 @@ describe("NAPI public API surface", () => {
     expect(oriented).toBe(legacy);
   });
 
-  test("chordDiagramSvgWithOrientation unrecognised value falls back to vertical", () => {
-    // Lenient resolver contract: typo'd / unknown orientation strings
-    // silently degrade to the default. The user-visible warning lives
-    // at the config-parse layer (`{+config.diagrams.orientation: …}`),
-    // not here.
-    const oriented = m.chordDiagramSvgWithOrientation("Am", "guitar", "diagonal");
-    expect(typeof oriented).toBe("string");
-    expect(oriented).not.toContain("chord-diagram-horizontal");
+  test("chordDiagramSvgWithOrientation rejects an unrecognised value", () => {
+    expect(() => m.chordDiagramSvgWithOrientation("Am", "guitar", "diagonal")).toThrow(
+      expect.objectContaining({ code: "InvalidArgument" }),
+    );
   });
 
   test("chordDiagramSvgWithDefinesOrientation forwards both args at the 4-argument boundary", () => {
@@ -314,5 +307,37 @@ describe("NAPI public API surface", () => {
 
   test("renderIrealPdf throws on invalid URL", () => {
     expect(() => m.renderIrealPdf("not a url")).toThrow();
+  });
+
+  test.each(require("../../chordpro/tests/binding-error-cases.json"))(
+    "$name is rejected with code $code",
+    ({ call, args, code }) => {
+      expect(() => m[call](...args)).toThrow(expect.objectContaining({ code }));
+    },
+  );
+
+  test.each([NaN, Infinity, -Infinity])("a transpose of %s is rejected", (transpose) => {
+    expect(() => m.renderTextWithOptions(MINIMAL, { transpose })).toThrow(
+      expect.objectContaining({ code: "InvalidArgument" }),
+    );
+  });
+
+  test("undefined and null options or properties select the defaults", () => {
+    const plain = m.renderText(MINIMAL);
+    for (const options of [
+      undefined,
+      null,
+      {},
+      { transpose: undefined, config: undefined },
+      { transpose: null, config: null },
+    ]) {
+      expect(m.renderTextWithOptions(MINIMAL, options)).toBe(plain);
+    }
+  });
+
+  test("a null or undefined defines argument means no defines", () => {
+    const bare = m.chordDiagramSvg("C", "guitar");
+    expect(m.chordDiagramSvgWithDefines("C", "guitar", null)).toBe(bare);
+    expect(m.chordDiagramSvgWithDefines("C", "guitar", undefined)).toBe(bare);
   });
 });

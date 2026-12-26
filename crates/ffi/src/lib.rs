@@ -4,6 +4,7 @@
 //! Swift, Kotlin, and Ruby via [UniFFI](https://mozilla.github.io/uniffi-rs/).
 
 use chordsketch_chordpro::RenderResult;
+use chordsketch_chordpro::binding_error::{self, BindingError, ErrorCode};
 
 // WORKAROUND: `uniffi::include_scaffolding!` expands the UDL-derived metadata
 // buffer as a `const` rather than a `static`, which trips
@@ -22,49 +23,63 @@ mod uniffi_scaffolding {
 use uniffi_scaffolding::*;
 
 /// Errors returned by the FFI layer.
+///
+/// The variants are the error codes every ChordSketch binding reports (see
+/// [`chordsketch_chordpro::binding_error`]). `reason` is the same
+/// human-readable message the WebAssembly and Node.js bindings put on their
+/// `Error`; its wording may change between releases.
 #[derive(Debug, thiserror::Error)]
 pub enum ChordSketchError {
-    /// No songs found in the input.
-    #[error("no songs found in input")]
-    NoSongsFound,
-    /// Invalid configuration string.
-    #[error("invalid config: {reason}")]
+    /// An argument has a value the call does not accept.
+    #[error("{reason}")]
+    InvalidArgument {
+        /// Description of the rejected argument.
+        reason: String,
+    },
+    /// The configuration is neither a preset name nor valid RRJSON.
+    #[error("{reason}")]
     InvalidConfig {
         /// Human-readable description of why the config is invalid.
         reason: String,
     },
-    /// A ChordPro ↔ iReal Pro conversion failed (#2067).
-    #[error("conversion failed: {reason}")]
-    ConversionFailed {
-        /// Parser or converter diagnostic.
+    /// The instrument name is not supported.
+    #[error("{reason}")]
+    UnknownInstrument {
+        /// Description naming the rejected instrument.
         reason: String,
     },
+    /// The input could not be parsed, converted, or rendered to the target
+    /// format.
+    #[error("{reason}")]
+    ConversionFailed {
+        /// Parser, converter, or renderer diagnostic.
+        reason: String,
+    },
+}
+
+impl From<BindingError> for ChordSketchError {
+    fn from(error: BindingError) -> Self {
+        let reason = error.message;
+        match error.code {
+            ErrorCode::InvalidArgument => Self::InvalidArgument { reason },
+            ErrorCode::InvalidConfig => Self::InvalidConfig { reason },
+            ErrorCode::UnknownInstrument => Self::UnknownInstrument { reason },
+            ErrorCode::ConversionFailed => Self::ConversionFailed { reason },
+        }
+    }
 }
 
 /// Resolve a [`chordsketch_chordpro::config::Config`] from an optional JSON/preset string.
 fn resolve_config(
     config_json: Option<String>,
 ) -> Result<chordsketch_chordpro::config::Config, ChordSketchError> {
-    chordsketch_chordpro::config::Config::preset_or_inline(config_json.as_deref())
-        .map_err(|reason| ChordSketchError::InvalidConfig { reason })
+    Ok(binding_error::resolve_config(config_json.as_deref())?)
 }
 
-/// Parse input into songs.
-///
-/// `parse_multi_lenient` always returns at least one `ParseResult`
-/// (`split_at_new_song` unconditionally pushes the trailing segment, even
-/// for empty input — see the `chordsketch-chordpro` parser), so the resulting
-/// `Vec<Song>` is never empty. The previous `is_empty()` guard was dead
-/// code. See #1083.
-///
-/// The function still returns `Result` (and the [`ChordSketchError::NoSongsFound`]
-/// variant is still part of the FFI surface) for binding ABI stability —
-/// removing the variant would be a breaking change for Python / Swift /
-/// Kotlin / Ruby consumers. The variant is retained as defensive
-/// future-proofing in case the lenient parser ever changes its
-/// always-returns-one-segment behavior.
-fn parse_songs(input: &str) -> Result<Vec<chordsketch_chordpro::ast::Song>, ChordSketchError> {
-    Ok(chordsketch_chordpro::parse_multi_lenient(input).into_songs())
+/// Parse input into songs. The lenient parser accepts any input and always
+/// yields at least one song.
+fn parse_songs(input: &str) -> Vec<chordsketch_chordpro::ast::Song> {
+    chordsketch_chordpro::parse_multi_lenient(input).into_songs()
 }
 
 /// Forward each warning in a [`RenderResult`] to `eprintln!` and unwrap the output.
@@ -101,7 +116,7 @@ pub fn parse_and_render_text(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     Ok(flush_warnings(
         chordsketch_render_text::render_songs_with_warnings(
             &songs,
@@ -128,7 +143,7 @@ pub fn parse_and_render_html(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     Ok(flush_warnings(
         chordsketch_render_html::render_songs_with_warnings(
             &songs,
@@ -155,7 +170,7 @@ pub fn parse_and_render_pdf(
     transpose: Option<i8>,
 ) -> Result<Vec<u8>, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     Ok(flush_warnings(
         chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose.unwrap_or(0), &config),
     ))
@@ -199,7 +214,7 @@ pub fn parse_and_render_text_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     let result = chordsketch_render_text::render_songs_with_warnings(
         &songs,
         transpose.unwrap_or(0),
@@ -222,7 +237,7 @@ pub fn parse_and_render_html_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     let result = chordsketch_render_html::render_songs_with_warnings(
         &songs,
         transpose.unwrap_or(0),
@@ -245,7 +260,7 @@ pub fn parse_and_render_pdf_with_warnings(
     transpose: Option<i8>,
 ) -> Result<PdfRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     let result =
         chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose.unwrap_or(0), &config);
     Ok(PdfRenderWithWarnings {
@@ -257,7 +272,7 @@ pub fn parse_and_render_pdf_with_warnings(
 /// Parse ChordPro input and render as a body-only HTML fragment.
 ///
 /// Unlike [`parse_and_render_html`], the returned string is just the
-/// `<div class="song">...</div>` markup — no `<!DOCTYPE>`, `<html>`,
+/// `<article class="song">...</article>` markup — no `<!DOCTYPE>`, `<html>`,
 /// `<head>`, `<title>`, or embedded `<style>` block. Use this from
 /// hosts that supply their own document envelope so the rendered
 /// chord-over-lyrics layout does not depend on HTML5's nested-document
@@ -282,7 +297,7 @@ pub fn parse_and_render_html_body(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     Ok(flush_warnings(
         chordsketch_render_html::render_songs_body_with_warnings(
             &songs,
@@ -309,7 +324,7 @@ pub fn parse_and_render_html_body_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input)?;
+    let songs = parse_songs(&input);
     let result = chordsketch_render_html::render_songs_body_with_warnings(
         &songs,
         transpose.unwrap_or(0),
@@ -423,18 +438,25 @@ pub fn chord_pitches(chord: String) -> Option<Vec<u8>> {
 /// The accepted instrument set is the core's
 /// [`chordsketch_chordpro::diagram_instrument`] set, shared with
 /// [`chord_diagram_svg_with_defines_orientation`], so the audio surface never
-/// sounds an instrument that has no drawable diagram on the same binding; any
-/// other instrument returns `None`. Also `None` when no diagram is available
-/// for the chord.
-#[must_use]
+/// sounds an instrument that has no drawable diagram on the same binding.
+/// Returns `Ok(None)` when no diagram is available for the chord.
+///
+/// # Errors
+///
+/// Returns [`ChordSketchError::UnknownInstrument`] when `instrument` is not
+/// one of the supported values.
+#[must_use = "callers must handle the unknown-instrument error"]
 pub fn diagram_pitches(
     chord: String,
     instrument: String,
     defines: Vec<ChordDefine>,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ChordSketchError> {
     let defines_pairs: Vec<(String, String)> =
         defines.into_iter().map(|d| (d.name, d.raw)).collect();
-    chordsketch_chordpro::diagram_instrument::pitches(&chord, &instrument, &defines_pairs)
+    Ok(
+        chordsketch_chordpro::diagram_instrument::pitches(&chord, &instrument, &defines_pairs)
+            .map_err(BindingError::from)?,
+    )
 }
 
 /// One staff-placed chord tone returned by [`chord_staff_notes`].
@@ -522,12 +544,12 @@ pub fn key_tonic_triad(key: String) -> Option<Vec<u8>> {
 ///
 /// Returns `Ok(Some(svg))` for known `(chord, instrument)`
 /// pairs, `Ok(None)` when the database has no entry, and
-/// `Err(ChordSketchError::InvalidConfig)` when the instrument
+/// `Err(ChordSketchError::UnknownInstrument)` when the instrument
 /// is not supported.
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::InvalidConfig`] when
+/// Returns [`ChordSketchError::UnknownInstrument`] when
 /// `instrument` is not one of the supported values.
 #[must_use = "callers must handle the unknown-instrument error"]
 pub fn chord_diagram_svg(
@@ -555,7 +577,7 @@ pub fn chord_diagram_svg(
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::InvalidConfig`] when
+/// Returns [`ChordSketchError::UnknownInstrument`] when
 /// `instrument` is not one of the supported values.
 #[must_use = "callers must handle the unknown-instrument error"]
 pub fn chord_diagram_svg_with_defines(
@@ -571,12 +593,12 @@ pub fn chord_diagram_svg_with_defines(
 ///
 /// `orientation` accepts `"vertical"` (default) or `"horizontal"`
 /// (case-insensitive). Horizontal mode is reader-view only
-/// (high pitch on top). `None` and unrecognised strings fall back to the default,
-/// matching [`chordsketch_chordpro::internal::chord_diagram::resolve_orientation`].
+/// (high pitch on top). `None` selects the default.
 ///
 /// # Errors
 ///
-/// Same as [`chord_diagram_svg`].
+/// Returns [`ChordSketchError::InvalidArgument`] for any other orientation
+/// string, and otherwise the same errors as [`chord_diagram_svg`].
 #[must_use = "callers must handle the unknown-instrument error"]
 pub fn chord_diagram_svg_with_orientation(
     chord: String,
@@ -593,7 +615,9 @@ pub fn chord_diagram_svg_with_orientation(
 ///
 /// # Errors
 ///
-/// Same as [`chord_diagram_svg_with_defines`].
+/// Returns [`ChordSketchError::InvalidArgument`] for an unrecognised
+/// `orientation`, and otherwise the same errors as
+/// [`chord_diagram_svg_with_defines`].
 #[must_use = "callers must handle the unknown-instrument error"]
 pub fn chord_diagram_svg_with_defines_orientation(
     chord: String,
@@ -605,16 +629,15 @@ pub fn chord_diagram_svg_with_defines_orientation(
 
     let defines_pairs: Vec<(String, String)> =
         defines.into_iter().map(|d| (d.name, d.raw)).collect();
-    chordsketch_chordpro::diagram_instrument::render_svg(
+    let orientation = binding_error::check_orientation(orientation.as_deref())?;
+    Ok(chordsketch_chordpro::diagram_instrument::render_svg(
         &chord,
         &instrument,
         &defines_pairs,
-        orientation.as_deref(),
+        orientation,
         DiagramSize::Regular,
     )
-    .map_err(|e| ChordSketchError::InvalidConfig {
-        reason: e.to_string(),
-    })
+    .map_err(BindingError::from)?)
 }
 
 /// A single `{define: <name> <raw>}` voicing entry — the
@@ -684,12 +707,11 @@ pub fn convert_chordpro_to_irealb(
 fn conversion_result(
     result: Result<chordsketch_convert::strings::ConvertedText, String>,
 ) -> Result<ConversionWithWarnings, ChordSketchError> {
-    result
-        .map(|c| ConversionWithWarnings {
-            output: c.output,
-            warnings: c.warnings,
-        })
-        .map_err(|reason| ChordSketchError::ConversionFailed { reason })
+    let converted = result.map_err(BindingError::conversion_failed)?;
+    Ok(ConversionWithWarnings {
+        output: converted.output,
+        warnings: converted.warnings,
+    })
 }
 
 /// Convert an `irealb://` URL into rendered ChordPro text
@@ -734,10 +756,7 @@ pub fn convert_irealb_to_chordpro_text(
 /// [`chordsketch_ireal::IrealSong`].
 #[must_use = "callers must handle conversion errors"]
 pub fn render_ireal_svg(input: String) -> Result<String, ChordSketchError> {
-    let ireal =
-        chordsketch_ireal::parse(&input).map_err(|e| ChordSketchError::ConversionFailed {
-            reason: e.to_string(),
-        })?;
+    let ireal = chordsketch_ireal::parse(&input).map_err(BindingError::conversion_failed)?;
     Ok(chordsketch_render_ireal::render_svg(
         &ireal,
         &chordsketch_render_ireal::RenderOptions::default(),
@@ -760,10 +779,7 @@ pub fn render_ireal_svg(input: String) -> Result<String, ChordSketchError> {
 #[must_use = "callers must handle parse errors"]
 pub fn parse_irealb(input: String) -> Result<String, ChordSketchError> {
     use chordsketch_ireal::json::ToJson;
-    let song =
-        chordsketch_ireal::parse(&input).map_err(|e| ChordSketchError::ConversionFailed {
-            reason: e.to_string(),
-        })?;
+    let song = chordsketch_ireal::parse(&input).map_err(BindingError::conversion_failed)?;
     Ok(song.to_json_string())
 }
 
@@ -782,11 +798,8 @@ pub fn parse_irealb(input: String) -> Result<String, ChordSketchError> {
 #[must_use = "callers must handle serialization errors"]
 pub fn serialize_irealb(input: String) -> Result<String, ChordSketchError> {
     use chordsketch_ireal::json::FromJson;
-    let song = chordsketch_ireal::IrealSong::from_json_str(&input).map_err(|e| {
-        ChordSketchError::ConversionFailed {
-            reason: format!("invalid AST JSON: {e}"),
-        }
-    })?;
+    let song = chordsketch_ireal::IrealSong::from_json_str(&input)
+        .map_err(BindingError::invalid_ast_json)?;
     Ok(chordsketch_ireal::irealb_serialize(&song))
 }
 
@@ -805,17 +818,12 @@ pub fn serialize_irealb(input: String) -> Result<String, ChordSketchError> {
 /// rasteriser fails.
 #[must_use = "callers must handle render errors"]
 pub fn render_ireal_png(input: String) -> Result<Vec<u8>, ChordSketchError> {
-    let ireal =
-        chordsketch_ireal::parse(&input).map_err(|e| ChordSketchError::ConversionFailed {
-            reason: e.to_string(),
-        })?;
-    chordsketch_render_ireal::png::render_png(
+    let ireal = chordsketch_ireal::parse(&input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_render_ireal::png::render_png(
         &ireal,
         &chordsketch_render_ireal::png::PngOptions::default(),
     )
-    .map_err(|e| ChordSketchError::ConversionFailed {
-        reason: format!("PNG render failed: {e}"),
-    })
+    .map_err(|e| BindingError::render_failed("PNG", e))?)
 }
 
 /// Render an `irealb://` URL as a single-page A4 PDF document
@@ -832,17 +840,12 @@ pub fn render_ireal_png(input: String) -> Result<Vec<u8>, ChordSketchError> {
 /// converter fails.
 #[must_use = "callers must handle render errors"]
 pub fn render_ireal_pdf(input: String) -> Result<Vec<u8>, ChordSketchError> {
-    let ireal =
-        chordsketch_ireal::parse(&input).map_err(|e| ChordSketchError::ConversionFailed {
-            reason: e.to_string(),
-        })?;
-    chordsketch_render_ireal::pdf::render_pdf(
+    let ireal = chordsketch_ireal::parse(&input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_render_ireal::pdf::render_pdf(
         &ireal,
         &chordsketch_render_ireal::pdf::PdfOptions::default(),
     )
-    .map_err(|e| ChordSketchError::ConversionFailed {
-        reason: format!("PDF render failed: {e}"),
-    })
+    .map_err(|e| BindingError::render_failed("PDF", e))?)
 }
 
 #[cfg(test)]
@@ -973,10 +976,10 @@ mod tests {
         let err = chord_diagram_svg("C".to_string(), "theremin".to_string())
             .expect_err("unsupported instrument should reject");
         match err {
-            ChordSketchError::InvalidConfig { reason } => {
+            ChordSketchError::UnknownInstrument { reason } => {
                 assert!(reason.contains("theremin"), "unexpected reason: {reason}");
             }
-            _ => panic!("expected InvalidConfig, got: {err:?}"),
+            _ => panic!("expected UnknownInstrument, got: {err:?}"),
         }
     }
 
@@ -1020,17 +1023,16 @@ mod tests {
     }
 
     #[test]
-    fn chord_diagram_svg_with_orientation_unknown_orientation_falls_back() {
-        // Unrecognised strings degrade to vertical, matching the lenient
-        // resolve_orientation contract.
-        let oriented = chord_diagram_svg_with_orientation(
+    fn chord_diagram_svg_with_orientation_unknown_orientation_errors() {
+        let result = chord_diagram_svg_with_orientation(
             "Am".to_string(),
             "guitar".to_string(),
             Some("nonsense".to_string()),
-        )
-        .unwrap()
-        .unwrap();
-        assert!(!oriented.contains("chord-diagram-horizontal"));
+        );
+        assert!(
+            matches!(result, Err(ChordSketchError::InvalidArgument { .. })),
+            "expected InvalidArgument; got {result:?}"
+        );
     }
 
     #[test]
@@ -1425,11 +1427,11 @@ mod tests {
     fn test_diagram_pitches_sounds_the_drawn_shape() {
         // Guitar open C (x32010): the per-string voicing, not the block voicing.
         assert_eq!(
-            diagram_pitches("C".to_string(), "guitar".to_string(), Vec::new()),
+            diagram_pitches("C".to_string(), "guitar".to_string(), Vec::new()).unwrap(),
             Some(vec![48, 52, 55, 60, 64]),
         );
         assert_eq!(
-            diagram_pitches("C".to_string(), "piano".to_string(), Vec::new()),
+            diagram_pitches("C".to_string(), "piano".to_string(), Vec::new()).unwrap(),
             Some(vec![60, 64, 67]),
         );
         // A song {define} is honoured.
@@ -1438,7 +1440,7 @@ mod tests {
             raw: "base-fret 1 frets 0 3 2 0 1 0".to_string(),
         }];
         assert_eq!(
-            diagram_pitches("C".to_string(), "guitar".to_string(), defines),
+            diagram_pitches("C".to_string(), "guitar".to_string(), defines).unwrap(),
             Some(vec![40, 48, 52, 55, 60, 64]),
         );
         assert_eq!(
@@ -1446,15 +1448,21 @@ mod tests {
                 "XYZ-not-a-chord".to_string(),
                 "guitar".to_string(),
                 Vec::new()
-            ),
+            )
+            .unwrap(),
             None,
         );
         // The audio surface accepts exactly the instruments the SVG surface
-        // draws: a charango chord sounds, a typo yields no pitches.
-        assert!(diagram_pitches("C".to_string(), "charango".to_string(), Vec::new()).is_some());
-        assert_eq!(
-            diagram_pitches("C".to_string(), "theremin".to_string(), Vec::new()),
-            None,
+        // draws: a charango chord sounds, a typo is rejected.
+        assert!(
+            diagram_pitches("C".to_string(), "charango".to_string(), Vec::new())
+                .unwrap()
+                .is_some()
+        );
+        let result = diagram_pitches("C".to_string(), "theremin".to_string(), Vec::new());
+        assert!(
+            matches!(result, Err(ChordSketchError::UnknownInstrument { .. })),
+            "expected UnknownInstrument; got {result:?}"
         );
     }
 
@@ -1503,5 +1511,58 @@ mod tests {
         // (issue #2665) rejects an extension on a key rather than reducing it.
         assert_eq!(key_tonic_triad("Cmaj7".to_string()), None);
         assert_eq!(key_tonic_triad(String::new()), None);
+    }
+
+    // ---- The error contract shared with the other bindings ----
+
+    /// Make the FFI call a row of the shared table describes, keeping only
+    /// its error.
+    fn call_shared_case(call: &str, args: &[serde_json::Value]) -> Option<ChordSketchError> {
+        let text = |i: usize| args[i].as_str().expect("string argument").to_string();
+        let config = |i: usize| args[i]["config"].as_str().map(str::to_string);
+        match call {
+            "renderTextWithOptions" => parse_and_render_text(text(0), config(1), None).err(),
+            "renderHtmlCssWithOptions" => render_html_css_with_config_json(config(0)).err(),
+            "chordDiagramSvg" => chord_diagram_svg(text(0), text(1)).err(),
+            "diagramPitches" => diagram_pitches(text(0), text(1), Vec::new()).err(),
+            "chordDiagramSvgWithOrientation" => {
+                chord_diagram_svg_with_orientation(text(0), text(1), Some(text(2))).err()
+            }
+            "convertIrealbToChordproText" => convert_irealb_to_chordpro_text(text(0)).err(),
+            "renderIrealSvg" => render_ireal_svg(text(0)).err(),
+            "parseIrealb" => parse_irealb(text(0)).err(),
+            "serializeIrealb" => serialize_irealb(text(0)).err(),
+            other => panic!("no FFI call for {other}"),
+        }
+    }
+
+    #[test]
+    fn shared_error_cases_return_the_expected_variant() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../chordpro/tests/binding-error-cases.json"
+        ))
+        .expect("the shared table is JSON");
+        let mut checked = 0;
+        for case in &cases {
+            // Rows marked `"ffi": false` pass values that the typed UniFFI
+            // signatures cannot express.
+            if case["ffi"].as_bool() == Some(false) {
+                continue;
+            }
+            let name = &case["name"];
+            let call = case["call"].as_str().expect("call");
+            let args = case["args"].as_array().expect("args");
+            let error = call_shared_case(call, args)
+                .unwrap_or_else(|| panic!("{name}: the call succeeded"));
+            let variant = match error {
+                ChordSketchError::InvalidArgument { .. } => "InvalidArgument",
+                ChordSketchError::InvalidConfig { .. } => "InvalidConfig",
+                ChordSketchError::UnknownInstrument { .. } => "UnknownInstrument",
+                ChordSketchError::ConversionFailed { .. } => "ConversionFailed",
+            };
+            assert_eq!(Some(variant), case["code"].as_str(), "{name}: {error}");
+            checked += 1;
+        }
+        assert!(checked > 0, "the shared table has no rows for this binding");
     }
 }
