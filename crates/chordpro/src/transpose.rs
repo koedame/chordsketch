@@ -9,6 +9,8 @@
 
 use crate::ast::{Chord, ChordDefinition, Directive, DirectiveKind, Line, LyricsSegment, Song};
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::formatting::BodySection;
+use crate::grid::transpose_grid_row;
 
 /// The chromatic scale using sharps for enharmonic equivalents.
 const SHARP_NAMES: [(Note, Option<Accidental>); 12] = [
@@ -317,19 +319,30 @@ pub fn transpose(song: &Song, semitones: i8) -> Song {
     // landed in Eb. Falls back to per-chord style preservation
     // when the song has no parseable `{key}`.
     let prefer_flat = transposed_key_prefers_flat(&song.metadata, semitones);
+    let mut section = BodySection::default();
     let new_lines = song
         .lines
         .iter()
         .map(|line| match line {
+            Line::Lyrics(lyrics_line) if section.is_grid() => {
+                let mut row = lyrics_line.clone();
+                for segment in &mut row.segments {
+                    segment.text = transpose_grid_row(&segment.text, semitones, prefer_flat);
+                }
+                Line::Lyrics(row)
+            }
             Line::Lyrics(lyrics_line) => Line::Lyrics(transpose_lyrics_with_style(
                 lyrics_line,
                 semitones,
                 prefer_flat,
             )),
-            Line::Directive(directive) => Line::Directive(
-                transpose_transposable_define_with_style(directive, semitones, prefer_flat)
-                    .unwrap_or_else(|| directive.clone()),
-            ),
+            Line::Directive(directive) => {
+                section.apply(&directive.kind);
+                Line::Directive(
+                    transpose_transposable_define_with_style(directive, semitones, prefer_flat)
+                        .unwrap_or_else(|| directive.clone()),
+                )
+            }
             other => other.clone(),
         })
         .collect();

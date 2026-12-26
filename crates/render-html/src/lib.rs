@@ -30,7 +30,9 @@ mod svg_sanitize;
 
 use svg_sanitize::sanitize_svg_content;
 
-use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::ast::{
+    Chord, CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song,
+};
 use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::{Config, Delegate};
 use chordsketch_chordpro::inline_markup::{SpanAttributes, TextSpan};
@@ -41,8 +43,9 @@ use chordsketch_chordpro::internal::escape::escape_xml as escape;
 use chordsketch_chordpro::internal::formatting::{
     BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
+use chordsketch_chordpro::internal::grid::transpose_grid_row;
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, SongTranspose, displayed_chord_names, replay_chorus_body,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
@@ -373,7 +376,10 @@ fn render_song_body_into(
                     buf.push('\n');
                 } else if in_grid {
                     chorus.record(line);
-                    render_grid_line(&lyrics_line.text(), &fmt_state, section, html);
+                    let offset = transpose.offset();
+                    let prefer_flat = transposed_key_prefers_flat(&song.metadata, offset);
+                    let row = transpose_grid_row(&lyrics_line.text(), offset, prefer_flat);
+                    render_grid_line(&row, &fmt_state, section, html);
                 } else {
                     chorus.record(line);
                     let transpose_offset = transpose.offset();
@@ -574,7 +580,7 @@ fn render_song_body_into(
                             let prefer_flat =
                                 transposed_key_prefers_flat(&song.metadata, transpose_offset);
                             render_chorus_recall(
-                                &directive.value,
+                                &directive.label_value(),
                                 &ChorusRecallCtx {
                                     chorus_body: chorus.body(),
                                     transpose_offset,
@@ -630,7 +636,7 @@ fn render_song_body_into(
                     DirectiveKind::StartOfAbc => {
                         if abc2svg_enabled {
                             abc_buf = Some(String::new());
-                            abc_label = directive.value.clone();
+                            abc_label = directive.label_value();
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -658,7 +664,7 @@ fn render_song_body_into(
                     DirectiveKind::StartOfLy => {
                         if lilypond_enabled {
                             ly_buf = Some(String::new());
-                            ly_label = directive.value.clone();
+                            ly_label = directive.label_value();
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -686,7 +692,7 @@ fn render_song_body_into(
                     DirectiveKind::StartOfMusicxml => {
                         if musescore_enabled {
                             musicxml_buf = Some(String::new());
-                            musicxml_label = directive.value.clone();
+                            musicxml_label = directive.label_value();
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -794,8 +800,7 @@ fn render_song_body_into(
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
-        let chord_names: Vec<String> = song
-            .used_chord_names()
+        let chord_names: Vec<String> = displayed_chord_names(song, cli_transpose)
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
@@ -1476,18 +1481,11 @@ fn render_lyrics(
         html.push_str("<span class=\"chord-block\">");
 
         if let Some(chord) = &segment.chord {
-            let raw_display = if transpose_offset != 0 {
-                let transposed = transpose_chord_with_style(chord, transpose_offset, prefer_flat);
-                transposed.display_name().to_string()
+            let display_name = if transpose_offset != 0 {
+                transpose_chord_with_style(chord, transpose_offset, prefer_flat).typeset_name()
             } else {
-                chord.display_name().to_string()
+                chord.typeset_name()
             };
-            // Typeset `Bb` as `B♭` and `F#` as `F♯` — matches the
-            // React JSX walker's `unicodeAccidentals` so the same
-            // chord renders identically in the static HTML and the
-            // live React preview. Sister-site to
-            // `packages/react/src/chordpro-jsx.tsx`.
-            let display_name = unicode_accidentals(&raw_display);
             let _ = write!(
                 html,
                 "<span class=\"chord\"{chord_attr}>{}</span>",
@@ -2059,7 +2057,6 @@ fn render_grid_line(
     use chordsketch_chordpro::internal::grid::{
         GridBarline, GridRowKind, GridToken, classify_grid_row,
     };
-    use chordsketch_chordpro::internal::typography::unicode_accidentals;
 
     let row = classify_grid_row(raw);
     let row_class = if matches!(row.kind, GridRowKind::Strum) {
@@ -2183,7 +2180,7 @@ fn render_grid_line(
                                     let _ = write!(
                                         html,
                                         "<span class=\"grid-beat\"><span class=\"grid-chord\"{chord_attr}>{}</span></span>",
-                                        escape(&unicode_accidentals(&names[0]))
+                                        escape(&Chord::new(&names[0]).typeset_name())
                                     );
                                 } else {
                                     html.push_str("<span class=\"grid-beat grid-beat--multi\">");
@@ -2196,7 +2193,7 @@ fn render_grid_line(
                                         let _ = write!(
                                             html,
                                             "<span class=\"grid-chord\"{chord_attr}>{}</span>",
-                                            escape(&unicode_accidentals(name))
+                                            escape(&Chord::new(name).typeset_name())
                                         );
                                     }
                                     html.push_str("</span>");
@@ -2437,6 +2434,11 @@ struct HtmlReplay<'a> {
 
 impl ChorusReplay for HtmlReplay<'_> {
     fn lyrics(&mut self, line: &LyricsLine) {
+        if self.section.is_grid() {
+            let row = transpose_grid_row(&line.text(), self.transpose_offset, self.prefer_flat);
+            render_grid_line(&row, &self.fmt_state, self.section, self.html);
+            return;
+        }
         render_lyrics(
             line,
             self.transpose_offset,

@@ -25,8 +25,10 @@ use chordsketch_chordpro::internal::chord_diagram::{
 use chordsketch_chordpro::internal::formatting::{
     BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
+use chordsketch_chordpro::internal::grid::display_grid_row;
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, displayed_chord_names,
+    replay_chorus_body,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
@@ -655,8 +657,25 @@ fn text_width_bold(s: &str, font_size: f32, bold: bool) -> f32 {
 
 #[must_use]
 fn text_width_in(s: &str, font_size: f32, font: Font) -> f32 {
+    if matches!(font, Font::Courier) {
+        return s.chars().count() as f32 * COURIER_ADVANCE * font_size;
+    }
     text_width_bold(s, font_size, font.is_bold())
 }
+
+fn cid_run_width(cid_font: CidFont, text: &str, font: Font, font_size: f32) -> f32 {
+    let accidentals = matches!(
+        cid_font,
+        CidFont::AccidentalsRegular | CidFont::AccidentalsBold
+    );
+    if accidentals && matches!(font, Font::Courier) {
+        text_width_in(text, font_size, font)
+    } else {
+        cid_text_width(cid_font, text, font_size)
+    }
+}
+
+const COURIER_ADVANCE: f32 = 0.6;
 
 #[must_use]
 fn text_width(s: &str, font_size: f32) -> f32 {
@@ -1192,7 +1211,7 @@ fn render_song_into_doc(
                             let prefer_flat =
                                 transposed_key_prefers_flat(&song.metadata, transpose_offset);
                             render_chorus_recall(
-                                &d.value,
+                                &d.label_value(),
                                 &ChorusRecallCtx {
                                     chorus_body: chorus.body(),
                                     transpose_offset,
@@ -1304,8 +1323,7 @@ fn render_song_into_doc(
     // Auto-inject diagram block when {diagrams} (or {diagrams: piano/guitar/ukulele/charango}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         // Skip chords rendered inline via {define} while show_diagrams was true.
-        let chord_names: Vec<String> = song
-            .used_chord_names()
+        let chord_names: Vec<String> = displayed_chord_names(song, cli_transpose)
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
@@ -1377,7 +1395,10 @@ fn render_lyrics(
     if !lyrics.has_chords() {
         doc.start_line(lyrics_size, LYRICS_SIZE, lyrics_size + LINE_GAP);
         doc.in_colour(body.colour, |doc| {
-            if has_markup {
+            if section.is_grid() {
+                let row = display_grid_row(&lyrics.text(), transpose_offset, prefer_flat);
+                doc.text(&row, body_font, lyrics_size);
+            } else if has_markup {
                 render_lyrics_spans(lyrics, lyrics_size, doc);
             } else {
                 doc.text(&lyrics.text(), body_font, lyrics_size);
@@ -1399,11 +1420,9 @@ fn render_lyrics(
         // rendering and width measurement to avoid duplicate transposition.
         let chord_display: Option<String> = seg.chord.as_ref().map(|c| {
             if transpose_offset != 0 {
-                unicode_accidentals(
-                    transpose_chord_with_style(c, transpose_offset, prefer_flat).display_name(),
-                )
+                transpose_chord_with_style(c, transpose_offset, prefer_flat).typeset_name()
             } else {
-                unicode_accidentals(c.display_name())
+                c.typeset_name()
             }
         });
         if let Some(ref name) = chord_display {
@@ -3504,7 +3523,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
+                cur_x += cid_run_width(cid_font, seg, font, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3568,7 +3587,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
+                cur_x += cid_run_width(cid_font, seg, font, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3634,7 +3653,7 @@ impl PdfDocument {
                 ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
+                cur_x += cid_run_width(cid_font, seg, font, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));

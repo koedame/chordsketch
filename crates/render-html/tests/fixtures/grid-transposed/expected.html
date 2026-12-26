@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid Transposed</title>
+<style>
+body { font-family: "Noto Sans JP", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 1rem; line-height: 1.6875; color: #0A0A0B; max-width: 720px; margin: 2em auto; padding: 0 1em; }
+h1 { font-family: "Noto Sans JP", system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 1.875rem; letter-spacing: -0.02em; color: #0A0A0B; margin-bottom: 0.2em; }
+h2 { font-family: "Noto Sans JP", system-ui, -apple-system, sans-serif; font-weight: 400; font-size: 1rem; color: #67646D; margin-top: 0; }
+.meta { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.8125rem; color: #67646D; margin: 0 0 0.4em; font-feature-settings: "tnum" 1; }
+.song-header > .meta:last-of-type { margin-bottom: 1.5em; }
+.meta--attribution { font-family: "Inter", system-ui, sans-serif; font-size: 1rem; color: #4A4750; margin: 0.1em 0; }
+.meta--attribution-secondary { font-size: 0.8125rem; color: #67646D; margin-bottom: 0.8em; }
+.meta__label { color: #67646D; font-weight: 400; }
+.meta--params { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.2em 0 0.8em; }
+.meta__chip { display: inline-block; padding: 0.15em 0.6em; border: 1px solid #D4D1D6; border-radius: 4px; background-color: #FAFAFA; color: #2A262E; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.8125rem; font-weight: 500; line-height: 1.4; font-feature-settings: "tnum" 1; }
+.meta--supplementary { font-size: 0.75rem; color: #67646D; margin-bottom: 0.4em; }
+.meta-inline { display: inline-flex; align-items: center; gap: 0.25rem; margin: 0.15em 0.3em 0.15em 0; padding: 0 0.5rem; box-sizing: border-box; min-height: 1.6rem; border-radius: 2px; background-color: #F6F4F7; border: 1px solid #E8E6EA; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.75rem; color: #44424A; line-height: 1.2; letter-spacing: 0.02em; font-feature-settings: "tnum" 1; vertical-align: middle; }
+.meta-inline__label { color: #67646D; font-weight: 500; }
+.meta-inline__value { color: #0A0A0B; font-weight: 600; }
+.meta-inline__marking { color: #67646D; font-weight: 400; font-style: italic; }
+.meta-inline .music-glyph { display: inline-flex; align-items: center; flex-shrink: 0; color: #0A0A0B; height: 1.1em; }
+.meta-inline svg.music-glyph { height: 1.1em; width: auto; display: block; }
+.meta-inline span.music-glyph--time { font-size: 0.85em; }
+.music-glyph { display: inline-block; flex-shrink: 0; vertical-align: middle; color: #1A1718; }
+.music-glyph--time { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; font-family: "Source Serif Pro", serif; font-weight: 700; font-size: 1.1em; letter-spacing: 0; }
+.music-glyph--time__num, .music-glyph--time__den { display: block; line-height: 0.9; font-feature-settings: "tnum" 1; }
+.music-glyph--time__bar { display: block; width: 0.9em; height: 1.5px; margin: 0.05em 0; background-color: currentColor; border-radius: 1px; flex-shrink: 0; }
+.music-glyph--metronome__pendulum { transform-origin: 9px 19px; animation: cs-metronome-swing var(--cs-metronome-period, 1s) cubic-bezier(0.55, 0, 0.45, 1) infinite alternate; }
+@keyframes cs-metronome-swing { from { transform: rotate(-28deg); } to { transform: rotate(28deg); } }
+.music-glyph--metronome__beat { animation: cs-metronome-beat var(--cs-metronome-period, 1s) step-end infinite; animation-delay: calc(var(--cs-metronome-period, 1s) * -0.5); }
+@keyframes cs-metronome-beat { 0% { opacity: 1; } 12% { opacity: 0; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .music-glyph--metronome__pendulum { animation: none; transform: rotate(0deg); } .music-glyph--metronome__beat { animation: none; opacity: 1; } }
+.line { display: flex; flex-wrap: wrap; margin: 0.1em 0; }
+.chord-block { display: inline-flex; flex-direction: column; align-items: flex-start; }
+.chord { font-family: "Roboto", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-weight: 700; color: #BD1642; font-size: 1rem; letter-spacing: 0.01em; line-height: 1; min-height: 1em; }
+.lyrics { font-family: "Noto Sans JP", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-weight: 400; font-size: 1.125rem; white-space: pre; }
+.empty-line { height: 1em; }
+section { margin: 1em 0; }
+section > .section-label, .chorus-recall > .section-label { font-family: "Inter", system-ui, -apple-system, sans-serif; font-weight: 600; font-size: 0.75rem; color: #67646D; margin: 0 0 0.5em; line-height: 1.4; }
+.comment { font-family: "Inter", system-ui, -apple-system, sans-serif; font-style: italic; color: #67646D; margin: 0.3em 0; }
+.comment-box { border: 1px solid #D4D1D6; border-radius: 4px; padding: 0.2em 0.5em; display: block; width: fit-content; margin: 0.3em 0; }
+.comment.comment--highlight { background-color: #FFF3A3; color: #1A1718; font-style: normal; font-weight: 600; padding: 0.15em 0.4em; border-radius: 3px; display: block; width: fit-content; }
+.comment.comment--highlight mark { background: none; color: inherit; }
+section.tab .lyrics, section.grid .lyrics, section.abc .lyrics, section.ly .lyrics, section.textblock .lyrics { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875rem; font-feature-settings: "tnum" 1; }
+.chorus-recall { margin: 1em 0; }
+img { max-width: 100%; height: auto; }
+.chord-diagrams-grid { display: flex; flex-wrap: wrap; gap: 0.5em; margin: 0.5em 0; }
+.chord-diagram-container { display: inline-block; vertical-align: top; }
+.chord-diagram { display: block; }
+.grid-line { display: flex; align-items: stretch; margin: 0.35em 0; min-height: 2.4em; font-family: "Roboto", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-weight: 600; font-size: 1rem; line-height: 1.4; color: #1A1718; }
+.grid-bar { flex: 1 1 0; display: flex; align-items: center; padding: 0.2em 0.4em; min-width: 3em; }
+.grid-beat { flex: 1 1 0; display: flex; align-items: center; justify-content: flex-start; min-width: 0; }
+.grid-chord { color: #BD1642; }
+.grid-no-chord { color: #67646D; font-style: italic; font-weight: 500; }
+.grid-barline { display: inline-flex; align-items: stretch; align-self: stretch; gap: 1.5px; flex-shrink: 0; }
+.grid-barline:not([class*='--']) { width: 1.5px; background-color: #1A1718; }
+.grid-barline__line { display: inline-block; width: 1.5px; background-color: #1A1718; }
+.grid-barline__line--thick { width: 3.5px; }
+.grid-barline__dots { display: inline-flex; flex-direction: column; justify-content: center; gap: 0.18em; padding: 0 2.5px; }
+.grid-barline__dots > span { width: 3px; height: 3px; border-radius: 50%; background-color: #1A1718; display: inline-block; }
+.grid-volta { position: relative; display: inline-flex; align-items: stretch; flex-shrink: 0; }
+.grid-volta .grid-barline__line { background-color: #1A1718; }
+.grid-volta__bracket { position: absolute; top: -0.1em; left: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
+.grid-volta__cap { display: block; width: 1.5em; height: 1.5px; background-color: #1A1718; }
+.grid-volta__label { display: inline-block; margin-left: 0.15em; font-size: 0.7em; font-weight: 600; color: #1A1718; line-height: 1; padding-top: 0.1em; }
+.grid-row__label { display: inline-flex; align-items: center; flex-shrink: 0; padding-right: 0.6em; font-weight: 700; color: #44424A; text-transform: uppercase; font-size: 0.85em; letter-spacing: 0.04em; min-width: 2em; }
+.grid-row__comment { display: inline-flex; align-items: center; flex-shrink: 0; padding-left: 0.6em; font-style: italic; font-weight: 500; font-size: 0.85em; color: #67646D; }
+.grid-percent { font-weight: 700; font-size: 0.9em; color: #44424A; }
+.grid-beat--percent1, .grid-beat--percent2 { justify-content: center; }
+.grid-chord__sep { display: inline-block; margin: 0 0.15em; color: #8A8790; font-weight: 400; font-size: 0.85em; }
+.grid-beat--multi { gap: 0; }
+.grid-line--strum { margin-top: -0.4em; min-height: 1.6em; font-size: 0.85em; color: #67646D; }
+.grid-strum { font-weight: 600; }
+.grid-strum__glyph { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.grid-strum--up { color: #BD1642; }
+.grid-strum--down { color: #1A1718; }
+.grid-strum--up-accent, .grid-strum--down-accent { font-weight: 700; }
+.grid-strum--anticipated { font-style: italic; }
+.grid-strum--custom { color: #67646D; font-style: italic; }
+.sr-only { position: absolute; clip: rect(0,0,0,0); width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; white-space: nowrap; border: 0; }
+</style>
+</head>
+<body>
+<article class="song">
+<header class="song-header">
+<h1>Grid Transposed</h1>
+</header>
+<span class="meta-inline meta-inline--key"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 18 24" width="18" height="24" class="music-glyph music-glyph--key" role="img" aria-label="Key C major (no accidentals)"><line x1="1" x2="17" y1="4" y2="4" stroke="currentColor" stroke-width="0.6"/><line x1="1" x2="17" y1="7" y2="7" stroke="currentColor" stroke-width="0.6"/><line x1="1" x2="17" y1="10" y2="10" stroke="currentColor" stroke-width="0.6"/><line x1="1" x2="17" y1="13" y2="13" stroke="currentColor" stroke-width="0.6"/><line x1="1" x2="17" y1="16" y2="16" stroke="currentColor" stroke-width="0.6"/><path d="M376 415C374 427 376 428 382 434C490 535 572 662 572 815C572 902 548 988 507 1048C492 1070 466 1098 455 1098C441 1098 410 1072 390 1050C316 968 292 843 292 739C292 681 299 616 306 575C308 563 309 561 297 551C153 432 0 289 0 87C0 -87 119 -252 364 -252C387 -252 413 -250 433 -246C444 -244 446 -243 448 -255C460 -322 475 -409 475 -456C475 -604 375 -622 316 -622C262 -622 236 -606 236 -593C236 -586 245 -583 268 -576C299 -567 335 -540 335 -482C335 -427 300 -380 239 -380C172 -380 132 -433 132 -495C132 -560 171 -658 322 -658C389 -658 519 -628 519 -458C519 -401 501 -306 490 -244C488 -232 489 -233 503 -227C604 -187 671 -102 671 11C671 139 577 252 430 252C404 252 404 252 401 270ZM470 943C503 943 530 916 530 861C530 750 435 660 356 591C349 585 345 586 343 599C339 625 337 659 337 691C337 847 409 943 470 943ZM361 262C364 243 364 244 346 238C258 208 201 129 201 44C201 -46 248 -110 316 -133C324 -136 336 -139 343 -139C351 -139 355 -134 355 -128C355 -121 347 -118 340 -115C298 -97 268 -54 268 -8C268 49 307 92 368 109C384 113 386 112 388 101L438 -197C440 -208 439 -208 424 -211C408 -214 388 -216 368 -216C193 -216 80 -119 80 20C80 79 90 158 173 252C233 319 279 356 326 394C336 402 338 401 340 390ZM430 103C428 115 429 118 441 117C522 110 589 42 589 -46C589 -109 551 -160 495 -188C483 -194 481 -194 479 -182Z" transform="translate(1.5 13) scale(0.012 -0.012)" fill="currentColor"/></svg><span class="meta-inline__label">Key:</span> <span class="meta-inline__value">C major</span></span>
+<section class="chorus">
+<h3 class="section-label">Chorus</h3>
+<section class="grid">
+<h3 class="section-label">Grid</h3>
+<div class="grid-line"><span class="grid-row__label">A</span><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">C</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">G♯m7</span></span><span class="grid-beat"></span></span><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">F</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">A/C♯</span></span><span class="grid-beat grid-beat--multi"><span class="grid-chord">A♯</span><span class="grid-chord__sep" aria-hidden="true">~</span><span class="grid-chord">D♯</span></span></span><span class="grid-barline" aria-hidden="true"></span><span class="grid-row__comment">Coda</span></div>
+<div class="grid-line grid-line--strum"><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat grid-strum grid-strum--down"><span class="grid-strum__glyph" aria-hidden="true">↓</span><span class="sr-only">dn</span></span><span class="grid-beat grid-strum grid-strum--up"><span class="grid-strum__glyph" aria-hidden="true">↑</span><span class="sr-only">up</span></span><span class="grid-beat grid-strum grid-strum--down"><span class="grid-strum__glyph" aria-hidden="true">↓</span><span class="sr-only">dn</span></span><span class="grid-beat grid-strum grid-strum--up"><span class="grid-strum__glyph" aria-hidden="true">↑</span><span class="sr-only">up</span></span></span><span class="grid-barline" aria-hidden="true"></span></div>
+<div class="grid-line"><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">Coda</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">D</span></span><span class="grid-beat"></span></span><span class="grid-barline" aria-hidden="true"></span></div>
+</section>
+</section>
+<div class="chorus-recall">
+<h3 class="section-label">Chorus</h3>
+<section class="grid">
+<h3 class="section-label">Grid</h3>
+<div class="grid-line"><span class="grid-row__label">A</span><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">C</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">G♯m7</span></span><span class="grid-beat"></span></span><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">F</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">A/C♯</span></span><span class="grid-beat grid-beat--multi"><span class="grid-chord">A♯</span><span class="grid-chord__sep" aria-hidden="true">~</span><span class="grid-chord">D♯</span></span></span><span class="grid-barline" aria-hidden="true"></span><span class="grid-row__comment">Coda</span></div>
+<div class="grid-line grid-line--strum"><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat grid-strum grid-strum--down"><span class="grid-strum__glyph" aria-hidden="true">↓</span><span class="sr-only">dn</span></span><span class="grid-beat grid-strum grid-strum--up"><span class="grid-strum__glyph" aria-hidden="true">↑</span><span class="sr-only">up</span></span><span class="grid-beat grid-strum grid-strum--down"><span class="grid-strum__glyph" aria-hidden="true">↓</span><span class="sr-only">dn</span></span><span class="grid-beat grid-strum grid-strum--up"><span class="grid-strum__glyph" aria-hidden="true">↑</span><span class="sr-only">up</span></span></span><span class="grid-barline" aria-hidden="true"></span></div>
+<div class="grid-line"><span class="grid-barline" aria-hidden="true"></span><span class="grid-bar" data-beats="4"><span class="grid-beat"><span class="grid-chord">Coda</span></span><span class="grid-beat"></span><span class="grid-beat"><span class="grid-chord">D</span></span><span class="grid-beat"></span></span><span class="grid-barline" aria-hidden="true"></span></div>
+</section>
+</div>
+</article>
+</body>
+</html>
