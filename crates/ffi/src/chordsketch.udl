@@ -299,12 +299,6 @@ dictionary ChordSketchWarning {
     u32? column;
 };
 
-/// Structured render result for text / HTML output.
-///
-/// Returned by `parse_and_render_text_with_warnings` and
-/// `parse_and_render_html_with_warnings`. Each warning carries a
-/// kind name, a human-readable message and, where known, the
-/// one-based source position.
 /// A single `{define: <name> <raw>}` voicing entry passed to
 /// `chord_diagram_svg_with_defines`. Mirrors the `(name, raw)`
 /// tuple wasm / NAPI bindings accept.
@@ -315,6 +309,12 @@ dictionary ChordDefine {
     string raw;
 };
 
+/// Structured render result for text / HTML output.
+///
+/// Returned by `parse_and_render_text_with_warnings` and
+/// `parse_and_render_html_with_warnings`. Each warning carries a
+/// kind name, a human-readable message and, where known, the
+/// one-based source position.
 dictionary TextRenderWithWarnings {
     /// Rendered text / HTML output.
     string output;

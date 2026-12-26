@@ -116,15 +116,6 @@ pub fn render_pdf(input: String) -> Result<Buffer> {
     Ok(bytes.into())
 }
 
-/// Structured render result returned by the `*_with_warnings` family
-/// (string outputs).
-///
-/// Callers that need warning-driven UI (inline banners, telemetry
-/// aggregation, selective suppression) should use the `*_with_warnings`
-/// entry points. The plain variants (`renderText`, `renderHtml`,
-/// `renderPdf`) forward warnings to `eprintln!`, which lands on process
-/// stderr — fine for CLI scripts but invisible to a React component
-/// embedding the addon. See issue #1827.
 #[napi(object)]
 pub struct ChordSketchWarning {
     pub kind: String,
@@ -152,6 +143,15 @@ fn binding_warnings(warnings: Vec<Warning>) -> Vec<ChordSketchWarning> {
     warnings.into_iter().map(ChordSketchWarning::from).collect()
 }
 
+/// Structured render result returned by the `*_with_warnings` family
+/// (string outputs).
+///
+/// Callers that need warning-driven UI (inline banners, telemetry
+/// aggregation, selective suppression) should use the `*_with_warnings`
+/// entry points. The plain variants (`renderText`, `renderHtml`,
+/// `renderPdf`) forward warnings to `eprintln!`, which lands on process
+/// stderr — fine for CLI scripts but invisible to a React component
+/// embedding the addon. See issue #1827.
 #[napi(object)]
 pub struct TextRenderWithWarnings {
     /// Rendered text or HTML output.
