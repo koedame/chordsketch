@@ -482,7 +482,9 @@ reference and additional examples.
 - Delegate environments (ABC, Lilypond, SVG, textblock)
 - Conditional directive selectors (instrument, user)
 - Multi-song files (`{new_song}`)
-- Font, size, and color directives
+- Font, size, and color directives for lyrics, chords, titles, section labels
+  and tab / grid / chorus sections (PDF applies size and color, not font names;
+  see [known deviations](docs/known-deviations.md#font-size-and-colour-directives))
 - Image directive
 - Multi-page PDF with page control
 - Audible preview in the React components: with chord audio switched on,

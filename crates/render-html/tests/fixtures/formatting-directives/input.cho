@@ -1,0 +1,32 @@
+{title: Formatting Directives}
+{titlesize: 24}
+{titlecolour: navy}
+{textsize: 13}
+{chordcolour: #cc0000}
+{labelcolour: gray}
+{tabcolour: green}
+{gridsize: 14}
+{gridcolour: purple}
+
+{start_of_verse: Verse 1}
+[Am]Hello [C]world
+{comment: take it easy}
+{end_of_verse}
+
+{start_of_chorus}
+{choruscolour: blue}
+[F]Sing a[G]long
+{start_of_tab}
+e|---0---|
+{end_of_tab}
+{end_of_chorus}
+
+{start_of_grid}
+| Am . | G . |
+{end_of_grid}
+
+{chorus}
+
+{footersize: 8}
+{tocsize: 10}
+After the recall

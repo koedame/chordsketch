@@ -1,0 +1,23 @@
+Formatting Directives
+
+[Verse: Verse 1]
+Am    C
+Hello world
+(take it easy)
+
+[Chorus]
+F     G
+Sing along
+[Tab]
+e|---0---|
+
+[Grid]
+| Am . | G . |
+
+[Chorus]
+F     G
+Sing along
+[Tab]
+e|---0---|
+
+After the recall
