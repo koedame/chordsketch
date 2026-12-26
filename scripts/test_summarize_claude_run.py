@@ -108,6 +108,18 @@ class SummarizeTests(unittest.TestCase):
         text = summarize([tool_use("t1", "Bash", command=f"git show {sha} -- {path}"), tool_result("t1", "")])
         self.assertIn(f"git show {sha} -- {path}", text)
 
+    def test_a_variable_whose_name_only_contains_pat_is_kept(self) -> None:
+        for command in ("PATH=/usr/bin cargo test", "cargo install --path=crates/cli", "PATTERN=foo git diff"):
+            with self.subTest(command=command):
+                text = summarize([tool_use("t1", "Bash", command=command), tool_result("t1", "")])
+                self.assertIn(command, text)
+
+    def test_the_value_of_a_variable_named_as_a_personal_access_token_is_replaced(self) -> None:
+        for name in ("PAT", "GH_PAT", "CLAUDE_PAT", "PAT_2"):
+            with self.subTest(name=name):
+                text = summarize([tool_use("t1", "Bash", command=f"{name}=short-value run"), tool_result("t1", "")])
+                self.assertIn(f"{name}={MODULE.REDACTED} run", text)
+
     def test_a_long_command_is_cut_and_a_multiline_command_is_one_line(self) -> None:
         text = summarize([tool_use("t1", "Bash", command="echo a\n" + "x" * 1000), tool_result("t1", "")])
         line = next(line for line in text.splitlines() if line.startswith("0001"))
@@ -148,6 +160,15 @@ class CommandLineTests(unittest.TestCase):
             result = self.run_script(source, destination)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("no record", destination.read_text())
+
+
+    def test_an_output_path_that_cannot_be_written_does_not_fail(self) -> None:
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp, "in.json")
+            source.write_text("[]")
+            result = self.run_script(source, Path(tmp, "no-such-directory", "out.txt"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("could not write the record", result.stderr)
 
 
 class WorkflowTests(unittest.TestCase):

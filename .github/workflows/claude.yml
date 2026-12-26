@@ -80,12 +80,13 @@ jobs:
           # not follow the action's default: `claude_args` is appended after
           # the action's own arguments and the last `--permission-mode` wins.
           # In this mode a tool call that no `--allowedTools` rule covers is
-          # denied, so the list below stays a strict list. Bash is limited to
-          # what a review or a fix needs: reading and changing the branch with
-          # git, reading pull requests, issues and runs with gh, and building
-          # and testing with cargo, python3 and npm. The action's own rules for
-          # a pull request whose author has no write access still deny
-          # cargo, python3 and npm on top of this list.
+          # denied, so the list below stays a strict list. Bash rules name the
+          # commands a review or a fix needs: reading and changing the branch
+          # with git, reading pull requests, issues and runs with gh, and
+          # building and testing with cargo, python3 and npm. The list is not a
+          # sandbox: cargo, python3 and npm run whatever code they are given.
+          # The action's own rules for a pull request whose author has no write
+          # access still deny cargo, python3 and npm on top of this list.
           claude_args: |
             --permission-mode acceptEdits
             --allowedTools "Edit,Write,Read,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git ls-files:*),Bash(git rev-parse:*),Bash(git branch:*),Bash(git fetch:*),Bash(git checkout:*),Bash(git switch:*),Bash(git restore:*),Bash(git rebase:*),Bash(git merge:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git commit:*),Bash(git push:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr checks:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*),Bash(cargo:*),Bash(python3:*),Bash(npm:*)"

@@ -45,7 +45,7 @@ SECRET_PATTERNS = (
     re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"),
 )
 ASSIGNMENT = re.compile(
-    r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PAT|API_?KEY|PRIVATE_?KEY)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)"
+    r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z])PAT(?![A-Z])|API_?KEY|PRIVATE_?KEY)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)"
 )
 OPAQUE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_+=-]{40,}(?![A-Za-z0-9_+=-])")
 HEX_DIGEST = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
@@ -168,7 +168,10 @@ def main(argv: list[str]) -> int:
         lines = summarize(load_messages(source))
     except (OSError, ValueError) as error:
         lines = [f"no record: could not read the execution file ({type(error).__name__})"]
-    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"could not write the record ({type(error).__name__})", file=sys.stderr)
     return 0
 
 
