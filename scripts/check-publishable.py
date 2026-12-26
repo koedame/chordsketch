@@ -31,7 +31,9 @@ Subcommands:
               Print the platform-specific VSIX targets as a JSON job matrix.
   python      Check the sdist and wheels in `--dist`: size, metadata,
               `twine check --strict`, and that the wheel installs and works.
-  gem         Build packages/ruby's gem, check it, install it and load it.
+  gem-build   Build packages/ruby's gem, failing on a `gem build` warning.
+  gem         Check, install and load a built gem (`--gem`), building
+              packages/ruby's first without it.
   maven       Publish packages/kotlin to a scratch Maven repository and check
               the POM, sources/javadoc jars, signatures, the bundled JNA
               libraries, and that the jar works from a clean classpath.
@@ -94,7 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("vscode-matrix", help="print the VSIX targets as JSON")
     python = sub.add_parser("python", help="check the built Python distributions")
     python.add_argument("--dist", type=Path, required=True, help="directory maturin wrote the sdist and wheels to")
-    sub.add_parser("gem", help="build and check the Ruby gem")
+    sub.add_parser("gem-build", help="build the Ruby gem")
+    gem = sub.add_parser("gem", help="check the Ruby gem")
+    gem.add_argument("--gem", type=Path, help="a built gem to check; default: build packages/ruby's first")
     sub.add_parser("maven", help="publish the Kotlin library locally and check it")
     image = sub.add_parser("container-image", help="check the release image tags and run the image")
     image.add_argument("--tag", required=True, help="the release tag the image was tagged from")
@@ -162,8 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         problems = checks.vsix_set_problems(args.dir.resolve())
     elif args.command == "python":
         problems = checks.python_dist_problems(args.dist.resolve())
+    elif args.command == "gem-build":
+        _, problems = checks.build_gem(tree / checks.RUBY_GEM_DIR)
     elif args.command == "gem":
-        problems = checks.gem_problems(tree / checks.RUBY_GEM_DIR)
+        problems = checks.built_gem_problems(args.gem.resolve()) if args.gem else checks.gem_problems(tree / checks.RUBY_GEM_DIR)
     elif args.command == "maven":
         problems = checks.maven_problems(tree / checks.KOTLIN_DIR)
     elif args.command == "container-image":

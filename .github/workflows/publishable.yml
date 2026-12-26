@@ -107,7 +107,7 @@ jobs:
         run: npm --version
 
       - name: Unit tests
-        run: python3 -m unittest -v scripts/test_publish_checks.py scripts/test_release.py scripts/test_publish_registries.py
+        run: python3 -m unittest -v scripts/test_publish_checks.py scripts/test_release.py scripts/test_publish_registries.py scripts/test_publish_jobs.py
 
   # The longest check. It is its own job so that it starts as soon as `scope`
   # has answered and the rest finish while it runs.
