@@ -10,6 +10,7 @@
 /// Both `line` and `column` are 1-based, matching the conventions used by
 /// editors and error messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Position {
     /// 1-based line number.
     pub line: usize,

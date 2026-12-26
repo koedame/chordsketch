@@ -958,7 +958,8 @@ fn run_convert(
                         InputFormat::PlainChordLyrics => Action::Plaintext,
                         InputFormat::Abc => Action::Abc,
                         InputFormat::ChordPro => Action::Passthrough,
-                        InputFormat::Unknown => Action::Skip,
+                        // `Unknown`, and any format this command cannot convert.
+                        _ => Action::Skip,
                     }
                 }
             }

@@ -607,16 +607,10 @@ mod tests {
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
             assert_eq!(ll.segments.len(), 2);
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("C")
-            );
-            assert!(ll.segments[0].text.contains("Hello"));
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("G")
-            );
-            assert!(ll.segments[1].text.contains("world"));
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("C"));
+            assert!(ll.segments[0].text().contains("Hello"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("G"));
+            assert!(ll.segments[1].text().contains("world"));
         }
     }
 
@@ -653,14 +647,8 @@ mod tests {
             .collect();
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("F#m")
-            );
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("Bb")
-            );
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("F#m"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("Bb"));
         }
     }
 
@@ -699,7 +687,7 @@ mod tests {
             // the pre-#1870/#1879 double-space output `"Amazing  / 'Twas "`
             // and silently missed the regression. See the unit-level
             // sibling test `collect_lyric_text_multi_verse_single_single_no_double_space`.
-            assert_eq!(ll.segments[0].text, "Amazing / 'Twas ");
+            assert_eq!(ll.segments[0].text(), "Amazing / 'Twas ");
         }
     }
 

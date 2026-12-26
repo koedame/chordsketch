@@ -77,6 +77,7 @@ pub use ireal::{chordpro_to_ireal, ireal_to_chordpro};
 /// callers that prefer fail-fast behaviour can promote any non-empty
 /// warning list to an error themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConversionOutput<T> {
     /// The converted value.
     pub output: T,

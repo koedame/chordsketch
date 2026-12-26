@@ -241,23 +241,6 @@ stroke=\"#E8E6EA\" stroke-width=\"1\"/>\n",
     ));
 }
 
-/// Returns `note` if it is in the documented `'A'..='G'` uppercase
-/// ASCII range, otherwise `'?'`. Single source of truth for the
-/// out-of-range fallback shared with
-/// [`crate::chord_typography::chord_to_typography`]'s root / bass
-/// writers, so a future tightening of the rule
-/// only needs to change one site.
-///
-/// The AST documents `root.note` as `'A'..='G'` uppercase ASCII
-/// but the field is `pub` and not validated at construction. A
-/// malformed AST that flows in via direct field assignment still
-/// produces a deterministic, non-malicious string — `'?'` is
-/// visually distinct from any valid one and is unaffected by
-/// [`crate::svg::escape_xml`].
-pub(crate) fn note_glyph_or_fallback(note: char) -> char {
-    if matches!(note, 'A'..='G') { note } else { '?' }
-}
-
 fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     if layout.bars.is_empty() && layout.trailing_empties.is_empty() {
         return;
@@ -299,7 +282,7 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
             out.push_str(&barlines::render_right_barline(cell, end_kind));
         }
         let chords = chords_for_bar(song, cell);
-        write_bar_chord_text(out, cell, chords, song.time_signature.numerator);
+        write_bar_chord_text(out, cell, chords, song.time_signature.numerator());
     }
 
     // Trailing empties stay invisible — the engraved chart
@@ -338,8 +321,8 @@ fn write_time_signature(out: &mut String, song: &IrealSong, layout: &Layout) {
     let Some(first) = layout.bars.first() else {
         return;
     };
-    let num = song.time_signature.numerator;
-    let denom = song.time_signature.denominator;
+    let num = song.time_signature.numerator();
+    let denom = song.time_signature.denominator();
     // Centre the digits in the indent area immediately to the left
     // of the first bar's barline, vertically centred against the
     // bar's chord row.
@@ -462,6 +445,7 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
         let base = match bc.size {
             ChordSize::Default => page::CHORD_FONT_SIZE_BASE,
             ChordSize::Small => page::CHORD_FONT_SIZE_BASE_SMALL,
+            _ => page::CHORD_FONT_SIZE_BASE,
         };
         // Pause-slash repeats render as a single forward-slash glyph
         // in place of chord typography — the iReal Pro spec's

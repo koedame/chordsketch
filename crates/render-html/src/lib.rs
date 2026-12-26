@@ -744,6 +744,7 @@ fn render_song_body_into(
                 chorus.record(line);
                 html.push_str("<div class=\"empty-line\" aria-hidden=\"true\"></div>\n");
             }
+            _ => {}
         }
     }
 
@@ -1481,9 +1482,9 @@ fn render_lyrics(
             );
         }
         if segment.has_markup() {
-            render_spans(&segment.spans, html);
+            render_spans(segment.spans(), html);
         } else {
-            html.push_str(&escape(&segment.text));
+            html.push_str(&escape(segment.text()));
         }
         html.push_str("</span>");
 
@@ -1535,6 +1536,7 @@ fn render_spans(spans: &[TextSpan], html: &mut String) {
                 render_spans(children, html);
                 html.push_str("</span>");
             }
+            _ => html.push_str(&escape(&span.plain_text())),
         }
     }
 }
@@ -1655,12 +1657,12 @@ fn render_directive_inner(
                         .collect();
                     if !keys_u8.is_empty() {
                         let root = keys_u8[0];
-                        let voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing {
-                            name: def.name.clone(),
-                            display_name: def.display.clone(),
-                            keys: keys_u8,
-                            root_key: root,
-                        };
+                        let mut voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing::new(
+                            def.name.clone(),
+                            keys_u8,
+                            root,
+                        );
+                        voicing.display_name = def.display.clone();
                         html.push_str("<figure class=\"chord-diagram-container\">");
                         html.push_str(&chordsketch_chordpro::chord_diagram::render_keyboard_svg(
                             &voicing,
@@ -2373,6 +2375,9 @@ fn render_comment(style: CommentStyle, text: &str, html: &mut String) {
                 "<p class=\"comment comment--highlight\"><mark>{}</mark></p>",
                 escape(text)
             );
+        }
+        _ => {
+            let _ = writeln!(html, "<p class=\"comment\">{}</p>", escape(text));
         }
     }
 }

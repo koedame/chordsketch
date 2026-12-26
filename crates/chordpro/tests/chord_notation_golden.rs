@@ -25,21 +25,21 @@ fn chord_notation_golden_test() {
         assert_eq!(lyrics.segments.len(), 3);
 
         let c = lyrics.segments[0].chord.as_ref().unwrap();
-        assert_eq!(c.name, "C");
-        let d = c.detail.as_ref().unwrap();
+        assert_eq!(c.name(), "C");
+        let d = c.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.quality, ChordQuality::Major);
         assert_eq!(d.root_accidental, None);
 
         let am = lyrics.segments[1].chord.as_ref().unwrap();
-        assert_eq!(am.name, "Am");
-        let d = am.detail.as_ref().unwrap();
+        assert_eq!(am.name(), "Am");
+        let d = am.detail().unwrap();
         assert_eq!(d.root, Note::A);
         assert_eq!(d.quality, ChordQuality::Minor);
 
         let g = lyrics.segments[2].chord.as_ref().unwrap();
-        assert_eq!(g.name, "G");
-        let d = g.detail.as_ref().unwrap();
+        assert_eq!(g.name(), "G");
+        let d = g.detail().unwrap();
         assert_eq!(d.root, Note::G);
         assert_eq!(d.quality, ChordQuality::Major);
     } else {
@@ -49,17 +49,17 @@ fn chord_notation_golden_test() {
     // Line 2: [C#]Sharp [Db]flat [F#m]sharp minor
     if let Line::Lyrics(ref lyrics) = song.lines[2] {
         let cs = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = cs.detail.as_ref().unwrap();
+        let d = cs.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.root_accidental, Some(Accidental::Sharp));
 
         let db = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = db.detail.as_ref().unwrap();
+        let d = db.detail().unwrap();
         assert_eq!(d.root, Note::D);
         assert_eq!(d.root_accidental, Some(Accidental::Flat));
 
         let fsm = lyrics.segments[2].chord.as_ref().unwrap();
-        let d = fsm.detail.as_ref().unwrap();
+        let d = fsm.detail().unwrap();
         assert_eq!(d.root, Note::F);
         assert_eq!(d.root_accidental, Some(Accidental::Sharp));
         assert_eq!(d.quality, ChordQuality::Minor);
@@ -70,17 +70,17 @@ fn chord_notation_golden_test() {
     // Line 3: [G/B]Slash [C/E]chord [Am7/G]extended slash
     if let Line::Lyrics(ref lyrics) = song.lines[3] {
         let gb = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = gb.detail.as_ref().unwrap();
+        let d = gb.detail().unwrap();
         assert_eq!(d.root, Note::G);
         assert_eq!(d.bass_note, Some((Note::B, None)));
 
         let ce = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = ce.detail.as_ref().unwrap();
+        let d = ce.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.bass_note, Some((Note::E, None)));
 
         let am7g = lyrics.segments[2].chord.as_ref().unwrap();
-        let d = am7g.detail.as_ref().unwrap();
+        let d = am7g.detail().unwrap();
         assert_eq!(d.root, Note::A);
         assert_eq!(d.quality, ChordQuality::Minor);
         assert_eq!(d.extension.as_deref(), Some("7"));
@@ -92,19 +92,19 @@ fn chord_notation_golden_test() {
     // Line 4: [Cmaj7]Major seventh [Am7]minor seventh [G9]ninth
     if let Line::Lyrics(ref lyrics) = song.lines[4] {
         let cmaj7 = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = cmaj7.detail.as_ref().unwrap();
+        let d = cmaj7.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.quality, ChordQuality::Major);
         assert_eq!(d.extension.as_deref(), Some("maj7"));
 
         let am7 = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = am7.detail.as_ref().unwrap();
+        let d = am7.detail().unwrap();
         assert_eq!(d.root, Note::A);
         assert_eq!(d.quality, ChordQuality::Minor);
         assert_eq!(d.extension.as_deref(), Some("7"));
 
         let g9 = lyrics.segments[2].chord.as_ref().unwrap();
-        let d = g9.detail.as_ref().unwrap();
+        let d = g9.detail().unwrap();
         assert_eq!(d.root, Note::G);
         assert_eq!(d.extension.as_deref(), Some("9"));
     } else {
@@ -114,17 +114,17 @@ fn chord_notation_golden_test() {
     // Line 5: [Dsus4]Suspended [Asus2]sus two [Cadd9]add nine
     if let Line::Lyrics(ref lyrics) = song.lines[5] {
         let dsus4 = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = dsus4.detail.as_ref().unwrap();
+        let d = dsus4.detail().unwrap();
         assert_eq!(d.root, Note::D);
         assert_eq!(d.extension.as_deref(), Some("sus4"));
 
         let asus2 = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = asus2.detail.as_ref().unwrap();
+        let d = asus2.detail().unwrap();
         assert_eq!(d.root, Note::A);
         assert_eq!(d.extension.as_deref(), Some("sus2"));
 
         let cadd9 = lyrics.segments[2].chord.as_ref().unwrap();
-        let d = cadd9.detail.as_ref().unwrap();
+        let d = cadd9.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.extension.as_deref(), Some("add9"));
     } else {
@@ -134,17 +134,17 @@ fn chord_notation_golden_test() {
     // Line 6: [Bdim]Diminished [Faug]augmented [C+]plus
     if let Line::Lyrics(ref lyrics) = song.lines[6] {
         let bdim = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = bdim.detail.as_ref().unwrap();
+        let d = bdim.detail().unwrap();
         assert_eq!(d.root, Note::B);
         assert_eq!(d.quality, ChordQuality::Diminished);
 
         let faug = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = faug.detail.as_ref().unwrap();
+        let d = faug.detail().unwrap();
         assert_eq!(d.root, Note::F);
         assert_eq!(d.quality, ChordQuality::Augmented);
 
         let cplus = lyrics.segments[2].chord.as_ref().unwrap();
-        let d = cplus.detail.as_ref().unwrap();
+        let d = cplus.detail().unwrap();
         assert_eq!(d.root, Note::C);
         assert_eq!(d.quality, ChordQuality::Augmented);
     } else {
@@ -154,13 +154,13 @@ fn chord_notation_golden_test() {
     // Line 7: [Bbm]Flat minor [Ebdim]flat dim
     if let Line::Lyrics(ref lyrics) = song.lines[7] {
         let bbm = lyrics.segments[0].chord.as_ref().unwrap();
-        let d = bbm.detail.as_ref().unwrap();
+        let d = bbm.detail().unwrap();
         assert_eq!(d.root, Note::B);
         assert_eq!(d.root_accidental, Some(Accidental::Flat));
         assert_eq!(d.quality, ChordQuality::Minor);
 
         let ebdim = lyrics.segments[1].chord.as_ref().unwrap();
-        let d = ebdim.detail.as_ref().unwrap();
+        let d = ebdim.detail().unwrap();
         assert_eq!(d.root, Note::E);
         assert_eq!(d.root_accidental, Some(Accidental::Flat));
         assert_eq!(d.quality, ChordQuality::Diminished);

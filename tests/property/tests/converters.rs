@@ -91,7 +91,7 @@ proptest! {
         prop_assert_eq!(back.metadata.title.as_deref(), Some(title.as_str()));
         let names = |s: &chordsketch_chordpro::ast::Song| -> Vec<String> {
             s.lines.iter().filter_map(|l| match l {
-                chordsketch_chordpro::ast::Line::Lyrics(l) => Some(l.segments.iter().filter_map(|g| g.chord.as_ref().map(|c| c.name.clone())).collect::<Vec<_>>()),
+                chordsketch_chordpro::ast::Line::Lyrics(l) => Some(l.segments.iter().filter_map(|g| g.chord.as_ref().map(|c| c.name().to_string())).collect::<Vec<_>>()),
                 _ => None,
             }).flatten().collect()
         };

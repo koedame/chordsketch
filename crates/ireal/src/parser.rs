@@ -77,6 +77,7 @@ pub const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
 
 /// Errors produced by [`parse`] and [`parse_collection`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The input did not begin with the expected `irealb://`
     /// (or `irealbook://`) prefix.
@@ -1246,7 +1247,7 @@ impl ChartParseState {
         // silently dropped.
         let trimmed_input = comment.trim();
         if let Some(grouping) = parse_beat_grouping(trimmed_input) {
-            let sum = u16::from(self.time_signature.numerator);
+            let sum = u16::from(self.time_signature.numerator());
             if grouping.sum() == sum {
                 self.current_beat_grouping = Some(grouping.clone());
                 self.current_bar.beat_grouping_override = Some(grouping);
@@ -1600,20 +1601,12 @@ fn parse_chord(raw: &str) -> Result<Chord, ParseError> {
         .map(|b| {
             let mut iter = b.chars();
             let bass_char = iter.next().ok_or(ParseError::InvalidChord(raw.into()))?;
-            if !matches!(bass_char, 'A'..='G') {
-                return Err(ParseError::InvalidChord(raw.into()));
-            }
             let (_consumed, bass_acc) = peek_accidental(iter);
-            Ok::<ChordRoot, ParseError>(ChordRoot {
-                note: bass_char,
-                accidental: bass_acc,
-            })
+            ChordRoot::new(bass_char, bass_acc).ok_or(ParseError::InvalidChord(raw.into()))
         })
         .transpose()?;
-    let root = ChordRoot {
-        note: if root_char == 'W' { 'C' } else { root_char },
-        accidental: root_acc,
-    };
+    let letter = if root_char == 'W' { 'C' } else { root_char };
+    let root = ChordRoot::new(letter, root_acc).ok_or(ParseError::InvalidChord(raw.into()))?;
     Ok(Chord {
         root,
         quality,
@@ -1680,11 +1673,9 @@ fn parse_key(raw: &str) -> KeySignature {
         Some('-') => KeyMode::Minor,
         _ => KeyMode::Major,
     };
+    let letter = if matches!(note, 'A'..='G') { note } else { 'C' };
     KeySignature {
-        root: ChordRoot {
-            note: if matches!(note, 'A'..='G') { note } else { 'C' },
-            accidental: acc,
-        },
+        root: ChordRoot::new(letter, acc).expect("the letter is in A..=G"),
         mode,
     }
 }
@@ -1786,23 +1777,23 @@ mod tests {
         let c = parse_chord("D6/9/F#").unwrap();
         assert_eq!(c.quality, ChordQuality::Custom("69".into()));
         let bass = c.bass.unwrap();
-        assert_eq!((bass.note, bass.accidental), ('F', Accidental::Sharp));
+        assert_eq!((bass.note(), bass.accidental()), ('F', Accidental::Sharp));
     }
 
     #[test]
     fn parse_chord_round_trips() {
         let c = parse_chord("C-7").unwrap();
-        assert_eq!(c.root.note, 'C');
-        assert_eq!(c.root.accidental, Accidental::Natural);
+        assert_eq!(c.root.note(), 'C');
+        assert_eq!(c.root.accidental(), Accidental::Natural);
         assert_eq!(c.quality, ChordQuality::Minor7);
         assert!(c.bass.is_none());
 
         let slash = parse_chord("C/G").unwrap();
-        assert_eq!(slash.bass.unwrap().note, 'G');
+        assert_eq!(slash.bass.unwrap().note(), 'G');
 
         let sharp_minor = parse_chord("F#-").unwrap();
-        assert_eq!(sharp_minor.root.note, 'F');
-        assert_eq!(sharp_minor.root.accidental, Accidental::Sharp);
+        assert_eq!(sharp_minor.root.note(), 'F');
+        assert_eq!(sharp_minor.root.accidental(), Accidental::Sharp);
         assert_eq!(sharp_minor.quality, ChordQuality::Minor);
     }
 
@@ -1835,8 +1826,8 @@ mod tests {
         state.push_chord("W-7").unwrap();
         let chords = &state.current_bar.chords;
         assert_eq!(chords.len(), 2);
-        assert_eq!(chords[1].chord.root.note, 'D');
-        assert_eq!(chords[1].chord.root.accidental, Accidental::Flat);
+        assert_eq!(chords[1].chord.root.note(), 'D');
+        assert_eq!(chords[1].chord.root.accidental(), Accidental::Flat);
         assert_eq!(chords[1].chord.quality, ChordQuality::Minor7);
     }
 
@@ -1889,10 +1880,10 @@ mod tests {
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.chords.len(), 1);
         let chord = &bar0.chords[0].chord;
-        assert_eq!(chord.root.note, 'E');
+        assert_eq!(chord.root.note(), 'E');
         assert!(chord.alternate.is_some());
         let alt = chord.alternate.as_ref().unwrap();
-        assert_eq!(alt.root.note, 'E');
+        assert_eq!(alt.root.note(), 'E');
     }
 
     #[test]
@@ -1906,7 +1897,7 @@ mod tests {
         let song = parse(url).expect("parse");
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.chords.len(), 1);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         assert!(bar0.chords[0].chord.alternate.is_none());
     }
 
@@ -2056,15 +2047,15 @@ mod tests {
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.chords.len(), 4, "C7 + 2 slash + F7 = 4 entries");
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         assert_eq!(bar0.chords[1].kind, BarChordKind::SlashRepeat);
         // SlashRepeat carries a snapshot of the preceding chord so
         // consumers that introspect harmony see C7, not a sentinel.
-        assert_eq!(bar0.chords[1].chord.root.note, 'C');
+        assert_eq!(bar0.chords[1].chord.root.note(), 'C');
         assert_eq!(bar0.chords[2].kind, BarChordKind::SlashRepeat);
-        assert_eq!(bar0.chords[2].chord.root.note, 'C');
+        assert_eq!(bar0.chords[2].chord.root.note(), 'C');
         assert_eq!(bar0.chords[3].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[3].chord.root.note, 'F');
+        assert_eq!(bar0.chords[3].chord.root.note(), 'F');
     }
 
     #[test]
@@ -2082,7 +2073,7 @@ mod tests {
             "orphan pause-slash must not emit a chord entry"
         );
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
     }
 
     #[test]
@@ -2100,13 +2091,13 @@ mod tests {
         // 2 entries: Played C7 + SlashRepeat snapshot.
         assert_eq!(bar0.chords.len(), 2);
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         let alt = bar0.chords[0]
             .chord
             .alternate
             .as_deref()
             .expect("alternate must attach to the Played C7, not the SlashRepeat");
-        assert_eq!(alt.root.note, 'D');
+        assert_eq!(alt.root.note(), 'D');
         assert_eq!(bar0.chords[1].kind, BarChordKind::SlashRepeat);
         // The SlashRepeat snapshot must NOT carry the alternate;
         // it predates the `(D7)` paren in parse order.
@@ -2128,7 +2119,7 @@ mod tests {
         assert!(bars.len() >= 3, "expected at least 3 bars, got {bars:?}");
         assert_eq!(bars[1].chords.len(), 1, "middle bar carries one slash");
         assert_eq!(bars[1].chords[0].kind, BarChordKind::SlashRepeat);
-        assert_eq!(bars[1].chords[0].chord.root.note, 'C');
+        assert_eq!(bars[1].chords[0].chord.root.note(), 'C');
     }
 
     #[test]
@@ -2153,7 +2144,7 @@ mod tests {
             "p inside alternate paren must not emit a chord entry"
         );
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         // The `(p)` paren did not produce a valid alternate chord —
         // no alternate should be attached to C7.
         assert!(
@@ -2424,8 +2415,8 @@ mod tests {
         assert_eq!(song.title, "Sample Chart");
         assert_eq!(song.composer.as_deref(), Some("Sample Composer"));
         assert_eq!(song.style.as_deref(), Some("Medium Samba"));
-        assert_eq!(song.time_signature.numerator, 4);
-        assert_eq!(song.time_signature.denominator, 4);
+        assert_eq!(song.time_signature.numerator(), 4);
+        assert_eq!(song.time_signature.denominator(), 4);
         // Tempo and transpose default in the 6-field path.
         assert_eq!(song.tempo, None);
         assert_eq!(song.transpose, 0);
@@ -2459,8 +2450,8 @@ mod tests {
         // integration golden snapshot.
         let url = "irealbook://Tune=A==Style=C=n=[*AT34C|D|]";
         let song = parse(url).expect("parse `n` sentinel");
-        assert_eq!(song.time_signature.numerator, 3);
-        assert_eq!(song.time_signature.denominator, 4);
+        assert_eq!(song.time_signature.numerator(), 3);
+        assert_eq!(song.time_signature.denominator(), 4);
     }
 
     #[test]
@@ -2473,8 +2464,8 @@ mod tests {
         // silent regression on user charts.
         let url = "irealbook://Tune=A==Style=C=n=[*AC|D|]";
         let song = parse(url).expect("parse `n` without inline T..");
-        assert_eq!(song.time_signature.numerator, 4);
-        assert_eq!(song.time_signature.denominator, 4);
+        assert_eq!(song.time_signature.numerator(), 4);
+        assert_eq!(song.time_signature.denominator(), 4);
     }
 
     #[test]
@@ -2495,11 +2486,13 @@ mod tests {
             let url = format!("irealbook://Tune=A==Style=C=n=[*A{inline}C|D|]");
             let song = parse(&url).unwrap_or_else(|e| panic!("parse {inline}: {e:?}"));
             assert_eq!(
-                song.time_signature.numerator, num,
+                song.time_signature.numerator(),
+                num,
                 "{inline}: numerator mismatch"
             );
             assert_eq!(
-                song.time_signature.denominator, den,
+                song.time_signature.denominator(),
+                den,
                 "{inline}: denominator mismatch"
             );
         }
@@ -2513,8 +2506,8 @@ mod tests {
         // stream wins.
         let url = "irealbook://Test=A==Style=C=44=[*AT34C|D|]";
         let song = parse(url).expect("parse");
-        assert_eq!(song.time_signature.numerator, 3);
-        assert_eq!(song.time_signature.denominator, 4);
+        assert_eq!(song.time_signature.numerator(), 3);
+        assert_eq!(song.time_signature.denominator(), 4);
     }
 
     #[test]
@@ -2562,7 +2555,7 @@ mod tests {
         let song = parse(url).expect("parse");
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.chords.len(), 1);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         assert!(bar0.chords[0].chord.alternate.is_none());
     }
 
@@ -2573,8 +2566,8 @@ mod tests {
         let song = parse(url).expect("parse");
         let chord = &song.sections[0].bars[0].chords[0].chord;
         let alt = chord.alternate.as_ref().expect("alternate present");
-        assert_eq!(alt.root.note, 'C');
-        assert_eq!(alt.bass.map(|b| b.note), Some('G'));
+        assert_eq!(alt.root.note(), 'C');
+        assert_eq!(alt.bass.map(|b| b.note()), Some('G'));
     }
 
     // ---- Section-label vocabulary (#2432, #2450) ------------------
@@ -2626,7 +2619,7 @@ mod tests {
         );
         // The chord on the labelled bar must survive.
         assert_eq!(bars[1].chords.len(), 1);
-        assert_eq!(bars[1].chords[0].chord.root.note, 'D');
+        assert_eq!(bars[1].chords[0].chord.root.note(), 'D');
     }
 
     #[test]
@@ -2667,7 +2660,7 @@ mod tests {
             .flat_map(|s| s.bars.iter())
             .last()
             .expect("at least one bar");
-        assert_eq!(last_bar.chords[0].chord.root.note, 'F');
+        assert_eq!(last_bar.chords[0].chord.root.note(), 'F');
         // No bar in the song carries an orphan system_break_space
         // pointing at content that doesn't exist.
         for (i, bar) in song.sections[0].bars.iter().enumerate() {
@@ -2698,7 +2691,7 @@ mod tests {
             .sections
             .iter()
             .flat_map(|s| s.bars.iter())
-            .find(|b| b.chords.iter().any(|c| c.chord.root.note == 'D'))
+            .find(|b| b.chords.iter().any(|c| c.chord.root.note() == 'D'))
             .expect("bar with chord D must exist");
         assert_eq!(
             bar_d.system_break_space, 2,
@@ -2724,7 +2717,7 @@ mod tests {
         );
         // The chord on the labelled bar must survive — the `f`
         // branch consumes one character, not the chord that follows.
-        assert_eq!(bars[1].chords[0].chord.root.note, 'D');
+        assert_eq!(bars[1].chords[0].chord.root.note(), 'D');
     }
 
     #[test]
@@ -2738,7 +2731,7 @@ mod tests {
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.symbol, Some(MusicalSymbol::Fermata));
         assert_eq!(bar0.chords.len(), 1);
-        assert_eq!(bar0.chords[0].chord.root.note, 'G');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'G');
     }
 
     #[test]
@@ -2836,7 +2829,7 @@ mod tests {
         let song = parse(url).expect("parse");
         let bar0 = &song.sections[0].bars[0];
         assert_eq!(bar0.chords.len(), 1);
-        assert_eq!(bar0.chords[0].chord.root.note, 'G');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'G');
         assert_eq!(bar0.chords[0].size, ChordSize::Small);
     }
 

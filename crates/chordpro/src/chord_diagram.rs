@@ -9,15 +9,7 @@
 //! ```
 //! use chordsketch_chordpro::chord_diagram::{DiagramData, render_svg};
 //!
-//! let data = DiagramData {
-//!     name: "Am".to_string(),
-//!     display_name: None,
-//!     strings: 6,
-//!     frets_shown: 5,
-//!     base_fret: 1,
-//!     frets: vec![-1, 0, 2, 2, 1, 0],
-//!     fingers: vec![],
-//! };
+//! let data = DiagramData::from_raw("Am", "base-fret 1 frets x 0 2 2 1 0", 6).unwrap();
 //! let svg = render_svg(&data);
 //! assert!(svg.contains("<svg"));
 //! assert!(svg.contains("Am"));
@@ -43,6 +35,7 @@ pub const MAX_FRETS_SHOWN: usize = 24;
 
 /// Data needed to render a chord diagram.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DiagramData {
     /// Chord name (identifier used for matching).
     pub name: String,
@@ -106,15 +99,7 @@ impl DiagramData {
     /// use chordsketch_chordpro::chord_diagram::DiagramData;
     ///
     /// // Open C major on guitar (x32010), standard EADGBE tuning.
-    /// let c = DiagramData {
-    ///     name: "C".to_string(),
-    ///     display_name: None,
-    ///     strings: 6,
-    ///     frets_shown: 5,
-    ///     base_fret: 1,
-    ///     frets: vec![-1, 3, 2, 0, 1, 0],
-    ///     fingers: vec![0, 3, 2, 0, 1, 0],
-    /// };
+    /// let c = DiagramData::from_raw("C", "base-fret 1 frets x 3 2 0 1 0 fingers 0 3 2 0 1 0", 6).unwrap();
     /// let tuning = [40, 45, 50, 55, 59, 64];
     /// // Low E muted; A+3=48 (C3), D+2=52 (E3), G open=55 (G3),
     /// // B+1=60 (C4), high-e open=64 (E4).
@@ -1206,15 +1191,7 @@ pub fn render_svg(data: &DiagramData) -> String {
 ///     DiagramData, Orientation, render_svg_with_orientation,
 /// };
 ///
-/// let data = DiagramData {
-///     name: "Am".to_string(),
-///     display_name: None,
-///     strings: 6,
-///     frets_shown: 5,
-///     base_fret: 1,
-///     frets: vec![-1, 0, 2, 2, 1, 0],
-///     fingers: vec![],
-/// };
+/// let data = DiagramData::from_raw("Am", "base-fret 1 frets x 0 2 2 1 0", 6).unwrap();
 /// let svg = render_svg_with_orientation(&data, Orientation::Horizontal);
 /// assert!(svg.contains("chord-diagram-horizontal"));
 /// ```
@@ -1243,15 +1220,7 @@ pub fn render_svg_with_orientation(data: &DiagramData, orientation: Orientation)
 ///     DiagramData, DiagramSize, Orientation, render_svg_with_options,
 /// };
 ///
-/// let data = DiagramData {
-///     name: "Am".to_string(),
-///     display_name: None,
-///     strings: 6,
-///     frets_shown: 5,
-///     base_fret: 1,
-///     frets: vec![-1, 0, 2, 2, 1, 0],
-///     fingers: vec![],
-/// };
+/// let data = DiagramData::from_raw("Am", "base-fret 1 frets x 0 2 2 1 0", 6).unwrap();
 /// let svg = render_svg_with_options(&data, Orientation::Vertical, DiagramSize::Compact);
 /// assert!(svg.contains("chord-diagram-compact"));
 /// ```
@@ -1860,17 +1829,13 @@ pub fn render_ascii(data: &DiagramData) -> String {
 /// ```
 /// use chordsketch_chordpro::chord_diagram::{KeyboardVoicing, render_keyboard_svg};
 ///
-/// let v = KeyboardVoicing {
-///     name: "Cmaj7".to_string(),
-///     display_name: None,
-///     keys: vec![60, 64, 67, 71],
-///     root_key: 60,
-/// };
+/// let v = KeyboardVoicing::new("Cmaj7", vec![60, 64, 67, 71], 60);
 /// let svg = render_keyboard_svg(&v);
 /// assert!(svg.contains("<svg"));
 /// assert!(svg.contains("Cmaj7"));
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct KeyboardVoicing {
     /// Chord name (identifier used for matching).
     pub name: String,
@@ -1892,6 +1857,17 @@ pub struct KeyboardVoicing {
 }
 
 impl KeyboardVoicing {
+    /// Creates a voicing without a display-name override.
+    #[must_use]
+    pub fn new(name: impl Into<String>, keys: Vec<u8>, root_key: u8) -> Self {
+        Self {
+            name: name.into(),
+            display_name: None,
+            keys,
+            root_key,
+        }
+    }
+
     /// Returns the title to display above the diagram.
     ///
     /// Uses the `display_name` override if present, otherwise falls back to `name`.
@@ -2091,12 +2067,7 @@ pub fn normalise_keyboard_keys(keys: &[u8], root_key: u8) -> (Vec<u8>, u8) {
 /// ```
 /// use chordsketch_chordpro::chord_diagram::{KeyboardVoicing, render_keyboard_svg};
 ///
-/// let v = KeyboardVoicing {
-///     name: "Am".to_string(),
-///     display_name: None,
-///     keys: vec![69, 72, 76],
-///     root_key: 69,
-/// };
+/// let v = KeyboardVoicing::new("Am", vec![69, 72, 76], 69);
 /// let svg = render_keyboard_svg(&v);
 /// assert!(svg.contains("<svg"));
 /// assert!(svg.contains("Am"));
@@ -2124,12 +2095,7 @@ pub fn render_keyboard_svg(voicing: &KeyboardVoicing) -> String {
 ///     DiagramSize, KeyboardVoicing, render_keyboard_svg_with_size,
 /// };
 ///
-/// let v = KeyboardVoicing {
-///     name: "Am".to_string(),
-///     display_name: None,
-///     keys: vec![69, 72, 76],
-///     root_key: 69,
-/// };
+/// let v = KeyboardVoicing::new("Am", vec![69, 72, 76], 69);
 /// let svg = render_keyboard_svg_with_size(&v, DiagramSize::Compact);
 /// assert!(svg.contains("keyboard-diagram-compact"));
 /// ```

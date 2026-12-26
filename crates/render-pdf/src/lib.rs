@@ -1318,7 +1318,7 @@ fn render_lyrics(
         if let Some(ref name) = chord_display {
             doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
         }
-        let text_w = text_width(&seg.text, lyrics_size);
+        let text_w = text_width(seg.text(), lyrics_size);
         let chord_w = chord_display.as_ref().map_or(0.0, |name| {
             text_width_in(name, chord_size, Font::HelveticaBold) + 2.0
         });
@@ -1362,10 +1362,10 @@ fn render_lyrics_spans(lyrics: &LyricsLine, font_size: f32, doc: &mut PdfDocumen
     }
     for seg in &lyrics.segments {
         if seg.has_markup() {
-            x = render_span_list(&seg.spans, doc, x, y, font_size, false, false);
+            x = render_span_list(seg.spans(), doc, x, y, font_size, false, false);
         } else {
-            doc.text_at_raw(&seg.text, Font::Helvetica, font_size, x, y);
-            x += text_width(&seg.text, font_size);
+            doc.text_at_raw(seg.text(), Font::Helvetica, font_size, x, y);
+            x += text_width(seg.text(), font_size);
         }
     }
     if clip {
@@ -1423,6 +1423,10 @@ fn render_span_list(
                         .is_some_and(|s| s.eq_ignore_ascii_case("italic"));
                 x = render_span_list(children, doc, x, y, font_size, span_bold, span_italic);
             }
+            _ => {
+                let plain = [TextSpan::Plain(span.plain_text())];
+                x = render_span_list(&plain, doc, x, y, font_size, bold, italic);
+            }
         }
     }
     x
@@ -1467,12 +1471,12 @@ fn render_directive(
                 .collect();
             if !keys_u8.is_empty() {
                 let root = keys_u8[0];
-                let voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing {
-                    name: def.name.clone(),
-                    display_name: def.display.clone(),
-                    keys: keys_u8,
-                    root_key: root,
-                };
+                let mut voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing::new(
+                    def.name.clone(),
+                    keys_u8,
+                    root,
+                );
+                voicing.display_name = def.display.clone();
                 render_keyboard_diagram_pdf(&voicing, doc);
                 return;
             }
@@ -2436,6 +2440,7 @@ fn render_comment(style: CommentStyle, text: &str, doc: &mut PdfDocument) {
         // Sister-site to `chordsketch-render-html`'s
         // `comment--highlight` class.
         CommentStyle::Highlight => Font::HelveticaBold,
+        _ => Font::Helvetica,
     };
     if style == CommentStyle::Boxed {
         let padding = 3.0_f32;
@@ -6286,14 +6291,17 @@ mod chord_diagram_pdf_tests {
             chord_diagram::{DiagramData, Orientation},
             internal::chord_diagram::MAX_BASE_FRET,
         };
-        let make = |base_fret: u32| DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: 5,
-            base_fret,
-            frets: vec![-1, 0, 2, 2, 1, 0],
-            fingers: vec![],
+        let make = |base_fret: u32| {
+            let mut built =
+                DiagramData::from_raw_infer("X", "base-fret 1 frets 0 0 0 0 0 0").unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = 6;
+            built.frets_shown = 5;
+            built.base_fret = base_fret;
+            built.frets = vec![-1, 0, 2, 2, 1, 0];
+            built.fingers = vec![];
+            built
         };
         for bad in [0u32, MAX_BASE_FRET + 1] {
             for orientation in [Orientation::Vertical, Orientation::Horizontal] {
@@ -6430,14 +6438,20 @@ mod chord_diagram_pdf_tests {
     fn test_render_chord_diagram_pdf_single_string_no_panic() {
         // Direct construction with strings=1 (below MIN_STRINGS) should
         // return early without panicking.
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 1,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![0],
-            fingers: vec![],
+        let data = {
+            let mut built = chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer(
+                "X",
+                "base-fret 1 frets 0 0 0 0 0 0",
+            )
+            .unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = 1;
+            built.frets_shown = 5;
+            built.base_fret = 1;
+            built.frets = vec![0];
+            built.fingers = vec![];
+            built
         };
         let mut doc = PdfDocument::new();
         render_chord_diagram_pdf(
@@ -6450,14 +6464,20 @@ mod chord_diagram_pdf_tests {
 
     #[test]
     fn test_render_chord_diagram_pdf_zero_strings_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 0,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![],
-            fingers: vec![],
+        let data = {
+            let mut built = chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer(
+                "X",
+                "base-fret 1 frets 0 0 0 0 0 0",
+            )
+            .unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = 0;
+            built.frets_shown = 5;
+            built.base_fret = 1;
+            built.frets = vec![];
+            built.fingers = vec![];
+            built
         };
         let mut doc = PdfDocument::new();
         render_chord_diagram_pdf(
@@ -6470,14 +6490,20 @@ mod chord_diagram_pdf_tests {
 
     #[test]
     fn test_render_chord_diagram_pdf_exceeding_max_strings_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![0; chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1],
-            fingers: vec![],
+        let data = {
+            let mut built = chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer(
+                "X",
+                "base-fret 1 frets 0 0 0 0 0 0",
+            )
+            .unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1;
+            built.frets_shown = 5;
+            built.base_fret = 1;
+            built.frets = vec![0; chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1];
+            built.fingers = vec![];
+            built
         };
         let mut doc = PdfDocument::new();
         render_chord_diagram_pdf(
@@ -6490,14 +6516,20 @@ mod chord_diagram_pdf_tests {
 
     #[test]
     fn test_render_chord_diagram_pdf_zero_frets_shown_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: 0,
-            base_fret: 1,
-            frets: vec![0; 6],
-            fingers: vec![],
+        let data = {
+            let mut built = chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer(
+                "X",
+                "base-fret 1 frets 0 0 0 0 0 0",
+            )
+            .unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = 6;
+            built.frets_shown = 0;
+            built.base_fret = 1;
+            built.frets = vec![0; 6];
+            built.fingers = vec![];
+            built
         };
         let mut doc = PdfDocument::new();
         render_chord_diagram_pdf(
@@ -6510,14 +6542,20 @@ mod chord_diagram_pdf_tests {
 
     #[test]
     fn test_render_chord_diagram_pdf_exceeding_max_frets_shown_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: chordsketch_chordpro::internal::chord_diagram::MAX_FRETS_SHOWN + 1,
-            base_fret: 1,
-            frets: vec![0; 6],
-            fingers: vec![],
+        let data = {
+            let mut built = chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer(
+                "X",
+                "base-fret 1 frets 0 0 0 0 0 0",
+            )
+            .unwrap();
+            built.name = "X".to_string();
+            built.display_name = None;
+            built.strings = 6;
+            built.frets_shown = chordsketch_chordpro::internal::chord_diagram::MAX_FRETS_SHOWN + 1;
+            built.base_fret = 1;
+            built.frets = vec![0; 6];
+            built.fingers = vec![];
+            built
         };
         let mut doc = PdfDocument::new();
         render_chord_diagram_pdf(
@@ -7157,13 +7195,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_explicit_width() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: Some("200".to_string()),
-            height: None,
-            scale: None,
-            title: None,
-            anchor: None,
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.src = "test.jpg".to_string();
+            built.width = Some("200".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         assert!((w - 200.0).abs() < 0.01);
@@ -7172,13 +7208,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_explicit_height() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: None,
-            height: Some("100".to_string()),
-            scale: None,
-            title: None,
-            anchor: None,
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.src = "test.jpg".to_string();
+            built.height = Some("100".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 200.0, 2.0);
         assert!((w - 200.0).abs() < 0.01);
@@ -7187,13 +7221,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_scale() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: None,
-            height: None,
-            scale: Some("0.5".to_string()),
-            title: None,
-            anchor: None,
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.src = "test.jpg".to_string();
+            built.scale = Some("0.5".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         assert!((w - 200.0).abs() < 0.01);
@@ -7210,9 +7242,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_percentage_width() {
-        let attrs = ImageAttributes {
-            width: Some("50%".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.width = Some("50%".to_string());
+            built
         };
         // 50% of 400 = 200, height derived from aspect ratio.
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
@@ -7222,9 +7255,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_percentage_height() {
-        let attrs = ImageAttributes {
-            height: Some("50%".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.height = Some("50%".to_string());
+            built
         };
         // 50% of 300 = 150, width derived from aspect ratio.
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
@@ -7234,10 +7268,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_percentage_both() {
-        let attrs = ImageAttributes {
-            width: Some("75%".to_string()),
-            height: Some("50%".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.width = Some("75%".to_string());
+            built.height = Some("50%".to_string());
+            built
         };
         // 75% of 400 = 300, 50% of 300 = 150
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
@@ -7279,13 +7314,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_infinite_scale_rejected() {
-        let attrs = ImageAttributes {
-            src: String::new(),
-            width: None,
-            height: None,
-            scale: Some("inf".to_string()),
-            title: None,
-            anchor: None,
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.src = String::new();
+            built.scale = Some("inf".to_string());
+            built
         };
         // With infinite scale rejected, should fall back to native dimensions.
         let (w, h) = compute_image_dimensions(&attrs, 100.0, 200.0, 0.5);
@@ -7295,13 +7328,11 @@ mod jpeg_tests {
 
     #[test]
     fn test_compute_image_dimensions_nan_scale_rejected() {
-        let attrs = ImageAttributes {
-            src: String::new(),
-            width: None,
-            height: None,
-            scale: Some("NaN".to_string()),
-            title: None,
-            anchor: None,
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.src = String::new();
+            built.scale = Some("NaN".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 100.0, 200.0, 0.5);
         assert!((w - 100.0).abs() < 0.01);
@@ -7346,9 +7377,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_negative_scale_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            scale: Some("-1".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.scale = Some("-1".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         // Negative scale is rejected; native dimensions are used.
@@ -7358,9 +7390,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_negative_width_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            width: Some("-200".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.width = Some("-200".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         assert!((w - 400.0).abs() < 0.01);
@@ -7369,9 +7402,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_negative_height_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            height: Some("-150".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.height = Some("-150".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         assert!((w - 400.0).abs() < 0.01);
@@ -7380,9 +7414,10 @@ mod jpeg_tests {
 
     #[test]
     fn test_zero_scale_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            scale: Some("0".to_string()),
-            ..Default::default()
+        let attrs = {
+            let mut built = ImageAttributes::default();
+            built.scale = Some("0".to_string());
+            built
         };
         let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
         assert!((w - 400.0).abs() < 0.01);

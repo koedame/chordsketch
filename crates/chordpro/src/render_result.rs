@@ -229,6 +229,7 @@ pub fn validate_ambiguous_chords(song: &Song, warnings: &mut Vec<String>) {
 /// directly. Callers can inspect and display warnings as they see fit.
 #[derive(Debug, Clone)]
 #[must_use]
+#[non_exhaustive]
 pub struct RenderResult<T> {
     /// The rendered output.
     pub output: T,

@@ -322,9 +322,10 @@ mod tests {
     fn song_with_bars(per_section: &[usize]) -> IrealSong {
         let mut song = IrealSong::new();
         for (i, count) in per_section.iter().enumerate() {
-            song.sections.push(Section {
-                label: SectionLabel::Letter(['A', 'B', 'C', 'D'][i]),
-                bars: (0..*count).map(|_| Bar::new()).collect(),
+            song.sections.push({
+                let mut built = Section::new(SectionLabel::Letter(['A', 'B', 'C', 'D'][i]));
+                built.bars = (0..*count).map(|_| Bar::new()).collect();
+                built
             });
         }
         song
@@ -470,13 +471,15 @@ mod tests {
         // push a `section_row_starts` entry so marker layers
         // (#2059) can index in lockstep with `song.sections`.
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: (0..MAX_BARS).map(|_| Bar::new()).collect(),
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = (0..MAX_BARS).map(|_| Bar::new()).collect();
+            built
         });
-        song.sections.push(Section {
-            label: SectionLabel::Letter('B'),
-            bars: vec![Bar::new(), Bar::new()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('B'));
+            built.bars = vec![Bar::new(), Bar::new()];
+            built
         });
         let layout = compute_layout(&song);
         assert_eq!(
@@ -492,10 +495,7 @@ mod tests {
         use crate::page::MAX_SECTIONS;
         let mut song = IrealSong::new();
         for _ in 0..(MAX_SECTIONS + 100) {
-            song.sections.push(Section {
-                label: SectionLabel::Letter('A'),
-                bars: Vec::new(),
-            });
+            song.sections.push(Section::new(SectionLabel::Letter('A')));
         }
         let layout = compute_layout(&song);
         assert!(
@@ -535,9 +535,10 @@ mod tests {
         let mut song = IrealSong::new();
         let mut bars: Vec<Bar> = (0..5).map(|_| Bar::new()).collect();
         bars[4].system_break_space = 2;
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars,
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = bars;
+            built
         });
         let layout = compute_layout(&song);
         // Bar 0 sits on row 0 — no offset (it's the first row
@@ -560,9 +561,10 @@ mod tests {
         let mut song = IrealSong::new();
         let mut bars: Vec<Bar> = (0..4).map(|_| Bar::new()).collect();
         bars[2].system_break_space = 2;
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars,
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = bars;
+            built
         });
         let layout = compute_layout(&song);
         for bar in &layout.bars {
@@ -583,9 +585,10 @@ mod tests {
         let mut bars: Vec<Bar> = (0..9).map(|_| Bar::new()).collect();
         bars[4].system_break_space = 1; // row 1 first bar
         bars[8].system_break_space = 2; // row 2 first bar
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars,
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = bars;
+            built
         });
         let layout = compute_layout(&song);
         assert_eq!(layout.bars[0].y, GRID_TOP);
@@ -607,9 +610,10 @@ mod tests {
         let mut song = IrealSong::new();
         let mut bars: Vec<Bar> = (0..2).map(|_| Bar::new()).collect();
         bars[0].system_break_space = 3;
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars,
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = bars;
+            built
         });
         let layout = compute_layout(&song);
         assert_eq!(layout.bars[0].y, GRID_TOP + 3 * VERTICAL_BREAK_PER_LEVEL,);

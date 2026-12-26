@@ -10,19 +10,15 @@
 //!
 //! # Public-field mutation contract
 //!
-//! Every struct in this module exposes its fields as `pub`, deliberately,
-//! so test fixtures and builders can mutate the AST inline. The
-//! validating constructors ([`TimeSignature::new`], [`Ending::new`],
-//! [`BeatPosition::on_beat`]) and the [`crate::json::FromJson`]
-//! deserializer enforce the documented value ranges; **direct
-//! field mutation bypasses those checks**. Downstream consumers
-//! (renderer in #2057, URL writer in #2052) are expected to treat
-//! ASTs constructed by anything other than a documented constructor /
-//! parser as untrusted and re-validate at their own boundary.
-//! In particular: [`TimeSignature::numerator`] / [`TimeSignature::denominator`],
-//! [`IrealSong::transpose`], [`BeatPosition::subdivision`], and
-//! [`ChordRoot::note`] all carry doc-comment ranges that the type system
-//! does not enforce.
+//! The structs in this module are `#[non_exhaustive]` where the chart
+//! model can gain fields, so build them with their constructors and then
+//! assign the `pub` fields. [`ChordRoot`], [`TimeSignature`] and
+//! [`BeatGrouping`] keep their fields private because their value ranges
+//! are checked at construction.
+//!
+//! The remaining ranged `pub` fields ([`IrealSong::transpose`] and
+//! [`BeatPosition::subdivision`]) are not enforced by the type system, so
+//! renderers and the URL writer re-validate them at their own boundary.
 
 use std::num::NonZeroU8;
 
@@ -38,6 +34,7 @@ use std::num::NonZeroU8;
 /// are represented at a higher layer as a `Vec<IrealSong>`; this
 /// struct models exactly one chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IrealSong {
     /// Title of the tune. Empty string if the chart did not declare
     /// one, mirroring the iReal Pro app's tolerance for unnamed
@@ -104,6 +101,7 @@ impl Default for IrealSong {
 /// "Verse" / "Chorus" / "Intro" / "Outro". Both are representable
 /// via [`SectionLabel`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Section {
     /// The section's label. See [`SectionLabel`] for the supported
     /// shapes.
@@ -142,6 +140,7 @@ impl Section {
 /// `SectionLabel::Chorus` etc. now receive `Custom("Chorus")` /
 /// `Custom("Bridge")` from the convert crate (`to_ireal.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SectionLabel {
     /// A single uppercase letter — the canonical jazz-form label.
     Letter(char),
@@ -169,6 +168,7 @@ pub enum SectionLabel {
 /// number, and an optional musical symbol attached to the bar (e.g.
 /// the segno or coda mark).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Bar {
     /// Opening barline. Defaults to [`BarLine::Single`] for
     /// mid-section bars.
@@ -321,6 +321,7 @@ impl Bar {
 /// Reference:
 /// <https://www.irealpro.com/ireal-pro-custom-chord-chart-protocol>
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StaffText {
     /// Free-form caption, optionally raised by a vertical offset.
     ///
@@ -341,6 +342,7 @@ pub enum StaffText {
     /// boundary (catch the producer bug early) while a Rust
     /// constructor is a builder ergonomics path (don't make callers
     /// re-clamp).
+    #[non_exhaustive]
     Text {
         /// The caption body (everything after the optional `*XY`
         /// prefix, before the closing `>`).
@@ -478,6 +480,7 @@ impl Default for Bar {
 
 /// Barline shape at a bar boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BarLine {
     /// Single barline `|`.
     Single,
@@ -499,6 +502,7 @@ pub enum BarLine {
 /// only way to express an empty-label bracket is through the
 /// dedicated [`Ending::Untitled`] variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Ending {
     /// Numbered bracket — spec tokens `N1`, `N2`, `N3`, …
     Numbered(NonZeroU8),
@@ -540,6 +544,7 @@ impl Ending {
 /// carries the slot index plus an optional sub-beat fraction for
 /// charts that mark "and-of-2" or similar.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BarChord {
     /// The chord at this position.
     ///
@@ -584,6 +589,7 @@ pub struct BarChord {
 /// — "Slash: Sometimes we might want to add slash symbol to indicate
 /// that we want to repeat the preceding chord: `|C7ppF7|`".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BarChordKind {
     /// A regular chord — the renderer paints chord typography.
     #[default]
@@ -595,9 +601,7 @@ pub enum BarChordKind {
 }
 
 impl BarChord {
-    /// Constructs a regular [`BarChordKind::Played`] entry. Prefer
-    /// this over a struct literal so the `kind` field is decided
-    /// at the call site rather than relying on `Default`.
+    /// Constructs a regular [`BarChordKind::Played`] entry.
     #[must_use]
     pub fn played(chord: Chord, position: BeatPosition, size: ChordSize) -> Self {
         Self {
@@ -636,6 +640,7 @@ impl BarChord {
 /// "all the following chord symbols will be narrower until an `l`
 /// symbol is encountered" wording.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChordSize {
     /// Normal-sized chord. The renderer uses
     /// [`crate`]-level chord font-size constants unmodified.
@@ -689,6 +694,7 @@ impl BeatPosition {
 /// `bass.is_none()` means "no slash". Equality is by all three
 /// fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Chord {
     /// Root note of the chord.
     pub root: ChordRoot,
@@ -719,29 +725,38 @@ impl Chord {
 /// A root or bass note: pitch class + accidental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChordRoot {
-    /// The diatonic letter (`A` … `G`). Stored as the uppercase
-    /// ASCII letter so the value is a structural enum-like key
-    /// without the round-trip cost of a real `enum`. The
-    /// [`crate::json::FromJson`] deserializer enforces the
-    /// `A..=G` range; direct field assignment does not.
-    pub note: char,
-    /// Accidental on the root.
-    pub accidental: Accidental,
+    note: char,
+    accidental: Accidental,
 }
 
 impl ChordRoot {
-    /// Creates a root with a natural accidental.
-    ///
-    /// `note` is expected to be an uppercase ASCII letter in `'A'..='G'`.
-    /// No validation is performed here — enforcing valid note letters is
-    /// the responsibility of the iReal URL parser (#2054), which is the
-    /// public-API entry point.
+    /// Creates a root, returning `None` if `note` is not an uppercase
+    /// ASCII letter in `'A'..='G'`.
     #[must_use]
-    pub const fn natural(note: char) -> Self {
-        Self {
-            note,
-            accidental: Accidental::Natural,
+    pub const fn new(note: char, accidental: Accidental) -> Option<Self> {
+        match note {
+            'A'..='G' => Some(Self { note, accidental }),
+            _ => None,
         }
+    }
+
+    /// Creates a root with a natural accidental, returning `None` if
+    /// `note` is not an uppercase ASCII letter in `'A'..='G'`.
+    #[must_use]
+    pub const fn natural(note: char) -> Option<Self> {
+        Self::new(note, Accidental::Natural)
+    }
+
+    /// The diatonic letter, `'A'..='G'`.
+    #[must_use]
+    pub const fn note(self) -> char {
+        self.note
+    }
+
+    /// The accidental on the letter.
+    #[must_use]
+    pub const fn accidental(self) -> Accidental {
+        self.accidental
     }
 }
 
@@ -766,6 +781,7 @@ pub enum Accidental {
 /// format permits, and lets the rendering crate (#2057) decide on
 /// glyph mapping without an enum-bloat refactor here.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChordQuality {
     /// Major triad (e.g. `C`).
     Major,
@@ -804,16 +820,12 @@ pub enum ChordQuality {
 ///
 /// `numerator` is in `1 ..= 12` for representable iReal time
 /// signatures (the iReal app accepts up to 12/x), and `denominator`
-/// is one of 2, 4, or 8. This range is enforced at construction by
-/// [`TimeSignature::new`]; the public fields are still settable so
-/// callers building ASTs in tests can intentionally exercise edge
-/// cases.
+/// is one of 2, 4, or 8. [`TimeSignature::new`] is the only way to
+/// build one, so every value is in range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeSignature {
-    /// Beats per bar.
-    pub numerator: u8,
-    /// Beat unit (typically 2, 4, or 8).
-    pub denominator: u8,
+    numerator: u8,
+    denominator: u8,
 }
 
 impl TimeSignature {
@@ -834,6 +846,18 @@ impl TimeSignature {
             }),
             _ => None,
         }
+    }
+
+    /// Beats per bar.
+    #[must_use]
+    pub const fn numerator(self) -> u8 {
+        self.numerator
+    }
+
+    /// Beat unit: 2, 4, or 8.
+    #[must_use]
+    pub const fn denominator(self) -> u8 {
+        self.denominator
     }
 }
 
@@ -859,7 +883,10 @@ impl Default for KeySignature {
     fn default() -> Self {
         // C major matches iReal Pro's implicit default.
         Self {
-            root: ChordRoot::natural('C'),
+            root: ChordRoot {
+                note: 'C',
+                accidental: Accidental::Natural,
+            },
             mode: KeyMode::Major,
         }
     }
@@ -899,6 +926,7 @@ pub enum KeyMode {
 ///
 /// Spec: <https://www.irealpro.com/ireal-pro-custom-chord-chart-protocol>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JumpTarget {
     /// Bare `<D.C.>` / `<D.S.>` with no destination attached.
     Unspecified,
@@ -927,6 +955,7 @@ pub enum JumpTarget {
 /// [`JumpTarget::Unspecified`] rather than a separate variant; the
 /// renderer and converter dispatch on the contained target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MusicalSymbol {
     /// Segno mark (𝄋).
     Segno,

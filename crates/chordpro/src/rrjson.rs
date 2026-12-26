@@ -228,6 +228,7 @@ impl fmt::Display for Value {
 
 /// An error encountered during RRJSON parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParseError {
     /// Human-readable error message.
     pub message: String,

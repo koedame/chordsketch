@@ -303,6 +303,7 @@ fn render_song_impl(
                 chorus.record(line);
                 output.push(String::new());
             }
+            _ => {}
         }
     }
 
@@ -566,7 +567,7 @@ fn render_lyrics(
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = expand_tabs(&replace_terminal_control_chars(&segment.text), lyric_width);
+        let text = expand_tabs(&replace_terminal_control_chars(segment.text()), lyric_width);
         let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
@@ -752,6 +753,7 @@ fn render_comment(style: CommentStyle, text: &str, output: &mut Vec<String>) {
         CommentStyle::Italic => output.push(format!("(*{text}*)")),
         CommentStyle::Boxed => output.push(format!("[{text}]")),
         CommentStyle::Highlight => output.push(format!("<<{text}>>")),
+        _ => output.push(format!("({text})")),
     }
 }
 

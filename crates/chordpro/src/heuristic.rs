@@ -37,6 +37,7 @@ use crate::ast::{Chord, Directive, Line, LyricsLine, LyricsSegment, Song};
 
 /// Classification of an input text format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InputFormat {
     /// The input is ChordPro format (directives or inline chord notation).
     ChordPro,
@@ -64,6 +65,7 @@ pub enum InputFormat {
 /// assert_eq!(format, InputFormat::PlainChordLyrics);
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PlainTextImporter {
     /// Minimum fraction of whitespace-separated tokens that must be valid chord
     /// names for a line to be classified as a chord line. Default: `0.5`.

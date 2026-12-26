@@ -22,8 +22,6 @@
 
 use chordsketch_ireal::{Chord, ChordQuality, ChordRoot};
 
-use crate::note_glyph_or_fallback;
-
 /// Role of a typography span. The renderer maps each role to a
 /// font size and baseline shift.
 ///
@@ -34,6 +32,7 @@ use crate::note_glyph_or_fallback;
 /// same smaller size. The four span kinds map to those four
 /// metric positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SpanKind {
     /// Root letter only (no accidental), base size, on the chord
     /// baseline. The accidental — when present — is split out into
@@ -53,8 +52,24 @@ pub enum SpanKind {
     Bass,
 }
 
+impl SpanKind {
+    /// The kind's name as the language bindings report it, spelled like the
+    /// variant.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Root => "Root",
+            Self::Accidental => "Accidental",
+            Self::Extension => "Extension",
+            Self::Slash => "Slash",
+            Self::Bass => "Bass",
+        }
+    }
+}
+
 /// One run of glyphs sharing a font size and baseline shift.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TypographySpan {
     /// Display string for this span. The accidental glyph is
     /// `\u{266D}` (♭) / `\u{266F}` (♯) — XML reserved characters
@@ -67,6 +82,7 @@ pub struct TypographySpan {
 
 /// Typography decomposition of a chord, ready for SVG emission.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChordTypography {
     /// Spans in left-to-right order. Always starts with one
     /// [`SpanKind::Root`]; followed optionally by one
@@ -116,12 +132,12 @@ fn push_letter_with_accidental(
     letter_kind: SpanKind,
 ) {
     let mut letter = String::with_capacity(1);
-    letter.push(note_glyph_or_fallback(root.note));
+    letter.push(root.note());
     spans.push(TypographySpan {
         text: letter,
         kind: letter_kind,
     });
-    let acc = match root.accidental {
+    let acc = match root.accidental() {
         chordsketch_ireal::Accidental::Natural => "",
         chordsketch_ireal::Accidental::Flat => "\u{266D}",
         chordsketch_ireal::Accidental::Sharp => "\u{266F}",
@@ -164,6 +180,7 @@ fn quality_extension(q: &ChordQuality) -> String {
         // Without this step, a chord like `B♭^9` shows as the
         // literal `B♭^9` instead of `B♭Δ9`.
         ChordQuality::Custom(s) => translate_url_shorthand(s),
+        _ => "?".to_string(),
     }
 }
 
@@ -269,7 +286,7 @@ mod tests {
 
     #[test]
     fn major_triad_has_only_a_root_span() {
-        let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Major);
+        let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major);
         let typo = chord_to_typography(&chord);
         assert_eq!(span_kinds(&typo.spans), vec![SpanKind::Root]);
         assert_eq!(span_texts(&typo.spans), vec!["C"]);
@@ -277,7 +294,7 @@ mod tests {
 
     #[test]
     fn minor_seventh_splits_into_root_and_extension() {
-        let chord = Chord::triad(ChordRoot::natural('A'), ChordQuality::Minor7);
+        let chord = Chord::triad(ChordRoot::natural('A').unwrap(), ChordQuality::Minor7);
         let typo = chord_to_typography(&chord);
         assert_eq!(
             span_kinds(&typo.spans),
@@ -289,10 +306,7 @@ mod tests {
     #[test]
     fn flat_root_emits_unicode_flat_glyph_in_root_span() {
         let chord = Chord::triad(
-            ChordRoot {
-                note: 'B',
-                accidental: Accidental::Flat,
-            },
+            ChordRoot::new('B', Accidental::Flat).unwrap(),
             ChordQuality::Dominant7,
         );
         let typo = chord_to_typography(&chord);
@@ -309,11 +323,10 @@ mod tests {
 
     #[test]
     fn slash_chord_emits_root_extension_slash_bass() {
-        let chord = Chord {
-            root: ChordRoot::natural('C'),
-            quality: ChordQuality::Major7,
-            bass: Some(ChordRoot::natural('G')),
-            alternate: None,
+        let chord = {
+            let mut built = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7);
+            built.bass = Some(ChordRoot::natural('G').unwrap());
+            built
         };
         let typo = chord_to_typography(&chord);
         assert_eq!(
@@ -330,11 +343,10 @@ mod tests {
 
     #[test]
     fn slash_chord_without_quality_skips_extension_span() {
-        let chord = Chord {
-            root: ChordRoot::natural('C'),
-            quality: ChordQuality::Major,
-            bass: Some(ChordRoot::natural('E')),
-            alternate: None,
+        let chord = {
+            let mut built = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major);
+            built.bass = Some(ChordRoot::natural('E').unwrap());
+            built
         };
         let typo = chord_to_typography(&chord);
         assert_eq!(
@@ -347,7 +359,7 @@ mod tests {
     #[test]
     fn custom_quality_becomes_single_extension_span_verbatim() {
         let chord = Chord::triad(
-            ChordRoot::natural('C'),
+            ChordRoot::natural('C').unwrap(),
             ChordQuality::Custom("13\u{266F}11".into()),
         );
         let typo = chord_to_typography(&chord);
@@ -356,37 +368,11 @@ mod tests {
     }
 
     #[test]
-    fn out_of_range_root_uses_question_mark_fallback() {
-        let chord = Chord::triad(
-            ChordRoot {
-                note: 'X',
-                accidental: Accidental::Natural,
-            },
-            ChordQuality::Major,
-        );
-        let typo = chord_to_typography(&chord);
-        assert_eq!(span_texts(&typo.spans), vec!["?"]);
-    }
-
-    #[test]
-    fn out_of_range_bass_uses_question_mark_fallback() {
-        let chord = Chord {
-            root: ChordRoot::natural('C'),
-            quality: ChordQuality::Major,
-            bass: Some(ChordRoot {
-                note: '<',
-                accidental: Accidental::Natural,
-            }),
-            alternate: None,
-        };
-        let typo = chord_to_typography(&chord);
-        assert_eq!(typo.spans.last().unwrap().kind, SpanKind::Bass);
-        assert_eq!(typo.spans.last().unwrap().text, "?");
-    }
-
-    #[test]
     fn half_diminished_emits_compound_unicode_extension() {
-        let chord = Chord::triad(ChordRoot::natural('F'), ChordQuality::HalfDiminished);
+        let chord = Chord::triad(
+            ChordRoot::natural('F').unwrap(),
+            ChordQuality::HalfDiminished,
+        );
         let typo = chord_to_typography(&chord);
         assert_eq!(typo.spans[1].text, "\u{00F8}7");
     }
@@ -394,10 +380,7 @@ mod tests {
     #[test]
     fn sharp_root_emits_unicode_sharp_glyph_in_root_span() {
         let chord = Chord::triad(
-            ChordRoot {
-                note: 'F',
-                accidental: Accidental::Sharp,
-            },
+            ChordRoot::new('F', Accidental::Sharp).unwrap(),
             ChordQuality::Major,
         );
         let typo = chord_to_typography(&chord);
@@ -429,7 +412,7 @@ mod tests {
             (ChordQuality::Suspended4, "sus4"),
         ];
         for (quality, expected) in cases {
-            let chord = Chord::triad(ChordRoot::natural('C'), quality.clone());
+            let chord = Chord::triad(ChordRoot::natural('C').unwrap(), quality.clone());
             let typo = chord_to_typography(&chord);
             let actual = if expected.is_empty() {
                 // Major triad collapses to a single root span.
@@ -446,7 +429,10 @@ mod tests {
     // ---- URL-shorthand translation (Custom-quality typography) ----
 
     fn ext_for_custom(value: &str) -> String {
-        let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Custom(value.into()));
+        let chord = Chord::triad(
+            ChordRoot::natural('C').unwrap(),
+            ChordQuality::Custom(value.into()),
+        );
         let typo = chord_to_typography(&chord);
         // Spans: [Root, Extension] for any non-empty translation.
         assert_eq!(

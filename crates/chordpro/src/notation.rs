@@ -27,6 +27,7 @@ use crate::ast::DirectiveKind;
 /// "skip with warning" when full rendering requires infrastructure a
 /// renderer does not have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NotationKind {
     /// `{start_of_abc} … {end_of_abc}` — ABC notation.
     Abc,

@@ -46,6 +46,7 @@ pub struct PdfOptions {}
 
 /// Errors produced by [`render_pdf`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PdfError {
     /// `usvg` rejected the SVG produced by [`render_svg`]. The
     /// renderer is supposed to emit only well-formed SVG, so a

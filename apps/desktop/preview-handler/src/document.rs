@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn test_preview_never_enables_an_external_notation_tool() {
         let config = preview_config();
-        for delegate in chordsketch_chordpro::config::Delegate::ALL {
+        for &delegate in chordsketch_chordpro::config::Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",

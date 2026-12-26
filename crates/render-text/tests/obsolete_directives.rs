@@ -21,10 +21,10 @@ fn assert_lyrics(line: &Line, chord: &str, text: &str) {
     };
     assert_eq!(lyrics.segments.len(), 1, "segments of {lyrics:?}");
     assert_eq!(
-        lyrics.segments[0].chord.as_ref().map(|c| c.name.as_str()),
+        lyrics.segments[0].chord.as_ref().map(|c| c.name()),
         Some(chord)
     );
-    assert_eq!(lyrics.segments[0].text, text);
+    assert_eq!(lyrics.segments[0].text(), text);
 }
 
 /// Parses and renders a song with `directive` between two lyrics lines and

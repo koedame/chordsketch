@@ -378,24 +378,14 @@ pub(crate) struct DirectiveInfoPayload {
 /// Maps the core directive catalog into the serializable payload shape.
 /// Native helper shared by the wasm wrapper and unit tests.
 pub(crate) fn do_list_directives() -> Vec<DirectiveInfoPayload> {
-    use chordsketch_chordpro::directive_catalog::{self, DirectiveValueKind};
-    directive_catalog::directives()
+    chordsketch_chordpro::directive_catalog::directives()
         .iter()
-        .map(|d| {
-            let (value_kind, values) = match d.value {
-                DirectiveValueKind::None => ("none", Vec::new()),
-                DirectiveValueKind::FreeForm => ("freeform", Vec::new()),
-                DirectiveValueKind::Enum(vs) => {
-                    ("enum", vs.iter().map(|v| (*v).to_string()).collect())
-                }
-            };
-            DirectiveInfoPayload {
-                name: d.name.to_string(),
-                aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
-                value_kind: value_kind.to_string(),
-                values,
-                summary: d.summary.to_string(),
-            }
+        .map(|d| DirectiveInfoPayload {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
         })
         .collect()
 }
@@ -771,13 +761,7 @@ pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, String> {
             out.push(',');
         }
         out.push_str("{\"kind\":\"");
-        out.push_str(match span.kind {
-            chordsketch_render_ireal::SpanKind::Root => "Root",
-            chordsketch_render_ireal::SpanKind::Accidental => "Accidental",
-            chordsketch_render_ireal::SpanKind::Extension => "Extension",
-            chordsketch_render_ireal::SpanKind::Slash => "Slash",
-            chordsketch_render_ireal::SpanKind::Bass => "Bass",
-        });
+        out.push_str(span.kind.name());
         out.push_str("\",\"text\":");
         json_escape_into(&span.text, &mut out);
         out.push('}');

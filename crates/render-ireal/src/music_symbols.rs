@@ -159,6 +159,7 @@ pub(crate) fn render_music_symbols(song: &IrealSong, layout: &Layout) -> String 
                     .expect("text family always has canonical text");
                 emit_text_directive(&mut out, cell.x + GLYPH_LEFT_INSET, glyph_bottom_y, &text);
             }
+            _ => {}
         }
     }
     out
@@ -212,9 +213,10 @@ mod tests {
     use chordsketch_ireal::{Bar, IrealSong, Section, SectionLabel};
 
     fn bar_with_symbol(symbol: MusicalSymbol) -> Bar {
-        Bar {
-            symbol: Some(symbol),
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.symbol = Some(symbol);
+            built
         }
     }
 
@@ -223,9 +225,10 @@ mod tests {
     }
 
     fn section(label: char, bars: Vec<Bar>) -> Section {
-        Section {
-            label: SectionLabel::Letter(label),
-            bars,
+        {
+            let mut built = Section::new(SectionLabel::Letter(label));
+            built.bars = bars;
+            built
         }
     }
 

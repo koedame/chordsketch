@@ -48,6 +48,7 @@ use crate::notation::NotationKind;
 /// assert_eq!(song.metadata.title, None);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Song {
     /// Metadata extracted from directives (title, subtitle, artist, etc.).
     pub metadata: Metadata,
@@ -279,6 +280,7 @@ impl Default for Song {
 /// Any meta-directive not covered by these fields can be stored in the
 /// `custom` vector as key-value pairs.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Metadata {
     /// The song title, from `{title}` / `{t}`.
     pub title: Option<String>,
@@ -392,6 +394,7 @@ impl Metadata {
 /// Result of validating a `{capo}` metadata value via
 /// [`Metadata::capo_validated`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CapoValidation {
     /// `{capo}` was not specified.
     Unset,
@@ -415,6 +418,7 @@ pub enum CapoValidation {
 /// ChordPro documents are processed line-by-line. Each line is classified
 /// into one of these variants by the parser.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Line {
     /// A lyrics line, possibly containing chord annotations interspersed
     /// with text. An empty lyrics line (no text, no chords) is represented
@@ -452,6 +456,7 @@ pub enum Line {
 ///
 /// File-level `#` comments use [`CommentStyle::Normal`] as a default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CommentStyle {
     /// A normal comment, from `{comment}` / `{c}` or file-level `#`.
     Normal,
@@ -488,14 +493,14 @@ pub enum CommentStyle {
 /// ```
 /// use chordsketch_chordpro::ast::{LyricsLine, LyricsSegment, Chord};
 ///
-/// let line = LyricsLine {
-///     segments: vec![
-///         LyricsSegment::new(Some(Chord::new("Am")), "Hello "),
-///         LyricsSegment::new(Some(Chord::new("G")), "world"),
-///     ],
-/// };
+/// let mut line = LyricsLine::new();
+/// line.segments = vec![
+///     LyricsSegment::new(Some(Chord::new("Am")), "Hello "),
+///     LyricsSegment::new(Some(Chord::new("G")), "world"),
+/// ];
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct LyricsLine {
     /// The ordered sequence of segments that make up this lyrics line.
     pub segments: Vec<LyricsSegment>,
@@ -556,19 +561,8 @@ impl Default for LyricsLine {
 pub struct LyricsSegment {
     /// The chord annotation, if any, placed above the start of `text`.
     pub chord: Option<Chord>,
-    /// The lyric text following the chord (may be empty).
-    ///
-    /// When inline markup is present, this field contains the plain text
-    /// content with all markup tags stripped. Renderers that do not support
-    /// markup can always use this field directly.
-    pub text: String,
-    /// Inline markup spans parsed from the text.
-    ///
-    /// When the text contains inline markup tags (e.g., `<b>`, `<i>`,
-    /// `<highlight>`, `<comment>`), this field holds the parsed span tree.
-    /// When no markup is present, this vector is empty and renderers should
-    /// use the `text` field instead.
-    pub spans: Vec<TextSpan>,
+    pub(crate) text: String,
+    pub(crate) spans: Vec<TextSpan>,
     /// 0-based UTF-16 code-unit column of this segment's chord `[` bracket
     /// within its source line, when known.
     ///
@@ -624,15 +618,41 @@ impl LyricsSegment {
         }
     }
 
-    /// Creates a new segment with chord, text, and inline markup spans.
+    /// Creates a segment from a chord and inline markup spans. The
+    /// [`text`](Self::text) is the plain text of the spans.
     #[must_use]
-    pub fn with_spans(chord: Option<Chord>, text: impl Into<String>, spans: Vec<TextSpan>) -> Self {
+    pub fn with_spans(chord: Option<Chord>, spans: Vec<TextSpan>) -> Self {
         Self {
             chord,
-            text: text.into(),
+            text: crate::inline_markup::spans_to_plain_text(&spans),
             spans,
             source_column: None,
         }
+    }
+
+    /// The lyric text following the chord (may be empty).
+    ///
+    /// When inline markup is present, this is the plain text with all markup
+    /// tags stripped, so renderers that do not support markup can use it
+    /// directly.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The inline markup tree of [`text`](Self::text) (`<b>`, `<i>`,
+    /// `<highlight>`, `<comment>`, `<span>`). Empty when the text has no
+    /// markup.
+    #[must_use]
+    pub fn spans(&self) -> &[TextSpan] {
+        &self.spans
+    }
+
+    /// Replaces the text with `text` and drops any inline markup, which
+    /// described the old text.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.spans.clear();
     }
 
     /// Attaches a 0-based UTF-16 source column for the segment's chord `[`,
@@ -668,10 +688,8 @@ impl LyricsSegment {
 /// [`ChordDetail`]: crate::chord::ChordDetail
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Chord {
-    /// The raw chord string as written in the source (e.g., `"Am"`, `"G7"`).
-    pub name: String,
-    /// The parsed chord components, if the chord notation was recognized.
-    pub detail: Option<crate::chord::ChordDetail>,
+    pub(crate) name: String,
+    pub(crate) detail: Option<crate::chord::ChordDetail>,
     /// An alternative display name set by `{define}` with `display` attribute.
     ///
     /// When present, renderers should show this instead of `name`.
@@ -693,6 +711,19 @@ impl Chord {
             detail,
             display: None,
         }
+    }
+
+    /// The raw chord string as written in the source (e.g., `"Am"`, `"G7"`).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The parsed components of [`name`](Self::name), or `None` if the
+    /// chord notation was not recognized.
+    #[must_use]
+    pub fn detail(&self) -> Option<&crate::chord::ChordDetail> {
+        self.detail.as_ref()
     }
 
     /// Returns the display name for this chord.
@@ -776,6 +807,7 @@ impl core::fmt::Display for Chord {
 /// assert!(attrs.width.is_none());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct ImageAttributes {
     /// The image file path (required).
     pub src: String,
@@ -892,6 +924,7 @@ fn extract_attribute(s: &mut String, key: &str) -> Option<String> {
 /// assert!(def.keys.is_some());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChordDefinition {
     /// The chord name being defined.
     pub name: String,
@@ -1087,6 +1120,7 @@ impl ChordDefinition {
 ///   `end_of_chorus`, `start_of_verse`, etc.).
 /// - **Unknown** — any directive not recognized as a standard directive.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DirectiveKind {
     // -- Metadata directives ------------------------------------------------
     /// `{title}` / `{t}` — the song title.
@@ -1867,6 +1901,7 @@ impl DirectiveKind {
 /// assert_eq!(d.selector, None);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Directive {
     /// The canonical directive name (e.g., `"title"`, `"start_of_chorus"`).
     pub name: String,
@@ -1884,6 +1919,7 @@ pub struct Directive {
 /// The heading of a section: the word from [`DirectiveKind::section_label`]
 /// plus the optional text that follows it (`Chorus: Last time`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionHeading {
     /// The heading word.
     pub label: Cow<'static, str>,

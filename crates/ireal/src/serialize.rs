@@ -248,25 +248,8 @@ fn serialize_open_protocol_music(song: &IrealSong) -> String {
 /// back into an equal [`TimeSignature`]. The leading `T` glyph the
 /// chord-stream embedded form uses is intentionally absent — the
 /// open-protocol body has its own dedicated time-signature field.
-///
-/// Out-of-range numerator / denominator (the public `pub` fields
-/// allow this) fall back to the spec's two-digit default `44`.
-/// Using `to_string` rather than the `b'0' + n` shortcut avoids a
-/// debug-mode arithmetic overflow if a caller hand-constructed a
-/// `TimeSignature` with values outside [`TimeSignature::new`]'s
-/// validated range (numerator 1..=12, denominator ∈ {2,4,8}).
 fn serialize_time_signature_packed(ts: TimeSignature) -> String {
-    // Validate against the constructor's contract. A direct
-    // public-field mutation that lands outside the validated set
-    // produces a chart the parser would reject anyway, so emitting
-    // the canonical default here is symmetric with the parser's
-    // 4/4 fallback and avoids a debug-mode panic in `b'0' + n` for
-    // n >= 206. Documented in `ast.rs` §"Public-field mutation contract".
-    let (num, den) = match TimeSignature::new(ts.numerator, ts.denominator) {
-        Some(valid) => (valid.numerator, valid.denominator),
-        None => (4, 4),
-    };
-    format!("{num}{den}")
+    format!("{}{}", ts.numerator(), ts.denominator())
 }
 
 /// Percent-encodes for the open-protocol URL body. Encodes:
@@ -411,12 +394,8 @@ fn serialize_song_body(song: &IrealSong) -> String {
 
 fn serialize_key(k: KeySignature) -> String {
     let mut s = String::new();
-    s.push(if matches!(k.root.note, 'A'..='G') {
-        k.root.note
-    } else {
-        'C'
-    });
-    match k.root.accidental {
+    s.push(k.root.note());
+    match k.root.accidental() {
         Accidental::Sharp => s.push('#'),
         Accidental::Flat => s.push('b'),
         Accidental::Natural => {}
@@ -711,18 +690,8 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
 }
 
 fn serialize_time_signature(out: &mut String, ts: TimeSignature) {
-    if ts.numerator == 0 || ts.denominator == 0 {
-        return;
-    }
     out.push('T');
-    if ts.numerator >= 10 {
-        // Two-digit numerator (e.g. 12/8 → T128).
-        out.push_str(&ts.numerator.to_string());
-        out.push_str(&ts.denominator.to_string());
-    } else {
-        out.push(char::from(b'0' + ts.numerator));
-        out.push(char::from(b'0' + ts.denominator));
-    }
+    out.push_str(&serialize_time_signature_packed(ts));
 }
 
 fn serialize_section_label(out: &mut String, label: &SectionLabel) {
@@ -874,12 +843,8 @@ fn serialize_chord(out: &mut String, chord: &Chord) {
 }
 
 fn serialize_root(out: &mut String, root: ChordRoot) {
-    out.push(if matches!(root.note, 'A'..='G') {
-        root.note
-    } else {
-        'C'
-    });
-    match root.accidental {
+    out.push(root.note());
+    match root.accidental() {
         Accidental::Sharp => out.push('#'),
         Accidental::Flat => out.push('b'),
         Accidental::Natural => {}
@@ -1059,10 +1024,7 @@ mod tests {
             composer: Some("Tester".into()),
             style: Some("Medium Swing".into()),
             key_signature: KeySignature {
-                root: ChordRoot {
-                    note: 'D',
-                    accidental: Accidental::Flat,
-                },
+                root: ChordRoot::new('D', Accidental::Flat).unwrap(),
                 mode: KeyMode::Minor,
             },
             time_signature: TimeSignature::new(3, 4).unwrap(),
@@ -1074,7 +1036,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1140,7 +1102,7 @@ mod tests {
                 start: BarLine::Double,
                 end: BarLine::Final,
                 chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                    chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                     position: BeatPosition::on_beat(1).unwrap(),
                     size: ChordSize::Default,
                     kind: BarChordKind::Played,
@@ -1184,7 +1146,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1225,7 +1187,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1274,7 +1236,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1318,7 +1280,10 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                        chord: Chord::triad(
+                            ChordRoot::natural('G').unwrap(),
+                            ChordQuality::Dominant7,
+                        ),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1356,7 +1321,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('F'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1395,7 +1360,10 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                        chord: Chord::triad(
+                            ChordRoot::natural('G').unwrap(),
+                            ChordQuality::Dominant7,
+                        ),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1488,7 +1456,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1529,7 +1497,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1571,7 +1542,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1614,7 +1585,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1655,7 +1626,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1687,7 +1658,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1755,7 +1726,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1766,7 +1740,10 @@ mod tests {
                         start: BarLine::Single,
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('D').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1787,7 +1764,7 @@ mod tests {
             "system_break_space must survive serialise → parse"
         );
         // Chord on the labelled bar must also survive.
-        assert_eq!(bar1.chords[0].chord.root.note, 'D');
+        assert_eq!(bar1.chords[0].chord.root.note(), 'D');
     }
 
     /// A `Double`-start bar with `system_break_space = 2` must survive
@@ -1807,7 +1784,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1818,7 +1798,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('D').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1838,7 +1821,7 @@ mod tests {
             .iter()
             .flat_map(|s| s.bars.iter())
             .find(|b| {
-                b.start == BarLine::Double && b.chords.iter().any(|c| c.chord.root.note == 'D')
+                b.start == BarLine::Double && b.chords.iter().any(|c| c.chord.root.note() == 'D')
             })
             .expect("double-start D bar must survive");
         assert_eq!(
@@ -1863,7 +1846,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1912,7 +1898,7 @@ mod tests {
                     start: BarLine::OpenRepeat,
                     end: BarLine::CloseRepeat,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('F'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1936,7 +1922,7 @@ mod tests {
             bar0.system_break_space, 1,
             "system_break_space must survive on an OpenRepeat-start bar"
         );
-        assert_eq!(bar0.chords[0].chord.root.note, 'F');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'F');
     }
 
     /// Single-char custom labels round-trip cleanly when the char is
@@ -1962,8 +1948,8 @@ mod tests {
     /// iReal Pro would lose its slash semantics.
     #[test]
     fn slash_repeat_round_trips_via_url() {
-        let c7 = Chord::triad(ChordRoot::natural('C'), ChordQuality::Dominant7);
-        let f7 = Chord::triad(ChordRoot::natural('F'), ChordQuality::Dominant7);
+        let c7 = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Dominant7);
+        let f7 = Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Dominant7);
         let song = IrealSong {
             title: "Slash Repeat".into(),
             composer: Some("T".into()),
@@ -2011,17 +1997,17 @@ mod tests {
             "expected 4 chord entries, got {bar0:?}"
         );
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         assert_eq!(bar0.chords[1].kind, BarChordKind::SlashRepeat);
         // Snapshot is the preceding C7, not F7 — even though the
         // serialised URL embeds the `p` between C7 and F7, the
         // parser resolves the snapshot from the chord that came
         // BEFORE the `p`, not the one after.
-        assert_eq!(bar0.chords[1].chord.root.note, 'C');
+        assert_eq!(bar0.chords[1].chord.root.note(), 'C');
         assert_eq!(bar0.chords[2].kind, BarChordKind::SlashRepeat);
-        assert_eq!(bar0.chords[2].chord.root.note, 'C');
+        assert_eq!(bar0.chords[2].chord.root.note(), 'C');
         assert_eq!(bar0.chords[3].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[3].chord.root.note, 'F');
+        assert_eq!(bar0.chords[3].chord.root.note(), 'F');
     }
 
     /// Compound-time grouping serialisation (#2449): the serializer emits
@@ -2081,7 +2067,7 @@ mod tests {
             composer: Some("Carter Benny".into()),
             style: Some("Medium Swing".into()),
             key_signature: KeySignature {
-                root: ChordRoot::natural('C'),
+                root: ChordRoot::natural('C').unwrap(),
                 mode: KeyMode::Major,
             },
             time_signature: TimeSignature::new(4, 4).unwrap(),
@@ -2094,7 +2080,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -2110,7 +2099,10 @@ mod tests {
                     Bar {
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                            chord: Chord::triad(
+                                ChordRoot::natural('G').unwrap(),
+                                ChordQuality::Dominant7,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,

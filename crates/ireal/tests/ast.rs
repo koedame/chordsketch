@@ -7,9 +7,8 @@
 //! the JSON debug output is byte-stable for a known input.
 
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, Ending, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
+    Ending, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel, TimeSignature,
     json::{FromJson, ToJson},
 };
 
@@ -29,15 +28,15 @@ fn empty_song_defaults() {
 #[test]
 fn default_key_is_c_major() {
     let key = KeySignature::default();
-    assert_eq!(key.root, ChordRoot::natural('C'));
+    assert_eq!(key.root, ChordRoot::natural('C').unwrap());
     assert_eq!(key.mode, KeyMode::Major);
 }
 
 #[test]
 fn default_time_is_four_four() {
     let ts = TimeSignature::default();
-    assert_eq!(ts.numerator, 4);
-    assert_eq!(ts.denominator, 4);
+    assert_eq!(ts.numerator(), 4);
+    assert_eq!(ts.denominator(), 4);
 }
 
 #[test]
@@ -47,9 +46,9 @@ fn time_signature_rejects_invalid_inputs() {
     assert!(TimeSignature::new(4, 1).is_none());
     assert!(TimeSignature::new(4, 16).is_none());
     assert!(TimeSignature::new(4, 0).is_none());
-    assert_eq!(TimeSignature::new(3, 4).unwrap().numerator, 3);
-    assert_eq!(TimeSignature::new(6, 8).unwrap().denominator, 8);
-    assert_eq!(TimeSignature::new(2, 2).unwrap().numerator, 2);
+    assert_eq!(TimeSignature::new(3, 4).unwrap().numerator(), 3);
+    assert_eq!(TimeSignature::new(6, 8).unwrap().denominator(), 8);
+    assert_eq!(TimeSignature::new(2, 2).unwrap().numerator(), 2);
 }
 
 #[test]
@@ -77,9 +76,9 @@ fn beat_position_rejects_zero() {
 
 #[test]
 fn chord_triad_has_no_bass() {
-    let chord = Chord::triad(ChordRoot::natural('G'), ChordQuality::Major);
-    assert_eq!(chord.root.note, 'G');
-    assert_eq!(chord.root.accidental, Accidental::Natural);
+    let chord = Chord::triad(ChordRoot::natural('G').unwrap(), ChordQuality::Major);
+    assert_eq!(chord.root.note(), 'G');
+    assert_eq!(chord.root.accidental(), Accidental::Natural);
     assert!(chord.bass.is_none());
     assert_eq!(chord.quality, ChordQuality::Major);
 }
@@ -113,14 +112,14 @@ fn equality_distinguishes_chord_changes() {
         && let Some(bar) = section.bars.get_mut(0)
         && let Some(bc) = bar.chords.get_mut(0)
     {
-        bc.chord.bass = Some(ChordRoot::natural('G'));
+        bc.chord.bass = Some(ChordRoot::natural('G').unwrap());
     }
     assert_eq!(
         a.sections[0].bars[0].chords[0].chord.bass, None,
         "fixture invariant: original sample has no bass"
     );
     assert_ne!(a, b);
-    a.sections[0].bars[0].chords[0].chord.bass = Some(ChordRoot::natural('G'));
+    a.sections[0].bars[0].chords[0].chord.bass = Some(ChordRoot::natural('G').unwrap());
     assert_eq!(a, b);
 }
 
@@ -192,10 +191,7 @@ fn json_round_trip_handles_every_enum_variant() {
     song.title = "Variants".into();
     song.composer = None;
     song.key_signature = KeySignature {
-        root: ChordRoot {
-            note: 'F',
-            accidental: Accidental::Sharp,
-        },
+        root: ChordRoot::new('F', Accidental::Sharp).unwrap(),
         mode: KeyMode::Minor,
     };
     song.time_signature = TimeSignature::new(6, 8).unwrap();
@@ -253,34 +249,31 @@ fn json_round_trip_handles_every_enum_variant() {
         let start = barlines[i % barlines.len()];
         let end = barlines[(i + 1) % barlines.len()];
         let staff_texts = staff_text_variants[i % staff_text_variants.len()].clone();
-        let bar = Bar {
-            start,
-            end,
-            chords: vec![BarChord {
-                chord: Chord {
-                    root: ChordRoot::natural('A'),
-                    quality: quality.clone(),
-                    bass: Some(ChordRoot {
-                        note: 'D',
-                        accidental: Accidental::Flat,
-                    }),
-                    alternate: None,
+        let bar = {
+            let mut built = Bar::new();
+            built.start = start;
+            built.end = end;
+            built.chords = vec![BarChord::played(
+                {
+                    let mut built = Chord::triad(ChordRoot::natural('A').unwrap(), quality.clone());
+                    built.bass = Some(ChordRoot::new('D', Accidental::Flat).unwrap());
+                    built
                 },
-                position: BeatPosition::on_beat(u8::try_from(i % 4 + 1).unwrap()).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            }],
-            ending: Ending::new(u8::try_from(i % 3 + 1).unwrap()),
-            symbol: Some(symbol),
-            repeat_previous: false,
-            no_chord: false,
-            staff_texts,
-            system_break_space: 0,
-            beat_grouping_override: None,
+                BeatPosition::on_beat(u8::try_from(i % 4 + 1).unwrap()).unwrap(),
+                ChordSize::Default,
+            )];
+            built.ending = Ending::new(u8::try_from(i % 3 + 1).unwrap());
+            built.symbol = Some(symbol);
+            built.repeat_previous = false;
+            built.no_chord = false;
+            built.staff_texts = staff_texts;
+            built.system_break_space = 0;
+            built
         };
-        song.sections.push(Section {
-            label,
-            bars: vec![bar],
+        song.sections.push({
+            let mut built = Section::new(label);
+            built.bars = vec![bar];
+            built
         });
     }
     let json = song.to_json_string();
@@ -333,12 +326,14 @@ fn json_round_trip_handles_untitled_ending() {
     // bracket at all") and from `"ending": <n>` (numbered bracket).
     let mut song = IrealSong::new();
     song.title = "N0 Round Trip".into();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            ending: Some(Ending::Untitled),
-            ..Bar::new()
-        }],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![{
+            let mut built = Bar::new();
+            built.ending = Some(Ending::Untitled);
+            built
+        }];
+        built
     });
     let json = song.to_json_string();
     assert!(
@@ -520,46 +515,55 @@ fn json_round_trip_rejects_zero_tempo() {
     assert!(err.message.contains("tempo"), "unexpected: {err}");
 }
 
+#[test]
+fn chord_root_is_only_constructible_for_the_letters_a_to_g() {
+    for note in ['X', 'H', 'c', '<', ' '] {
+        assert_eq!(ChordRoot::new(note, Accidental::Sharp), None, "{note:?}");
+        assert_eq!(ChordRoot::natural(note), None, "{note:?}");
+    }
+    for note in 'A'..='G' {
+        assert_eq!(ChordRoot::natural(note).map(|root| root.note()), Some(note));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 fn make_sample() -> IrealSong {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
-    let bar_chord = BarChord {
-        chord,
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
+    let bar_chord = BarChord::played(chord, BeatPosition::on_beat(1).unwrap(), ChordSize::Default);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::OpenRepeat;
+        built.end = BarLine::CloseRepeat;
+        built.chords = vec![bar_chord];
+        built.ending = Ending::new(1);
+        built.symbol = Some(MusicalSymbol::Segno);
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
-    let bar = Bar {
-        start: BarLine::OpenRepeat,
-        end: BarLine::CloseRepeat,
-        chords: vec![bar_chord],
-        ending: Ending::new(1),
-        symbol: Some(MusicalSymbol::Segno),
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
+    let section = {
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     };
-    let section = Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
-    };
-    IrealSong {
-        title: String::from("Sample Chart"),
-        composer: Some(String::from("Sample Composer")),
-        style: Some(String::from("Medium Swing")),
-        key_signature: KeySignature {
-            root: ChordRoot::natural('E'),
+    {
+        let mut built = IrealSong::new();
+        built.title = String::from("Sample Chart");
+        built.composer = Some(String::from("Sample Composer"));
+        built.style = Some(String::from("Medium Swing"));
+        built.key_signature = KeySignature {
+            root: ChordRoot::natural('E').unwrap(),
             mode: KeyMode::Minor,
-        },
-        time_signature: TimeSignature::default(),
-        tempo: Some(120),
-        transpose: 0,
-        sections: vec![section],
+        };
+        built.time_signature = TimeSignature::default();
+        built.tempo = Some(120);
+        built.transpose = 0;
+        built.sections = vec![section];
+        built
     }
 }
 
@@ -604,12 +608,14 @@ fn json_round_trip_handles_jump_target_variants_in_full_song() {
     for symbol in cases {
         let mut song = IrealSong::new();
         song.title = "JumpTarget JSON Round Trip".into();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                symbol: Some(symbol),
-                ..Bar::new()
-            }],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::new();
+                built.symbol = Some(symbol);
+                built
+            }];
+            built
         });
         let json = song.to_json_string();
         let parsed = IrealSong::from_json_str(&json)

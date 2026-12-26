@@ -13,9 +13,8 @@
 use chordsketch_chordpro::ast::{DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord as IrealChord,
-    ChordQuality, ChordRoot, ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord as IrealChord, ChordQuality, ChordRoot,
+    ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel, TimeSignature,
 };
 
 use crate::error::{ConversionWarning, WarningKind};
@@ -233,7 +232,7 @@ fn populate_sections(ireal: &mut IrealSong, source: &Song, warnings: &mut Vec<Co
             Line::Comment(_, _) => {
                 had_comment = true;
             }
-            Line::Empty => {}
+            _ => {}
         }
     }
     push_current(&mut current, &mut sections);
@@ -271,17 +270,16 @@ fn build_bar_from_lyrics(lyrics: &LyricsLine) -> (Bar, bool) {
     let mut bar = Bar::new();
     let mut dropped_lyric_text = false;
     for segment in &lyrics.segments {
-        if !segment.text.trim().is_empty() {
+        if !segment.text().trim().is_empty() {
             dropped_lyric_text = true;
         }
         if let Some(chord) = segment.chord.as_ref() {
-            let parsed = parse_chordpro_chord(&chord.name);
-            bar.chords.push(BarChord {
-                chord: parsed,
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            });
+            let parsed = parse_chordpro_chord(chord.name());
+            bar.chords.push(BarChord::played(
+                parsed,
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            ));
         }
     }
     bar.start = BarLine::Single;
@@ -380,12 +378,7 @@ fn parse_chordpro_chord(name: &str) -> IrealChord {
     let root_char = match chars.next() {
         Some(c) => c,
         None => {
-            return IrealChord {
-                root: ChordRoot::natural('C'),
-                quality: ChordQuality::Major,
-                bass: None,
-                alternate: None,
-            };
+            return IrealChord::triad(KeySignature::default().root, ChordQuality::Major);
         }
     };
     let mut iter = chars.clone();
@@ -406,42 +399,30 @@ fn parse_chordpro_chord(name: &str) -> IrealChord {
         None => (body, None),
     };
     let quality = parse_chordpro_quality(&quality_str.replace('/', ""));
-    let root = ChordRoot {
-        // Non-A-to-G root characters (including lowercase) are not valid
-        // ChordPro chord roots. Fall back to 'C' as a best-effort
-        // placeholder so the quality token (e.g. "7" in "H7") is still
-        // preserved in the output rather than losing the entire chord.
-        note: if matches!(root_char, 'A'..='G') {
-            root_char
-        } else {
-            'C'
-        },
-        accidental: root_acc,
+    // Non-A-to-G root characters (including lowercase) are not valid
+    // ChordPro chord roots. Fall back to 'C' as a best-effort
+    // placeholder so the quality token (e.g. "7" in "H7") is still
+    // preserved in the output rather than losing the entire chord.
+    let letter = if matches!(root_char, 'A'..='G') {
+        root_char
+    } else {
+        'C'
     };
-    let bass = bass_str.and_then(parse_bass);
-    IrealChord {
-        root,
-        quality,
-        bass,
-        alternate: None,
-    }
+    let root = ChordRoot::new(letter, root_acc).expect("the letter is in A..=G");
+    let mut chord = IrealChord::triad(root, quality);
+    chord.bass = bass_str.and_then(parse_bass);
+    chord
 }
 
 fn parse_bass(s: &str) -> Option<ChordRoot> {
     let mut chars = s.chars();
     let note = chars.next()?;
-    if !matches!(note, 'A'..='G') {
-        return None;
-    }
     let acc = match chars.next() {
         Some('#') => Accidental::Sharp,
         Some('b') => Accidental::Flat,
         _ => Accidental::Natural,
     };
-    Some(ChordRoot {
-        note,
-        accidental: acc,
-    })
+    ChordRoot::new(note, acc)
 }
 
 fn parse_chordpro_quality(token: &str) -> ChordQuality {
@@ -486,10 +467,7 @@ fn parse_chordpro_key(s: &str) -> Option<KeySignature> {
         KeyMode::Major
     };
     Some(KeySignature {
-        root: ChordRoot {
-            note,
-            accidental: acc,
-        },
+        root: ChordRoot::new(note, acc)?,
         mode,
     })
 }
@@ -516,13 +494,14 @@ mod tests {
         time: Option<&str>,
     ) -> Song {
         let mut song = Song::new();
-        song.metadata = Metadata {
-            title: Some(title.to_owned()),
-            composers: composer.into_iter().map(str::to_owned).collect(),
-            key: key.map(str::to_owned),
-            tempo: tempo.map(str::to_owned),
-            time: time.map(str::to_owned),
-            ..Metadata::new()
+        song.metadata = {
+            let mut built = Metadata::new();
+            built.title = Some(title.to_owned());
+            built.composers = composer.into_iter().map(str::to_owned).collect();
+            built.key = key.map(str::to_owned);
+            built.tempo = tempo.map(str::to_owned);
+            built.time = time.map(str::to_owned);
+            built
         };
         song
     }
@@ -540,9 +519,9 @@ mod tests {
         let ir = &result.output;
         assert_eq!(ir.title, "Sample Chart");
         assert_eq!(ir.composer.as_deref(), Some("Sample Composer"));
-        assert_eq!(ir.key_signature.root.note, 'E');
+        assert_eq!(ir.key_signature.root.note(), 'E');
         assert_eq!(ir.key_signature.mode, KeyMode::Minor);
-        assert_eq!(ir.time_signature.numerator, 4);
+        assert_eq!(ir.time_signature.numerator(), 4);
         assert_eq!(ir.tempo, Some(120));
     }
 
@@ -560,11 +539,13 @@ mod tests {
     #[test]
     fn lyric_text_drop_emits_warning() {
         let mut song = song_with_metadata("T", None, None, None, None);
-        let lyrics = LyricsLine {
-            segments: vec![LyricsSegment::new(
+        let lyrics = {
+            let mut built = LyricsLine::new();
+            built.segments = vec![LyricsSegment::new(
                 Some(ChordProChord::new("C")),
                 "Hello world",
-            )],
+            )];
+            built
         };
         song.lines.push(Line::Lyrics(lyrics));
         let result = convert(&song).unwrap();
@@ -581,11 +562,13 @@ mod tests {
         let mut song = song_with_metadata("T", None, None, None, None);
         song.lines
             .push(Line::Directive(Directive::name_only("start_of_verse")));
-        song.lines.push(Line::Lyrics(LyricsLine {
-            segments: vec![
+        song.lines.push(Line::Lyrics({
+            let mut built = LyricsLine::new();
+            built.segments = vec![
                 LyricsSegment::new(Some(ChordProChord::new("Cm7")), ""),
                 LyricsSegment::new(Some(ChordProChord::new("F7")), ""),
-            ],
+            ];
+            built
         }));
         song.lines
             .push(Line::Directive(Directive::name_only("end_of_verse")));
@@ -594,7 +577,7 @@ mod tests {
         assert_eq!(ir.sections[0].label, SectionLabel::Verse);
         assert_eq!(ir.sections[0].bars.len(), 1);
         assert_eq!(ir.sections[0].bars[0].chords.len(), 2);
-        assert_eq!(ir.sections[0].bars[0].chords[0].chord.root.note, 'C');
+        assert_eq!(ir.sections[0].bars[0].chords[0].chord.root.note(), 'C');
         assert_eq!(
             ir.sections[0].bars[0].chords[0].chord.quality,
             ChordQuality::Minor7
@@ -604,8 +587,10 @@ mod tests {
     #[test]
     fn lyrics_without_section_directive_routes_into_default_section_a() {
         let mut song = song_with_metadata("T", None, None, None, None);
-        song.lines.push(Line::Lyrics(LyricsLine {
-            segments: vec![LyricsSegment::new(Some(ChordProChord::new("C")), "")],
+        song.lines.push(Line::Lyrics({
+            let mut built = LyricsLine::new();
+            built.segments = vec![LyricsSegment::new(Some(ChordProChord::new("C")), "")];
+            built
         }));
         let result = convert(&song).unwrap();
         assert_eq!(result.output.sections.len(), 1);
@@ -643,16 +628,16 @@ mod tests {
     #[test]
     fn slash_chord_parses_bass_note() {
         let c = parse_chordpro_chord("C/G#");
-        assert_eq!(c.root.note, 'C');
+        assert_eq!(c.root.note(), 'C');
         let bass = c.bass.unwrap();
-        assert_eq!(bass.note, 'G');
-        assert_eq!(bass.accidental, Accidental::Sharp);
+        assert_eq!(bass.note(), 'G');
+        assert_eq!(bass.accidental(), Accidental::Sharp);
     }
 
     #[test]
     fn six_nine_chord_keeps_the_extension_and_has_no_bass() {
         let c = parse_chordpro_chord("C6/9");
-        assert_eq!(c.root.note, 'C');
+        assert_eq!(c.root.note(), 'C');
         assert!(c.bass.is_none());
         assert_eq!(c.quality, ChordQuality::Custom("69".into()));
 
@@ -665,17 +650,17 @@ mod tests {
     fn six_nine_chord_with_bass_keeps_both() {
         let c = parse_chordpro_chord("C6/9/E");
         assert_eq!(c.quality, ChordQuality::Custom("69".into()));
-        assert_eq!(c.bass.unwrap().note, 'E');
+        assert_eq!(c.bass.unwrap().note(), 'E');
     }
 
     #[test]
     fn key_parser_handles_minor_suffix() {
         let k = parse_chordpro_key("Dm").unwrap();
-        assert_eq!(k.root.note, 'D');
+        assert_eq!(k.root.note(), 'D');
         assert_eq!(k.mode, KeyMode::Minor);
         let k = parse_chordpro_key("F#").unwrap();
-        assert_eq!(k.root.note, 'F');
-        assert_eq!(k.root.accidental, Accidental::Sharp);
+        assert_eq!(k.root.note(), 'F');
+        assert_eq!(k.root.accidental(), Accidental::Sharp);
         assert_eq!(k.mode, KeyMode::Major);
     }
 
@@ -781,10 +766,11 @@ mod tests {
     #[test]
     fn multiple_composers_emits_lossy_warning() {
         let mut song = Song::new();
-        song.metadata = Metadata {
-            title: Some("T".to_owned()),
-            composers: vec!["Alice".to_owned(), "Bob".to_owned()],
-            ..Metadata::new()
+        song.metadata = {
+            let mut built = Metadata::new();
+            built.title = Some("T".to_owned());
+            built.composers = vec!["Alice".to_owned(), "Bob".to_owned()];
+            built
         };
         let result = convert(&song).unwrap();
         // First composer is preserved.
@@ -805,17 +791,19 @@ mod tests {
         // `Chord::new("")` is valid in the ChordPro AST; the converter must
         // handle it gracefully rather than panicking on `&""[1..]`.
         let c = parse_chordpro_chord("");
-        assert_eq!(c.root.note, 'C');
+        assert_eq!(c.root.note(), 'C');
         assert_eq!(c.quality, ChordQuality::Major);
     }
 
     fn chord_only_lyrics(chord_name: &str) -> chordsketch_chordpro::ast::Line {
         use chordsketch_chordpro::ast::{Chord, Line, LyricsLine, LyricsSegment};
-        Line::Lyrics(LyricsLine {
-            segments: vec![LyricsSegment::new(
+        Line::Lyrics({
+            let mut built = LyricsLine::new();
+            built.segments = vec![LyricsSegment::new(
                 Some(Chord::new(chord_name)),
                 String::new(),
-            )],
+            )];
+            built
         })
     }
 

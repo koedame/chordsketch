@@ -315,24 +315,14 @@ pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<Option<String>
 /// directive exists — and what it accepts — before emitting it.
 #[must_use]
 pub fn directives() -> Vec<DirectiveInfo> {
-    use chordsketch_chordpro::directive_catalog::{self, DirectiveValueKind};
-    directive_catalog::directives()
+    chordsketch_chordpro::directive_catalog::directives()
         .iter()
-        .map(|d| {
-            let (value_kind, values) = match d.value {
-                DirectiveValueKind::None => ("none", Vec::new()),
-                DirectiveValueKind::FreeForm => ("freeform", Vec::new()),
-                DirectiveValueKind::Enum(vs) => {
-                    ("enum", vs.iter().map(|v| (*v).to_string()).collect())
-                }
-            };
-            DirectiveInfo {
-                name: d.name.to_string(),
-                aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
-                value_kind: value_kind.to_string(),
-                values,
-                summary: d.summary.to_string(),
-            }
+        .map(|d| DirectiveInfo {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
         })
         .collect()
 }
@@ -384,7 +374,7 @@ mod tests {
     #[test]
     fn rendering_never_enables_an_external_notation_tool() {
         let config = render_config();
-        for delegate in chordsketch_chordpro::config::Delegate::ALL {
+        for &delegate in chordsketch_chordpro::config::Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",

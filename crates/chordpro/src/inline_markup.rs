@@ -31,6 +31,7 @@
 /// `<span>` tag. All fields are optional — only attributes present in the
 /// source markup are populated.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct SpanAttributes {
     /// Font family name (e.g., `"Serif"`, `"Monospace"`).
     pub font_family: Option<String>,
@@ -52,6 +53,7 @@ pub struct SpanAttributes {
 /// or a formatting tag wrapping child spans. This allows arbitrary nesting of
 /// inline markup.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TextSpan {
     /// Plain text with no formatting.
     Plain(String),

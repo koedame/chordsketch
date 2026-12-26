@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: Rust types that can grow are `#[non_exhaustive]`.** The public
+  enums and structs of the Rust crates that can gain variants or fields are
+  now `#[non_exhaustive]`, so that adding one after 1.0.0 is not a breaking
+  change: a `match` needs a `_` arm, a struct pattern needs `..`, and structs
+  are built with constructors and then assigned to instead of being written
+  as struct literals. Sets that are complete by definition, such as `Note`,
+  `Accidental` and the key modes, can still be matched exhaustively. `KeyboardVoicing::new`,
+  `DirectiveValueKind::name` / `values` and `SpanKind::name` are new.
+- **Breaking: fields that could contradict each other or hold invalid values
+  are private.** `chordsketch_chordpro::ast::Chord` (`name`, `detail`) and
+  `LyricsSegment` (`text`, `spans`) are read through methods;
+  `LyricsSegment::with_spans` takes the chord and the spans and derives the
+  text. `chordsketch_ireal::ChordRoot` and `TimeSignature` are read through
+  methods, and `ChordRoot::natural` returns `Option`.
+  `chordsketch_chordpro::config::Delegate::ALL` is a slice. The bindings and
+  the CLI behave as before. The
+  [v0.12 migration guide](docs/migration/v0.12.md#types-that-can-grow-are-non_exhaustive)
+  lists what to change.
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`

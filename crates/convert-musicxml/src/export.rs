@@ -143,7 +143,7 @@ fn build_measures(song: &Song) -> Vec<Measure> {
 
                 for seg in &ll.segments {
                     let chord = seg.chord.as_ref().map(|c| c.display_name().to_string());
-                    let text = seg.text.clone();
+                    let text = seg.text().to_string();
                     current.notes.push((chord, text));
                 }
             }
@@ -176,7 +176,8 @@ fn build_measures(song: &Song) -> Vec<Measure> {
                 _ => {}
             },
 
-            Line::Empty | Line::Comment(_, _) => {}
+            // Empty lines and comments add nothing to a measure.
+            _ => {}
         }
     }
 
@@ -410,6 +411,8 @@ fn quality_ext_to_kind(
         (ChordQuality::Major, e) | (ChordQuality::Minor, e) => ("other", e.to_string()),
         (ChordQuality::Diminished, _) => ("diminished", "dim".to_string()),
         (ChordQuality::Augmented, _) => ("augmented", "aug".to_string()),
+        // A quality this exporter has no MusicXML kind for.
+        (_, e) => ("other", e.to_string()),
     }
 }
 

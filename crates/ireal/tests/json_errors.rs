@@ -448,29 +448,27 @@ fn unknown_quality_error_quotes_offending_value_with_escapes() {
 
 #[test]
 fn full_song_round_trips_through_deserializer() {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Major);
-    let bar = Bar {
-        start: BarLine::Single,
-        end: BarLine::Single,
-        chords: vec![BarChord {
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::Single;
+        built.end = BarLine::Single;
+        built.chords = vec![BarChord::played(
             chord,
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ending: None,
-        symbol: None,
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
     let mut song = IrealSong::new();
     song.title = "T".to_string();
-    song.sections = vec![Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections = vec![{
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     }];
     let json = song.to_json_string();
     let parsed = IrealSong::from_json_str(&json).expect("round-trip must succeed");
@@ -610,7 +608,7 @@ fn from_json_chord_alternate_present_round_trips() {
     }"#;
     let chord = Chord::from_json_str(json).expect("parse");
     let alt = chord.alternate.as_ref().expect("alternate present");
-    assert_eq!(alt.root.note, 'E');
+    assert_eq!(alt.root.note(), 'E');
     assert!(matches!(&alt.quality, ChordQuality::Custom(s) if s == "7#9"));
 }
 
@@ -622,17 +620,14 @@ fn from_json_chord_alternate_present_round_trips() {
 /// branch in `ToJson` and the `Some(other)` arm in `FromJson`.
 #[test]
 fn bar_system_break_space_nonzero_round_trips_through_json() {
-    let bar = Bar {
-        start: BarLine::Single,
-        end: BarLine::Single,
-        chords: vec![],
-        ending: None,
-        symbol: None,
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 2,
-        beat_grouping_override: None,
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::Single;
+        built.end = BarLine::Single;
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 2;
+        built
     };
     let json = bar.to_json_string();
     // The field must be emitted when non-zero.
@@ -673,12 +668,11 @@ fn bar_system_break_space_out_of_range_is_rejected() {
 ///   `BarChord::from_json_value`.
 #[test]
 fn bar_chord_small_size_serialises_and_round_trips_through_json() {
-    let bc = BarChord {
-        chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Minor7),
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Small,
-        kind: BarChordKind::Played,
-    };
+    let bc = BarChord::played(
+        Chord::triad(ChordRoot::natural('D').unwrap(), ChordQuality::Minor7),
+        BeatPosition::on_beat(1).unwrap(),
+        ChordSize::Small,
+    );
     let json = bc.to_json_string();
     // The field must be present when non-default.
     assert!(
@@ -686,12 +680,11 @@ fn bar_chord_small_size_serialises_and_round_trips_through_json() {
         "size must appear as \"small\" when ChordSize::Small, got {json:?}"
     );
     // Default-size chords must NOT emit the field (snapshot-byte-stability).
-    let default_bc = BarChord {
-        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
-    };
+    let default_bc = BarChord::played(
+        Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+        BeatPosition::on_beat(1).unwrap(),
+        ChordSize::Default,
+    );
     let default_json = default_bc.to_json_string();
     assert!(
         !default_json.contains("\"size\""),
@@ -720,7 +713,7 @@ fn chord_size_explicit_default_decodes_to_default() {
 /// DOES, and the round-trip preserves the kind.
 #[test]
 fn bar_chord_slash_repeat_serialises_and_round_trips_through_json() {
-    let snapshot = Chord::triad(ChordRoot::natural('C'), ChordQuality::Dominant7);
+    let snapshot = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Dominant7);
     let bc = BarChord::slash_repeat(
         snapshot.clone(),
         BeatPosition::on_beat(2).unwrap(),
@@ -838,17 +831,15 @@ fn beat_grouping_override_some_serialises_and_round_trips_through_json() {
     use std::num::NonZeroU8;
     let grouping = BeatGrouping::new(vec![NonZeroU8::new(3).unwrap(), NonZeroU8::new(2).unwrap()])
         .expect("non-empty grouping");
-    let bar = Bar {
-        start: BarLine::Single,
-        end: BarLine::Single,
-        chords: vec![],
-        ending: None,
-        symbol: None,
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: Some(grouping),
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::Single;
+        built.end = BarLine::Single;
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built.beat_grouping_override = Some(grouping);
+        built
     };
     let json = bar.to_json_string();
     // The field must be emitted when `Some`.
@@ -1043,23 +1034,21 @@ fn from_json_staff_text_round_trip_preserves_every_variant() {
     // → FromJson. Covers the previously-untested arms in the
     // `json_round_trip_handles_every_enum_variant` test
     // (ast.rs::tests).
-    let bar = Bar {
-        start: BarLine::Double,
-        end: BarLine::Final,
-        chords: vec![],
-        ending: None,
-        symbol: None,
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: vec![
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::Double;
+        built.end = BarLine::Final;
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.staff_texts = vec![
             StaffText::plain("plain caption"),
             StaffText::raised("at top", 74),
             StaffText::raised("near bottom", 0),
             StaffText::repeat_count(8).expect("8 is non-zero"),
             StaffText::repeat_count(u16::MAX).expect("u16::MAX is non-zero"),
-        ],
-        system_break_space: 0,
-        beat_grouping_override: None,
+        ];
+        built.system_break_space = 0;
+        built
     };
     let json = bar.to_json_string();
     let parsed = Bar::from_json_str(&json).expect("round trip must succeed");

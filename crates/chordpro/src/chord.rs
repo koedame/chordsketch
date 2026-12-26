@@ -94,6 +94,7 @@ impl core::fmt::Display for Accidental {
 /// notation. Extended or unusual qualities are handled via the `extension`
 /// field on [`ChordDetail`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ChordQuality {
     /// Major chord (default when no quality marker is present).
     Major,
@@ -140,6 +141,7 @@ impl core::fmt::Display for ChordQuality {
 /// assert!(detail.bass_note.is_none());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ChordDetail {
     /// The root note of the chord (e.g., C, D, E).
     pub root: Note,
@@ -697,6 +699,7 @@ fn chord_intervals(quality: ChordQuality, ext: &str) -> ChordIntervals {
 /// keyboard voicings for chords with no curated entry in the built-in
 /// database. Pitch classes are `0..=11` (`0` = C), independent of octave.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChordTones {
     /// Pitch class of the chord root.
     pub root_pc: u8,
@@ -802,6 +805,7 @@ const fn letter_index(note: Note) -> i32 {
 /// fixes the letter — so each note lands on the staff line/space a musician
 /// expects (e.g. `Ebm7` → E♭ G♭ B♭ D♭, not the enharmonic D♯ F♯ A♯ C♯).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StaffNote {
     /// The note letter the tone is spelled on, `'A'..='G'`.
     pub letter: char,
@@ -1180,6 +1184,7 @@ fn non_empty_string(s: &str) -> Option<String> {
 /// editor never *produces* it and the render boundary surfaces a warning that
 /// points the user at one of these explicit spellings.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChordSuggestion {
     /// The tone-preserving explicit spelling. For a bare dominant stack this is
     /// the full tertian stack (`G13` → `G7(9,11,13)`); for a parenthesised

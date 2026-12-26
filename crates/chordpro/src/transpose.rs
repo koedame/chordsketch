@@ -293,8 +293,8 @@ pub(crate) fn transpose_detail_with_style(
 /// // G → A, C → D
 /// let first_line = &transposed.lines[0];
 /// if let chordsketch_chordpro::ast::Line::Lyrics(l) = first_line {
-///     assert_eq!(l.segments[0].chord.as_ref().unwrap().name, "A");
-///     assert_eq!(l.segments[1].chord.as_ref().unwrap().name, "D");
+///     assert_eq!(l.segments[0].chord.as_ref().unwrap().name(), "A");
+///     assert_eq!(l.segments[1].chord.as_ref().unwrap().name(), "D");
 /// }
 /// ```
 #[must_use]
@@ -688,6 +688,7 @@ fn transpose_transposable_define_with_style(
 /// field reordering at destructuring sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
+#[non_exhaustive]
 pub struct TransposeResult {
     /// The composed semitone offset, clamped to `i8::MIN..=i8::MAX`.
     pub offset: i8,

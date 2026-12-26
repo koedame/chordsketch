@@ -47,6 +47,7 @@ use crate::token::{Position, Span, Token, TokenKind};
 /// Each error carries a human-readable message and the [`Span`] in the source
 /// text where the problem was detected.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParseError {
     /// A description of what went wrong.
     pub message: String,
@@ -110,6 +111,7 @@ impl std::error::Error for ParseError {}
 /// assert_eq!(result.song.lines.len(), 2); // title directive + lyrics (error line skipped)
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseResult {
     /// The partial AST with all successfully parsed lines.
     pub song: Song,
@@ -1057,6 +1059,7 @@ pub fn parse(input: &str) -> Result<Song, ParseError> {
 
 /// Options that control parser behavior.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseOptions {
     /// Maximum input size in bytes. Inputs exceeding this limit are rejected
     /// with a [`ParseError`] before lexing begins. Set to `0` to disable.
@@ -1168,6 +1171,7 @@ pub fn parse_lenient_with_options(input: &str, options: &ParseOptions) -> ParseR
 /// boundaries and parses each segment independently. Each entry in `results`
 /// contains the lenient parse result for one song segment.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MultiParseResult {
     /// The parsed songs, one per segment between `{new_song}` boundaries.
     /// Each entry is the lenient parse result for that song segment.

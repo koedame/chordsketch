@@ -28,9 +28,9 @@ fn print_chords(lines: &[Line]) {
         if let Line::Lyrics(lyrics) = line {
             for seg in &lyrics.segments {
                 if let Some(chord) = &seg.chord {
-                    print!("[{}]{}", chord.display_name(), seg.text);
+                    print!("[{}]{}", chord.display_name(), seg.text());
                 } else {
-                    print!("{}", seg.text);
+                    print!("{}", seg.text());
                 }
             }
             println!();

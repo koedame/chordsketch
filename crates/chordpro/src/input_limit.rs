@@ -19,6 +19,7 @@ pub const MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 #[non_exhaustive]
 pub enum ReadLimitedError {
     /// The reader holds more than `limit` bytes.
+    #[non_exhaustive]
     TooLarge {
         /// The limit that was exceeded, in bytes.
         limit: usize,

@@ -18,9 +18,8 @@
 #![cfg(feature = "png")]
 
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
+    IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel, TimeSignature,
 };
 use chordsketch_render_ireal::{
     internal::{PAGE_HEIGHT, PAGE_WIDTH},
@@ -54,43 +53,37 @@ fn assert_png_iend(bytes: &[u8]) {
 }
 
 fn build_basic_song() -> IrealSong {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
-    let bar_chord = BarChord {
-        chord,
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
+    let bar_chord = BarChord::played(chord, BeatPosition::on_beat(1).unwrap(), ChordSize::Default);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::OpenRepeat;
+        built.end = BarLine::CloseRepeat;
+        built.chords = vec![bar_chord];
+        built.symbol = Some(MusicalSymbol::Segno);
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
-    let bar = Bar {
-        start: BarLine::OpenRepeat,
-        end: BarLine::CloseRepeat,
-        chords: vec![bar_chord],
-        ending: None,
-        symbol: Some(MusicalSymbol::Segno),
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
-    };
-    IrealSong {
-        title: "Sample Chart".into(),
-        composer: Some("Sample Composer".into()),
-        style: Some("Medium Swing".into()),
-        key_signature: KeySignature {
-            root: ChordRoot {
-                note: 'E',
-                accidental: Accidental::Natural,
-            },
+    {
+        let mut built = IrealSong::new();
+        built.title = "Sample Chart".into();
+        built.composer = Some("Sample Composer".into());
+        built.style = Some("Medium Swing".into());
+        built.key_signature = KeySignature {
+            root: ChordRoot::new('E', Accidental::Natural).unwrap(),
             mode: KeyMode::Minor,
-        },
-        time_signature: TimeSignature::default(),
-        tempo: Some(120),
-        transpose: 0,
-        sections: vec![Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar],
-        }],
+        };
+        built.time_signature = TimeSignature::default();
+        built.tempo = Some(120);
+        built.transpose = 0;
+        built.sections = vec![{
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar];
+            built
+        }];
+        built
     }
 }
 

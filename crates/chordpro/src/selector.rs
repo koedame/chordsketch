@@ -22,6 +22,7 @@
 /// Directives with selectors are tested against this context to decide
 /// whether they should be applied.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct SelectorContext {
     /// The active instrument type (e.g., `"guitar"`, `"ukulele"`).
     pub instrument: Option<String>,

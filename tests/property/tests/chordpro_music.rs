@@ -109,7 +109,7 @@ proptest! {
         let detail = parse_chord(&name).expect("generated chord names are valid");
         let chord = chordsketch_chordpro::ast::Chord::new(&name);
         let moved = transpose_chord(&chord, octaves * 12);
-        let moved = moved.detail.expect("a transposed chord keeps its detail");
+        let moved = moved.detail().expect("a transposed chord keeps its detail");
         // The octave shift may respell the root (`Cb` becomes `B`), so compare
         // the pitch class, not the letters.
         prop_assert_eq!(
@@ -117,7 +117,7 @@ proptest! {
             pitch_class(&format!("{:?}{}", detail.root, accidental_text(detail.root_accidental))),
         );
         prop_assert_eq!(moved.quality, detail.quality);
-        prop_assert_eq!(moved.extension, detail.extension);
+        prop_assert_eq!(&moved.extension, &detail.extension);
     }
 
     /// Transposing up and down by the same amount with a fixed flat/sharp
@@ -128,9 +128,9 @@ proptest! {
         let chord = chordsketch_chordpro::ast::Chord::new(&name);
         let there = transpose_chord_with_style(&chord, n, flat);
         let back = transpose_chord_with_style(&there, n.wrapping_neg(), flat);
-        let (a, b) = (chord.detail.unwrap(), back.detail.unwrap());
+        let (a, b) = (chord.detail().unwrap(), back.detail().unwrap());
         prop_assert_eq!(a.quality, b.quality);
-        prop_assert_eq!(a.extension, b.extension);
+        prop_assert_eq!(&a.extension, &b.extension);
         prop_assert_eq!(a.bass_note.is_some(), b.bass_note.is_some());
     }
 

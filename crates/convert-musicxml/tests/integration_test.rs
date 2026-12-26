@@ -38,20 +38,14 @@ fn simple_import_chords() {
     // First line: [C]Hello [Am]world
     if let Line::Lyrics(ll) = lyrics[0] {
         assert_eq!(ll.segments.len(), 2);
-        assert_eq!(
-            ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-            Some("C")
-        );
+        assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("C"));
         assert!(
-            ll.segments[0].text.contains("Hello"),
+            ll.segments[0].text().contains("Hello"),
             "expected 'Hello' in first segment"
         );
-        assert_eq!(
-            ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-            Some("Am")
-        );
+        assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("Am"));
         assert!(
-            ll.segments[1].text.contains("world"),
+            ll.segments[1].text().contains("world"),
             "expected 'world' in second segment"
         );
     }
@@ -59,14 +53,8 @@ fn simple_import_chords() {
     // Second line: [F]Good [G]bye
     if let Line::Lyrics(ll) = lyrics[1] {
         assert_eq!(ll.segments.len(), 2);
-        assert_eq!(
-            ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-            Some("F")
-        );
-        assert_eq!(
-            ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-            Some("G")
-        );
+        assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("F"));
+        assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("G"));
     }
 }
 
@@ -104,12 +92,7 @@ fn metadata_import_lyrics_content() {
         .iter()
         .filter_map(|l| {
             if let Line::Lyrics(ll) = l {
-                Some(
-                    ll.segments
-                        .iter()
-                        .map(|s| s.text.as_str())
-                        .collect::<String>(),
-                )
+                Some(ll.segments.iter().map(|s| s.text()).collect::<String>())
             } else {
                 None
             }
@@ -242,19 +225,19 @@ fn round_trip_preserves_title() {
         assert!(
             ll.segments
                 .iter()
-                .any(|s| s.chord.as_ref().map(|c| c.name.as_str()) == Some("Am")),
+                .any(|s| s.chord.as_ref().map(|c| c.name()) == Some("Am")),
             "Am chord should survive round-trip"
         );
         assert!(
             ll.segments
                 .iter()
-                .any(|s| s.chord.as_ref().map(|c| c.name.as_str()) == Some("Dm")),
+                .any(|s| s.chord.as_ref().map(|c| c.name()) == Some("Dm")),
             "Dm chord should survive round-trip"
         );
         assert!(
             ll.segments
                 .iter()
-                .any(|s| s.chord.as_ref().map(|c| c.name.as_str()) == Some("E")),
+                .any(|s| s.chord.as_ref().map(|c| c.name()) == Some("E")),
             "E chord should survive round-trip"
         );
     }
@@ -286,12 +269,7 @@ fn round_trip_preserves_lyrics() {
         .iter()
         .filter_map(|l| {
             if let Line::Lyrics(ll) = l {
-                Some(
-                    ll.segments
-                        .iter()
-                        .map(|s| s.text.as_str())
-                        .collect::<String>(),
-                )
+                Some(ll.segments.iter().map(|s| s.text()).collect::<String>())
             } else {
                 None
             }
