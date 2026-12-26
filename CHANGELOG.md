@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
   removed upstream. `docs/known-deviations.md` lists the differences.
+- **The Rust crates require each other at exactly their own version.** Each
+  published crate now names its sibling crates as `=X.Y.Z` (previously
+  `^X.Y.Z`). The crates share helpers that are not public API and may change
+  in any release, so a crate is now always built against the siblings from
+  its own release. If your `Cargo.toml` names more than one of these crates,
+  give them the same version: asking for two different patch versions of them
+  may no longer resolve.
 
 ### Fixed
 
