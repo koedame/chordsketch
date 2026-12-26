@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   modules are not public API. The bindings and the CLI behave as before. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
+- **Breaking: more font, size and colour directives change the output.** HTML
+  now applies the `tab`, `grid`, `chorus`, `label` and `title` directives, and
+  PDF applies their size and colour as well as `{textcolour}` and
+  `{chordcolour}`; before, HTML applied only `text` and `chord`, and PDF only
+  `{textsize}` and `{chordsize}`. In HTML and PDF, comments now take the style
+  of the lines around them. In the React components, grid sections take the
+  `grid` style, a chorus style wins over `{text…}` on the chorus lines, and a
+  section heading and chorus box take the style in force where the section
+  starts. A song without these directives renders as before. Font names are
+  not applied in PDF, and header, footer and table-of-contents directives are
+  not applied anywhere;
+  [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
+  has the full table.
 
 - **Breaking: the WebAssembly, Node.js and UniFFI bindings report errors the
   same way.** A rejected call carries one of four codes: `InvalidArgument`,
@@ -60,6 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gem.** The generated error classes did not belong to it, so that clause
   caught none of them.
 
+- **PDF: enlarged text no longer overlaps.** Text made larger with a size
+  directive was drawn over the line above it, and over its own chords. A
+  `{chorus}` recall now also keeps the directives set inside the chorus.
 - **MusicXML: minor keys no longer shift by three sharps or flats.** The
   `<fifths>` value of a minor key was read and written as the position of the
   tonic on the circle of fifths. MusicXML defines it as "the number of flats

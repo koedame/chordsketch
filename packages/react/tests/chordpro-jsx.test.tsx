@@ -4837,3 +4837,108 @@ describe('renderChordproAst inline / hover diagrams', () => {
   });
 });
 
+
+describe('renderChordproAst formatting directives', () => {
+  type Line = ChordproSong['lines'][number];
+
+  const directive = (tag: string, value: string | null = null): Line =>
+    ({
+      kind: 'directive',
+      value: { name: tag, value, kind: { tag }, selector: null },
+    }) as Line;
+  const lyrics = (text: string, chord: string | null = null): Line => ({
+    kind: 'lyrics',
+    value: {
+      segments: [
+        {
+          chord: chord === null ? null : { name: chord, detail: null, display: null },
+          text,
+          spans: [],
+        },
+      ],
+    },
+  });
+  const comment = (text: string): Line => ({ kind: 'comment', style: 'normal', text });
+  const sheet = (lines: Line[]) =>
+    render(renderChordproAst({ metadata: EMPTY_META, lines })).container;
+  const styleOf = (root: Element, selector: string) =>
+    [...root.querySelectorAll<HTMLElement>(selector)].map(
+      (el) => el.getAttribute('style') ?? '',
+    );
+
+  test('applies the grid style to grid lines and only the grid colour to grid chords', () => {
+    const root = sheet([
+      directive('textColour', 'blue'),
+      directive('gridFont', 'serif'),
+      directive('startOfGrid'),
+      lyrics('| Am . |'),
+      directive('endOfGrid'),
+    ]);
+    expect(styleOf(root, '.grid-line')).toEqual(['font-family: serif; color: blue;']);
+    expect(styleOf(root, '.grid-chord')).toEqual(['']);
+
+    const coloured = sheet([
+      directive('gridColour', 'red'),
+      directive('startOfGrid'),
+      lyrics('| Am . |'),
+      directive('endOfGrid'),
+    ]);
+    expect(styleOf(coloured, '.grid-chord')).toEqual(['color: red;']);
+  });
+
+  test('merges the section style over the text style for lyrics and comments', () => {
+    const root = sheet([
+      directive('textSize', '20'),
+      directive('textColour', 'blue'),
+      directive('tabColour', 'red'),
+      directive('startOfTab'),
+      lyrics('tab'),
+      comment('note'),
+      directive('endOfTab'),
+      lyrics('plain'),
+    ]);
+    expect(styleOf(root, '.lyrics')).toEqual([
+      'font-size: 20pt; color: red;',
+      'font-size: 20pt; color: blue;',
+    ]);
+    expect(styleOf(root, '.comment')).toEqual(['font-size: 20pt; color: red;']);
+  });
+
+  test('keeps the chorus style on lines that follow a tab nested in the chorus', () => {
+    const root = sheet([
+      directive('chorusColour', 'red'),
+      directive('startOfChorus'),
+      directive('startOfTab'),
+      lyrics('tab'),
+      directive('endOfTab'),
+      lyrics('after'),
+      directive('endOfChorus'),
+      lyrics('outside'),
+    ]);
+    expect(styleOf(root, '.lyrics')).toEqual(['color: red;', 'color: red;', '']);
+  });
+
+  test('styles headings, including a chorus recall, with the label style', () => {
+    const root = sheet([
+      directive('labelColour', 'red'),
+      directive('startOfChorus'),
+      lyrics('la'),
+      directive('endOfChorus'),
+      directive('chorus'),
+    ]);
+    expect(styleOf(root, '.section-label')).toEqual(['color: red;', 'color: red;']);
+  });
+
+  test('takes the heading and wrapper styles in force when the section opens', () => {
+    const root = sheet([
+      directive('startOfChorus'),
+      directive('labelColour', 'red'),
+      directive('chorusColour', 'red'),
+      lyrics('la'),
+      directive('endOfChorus'),
+    ]);
+    expect(styleOf(root, '.section-label')).toEqual(['']);
+    expect(styleOf(root, 'section.chorus')).toEqual(['']);
+    expect(styleOf(root, '.lyrics')).toEqual(['color: red;']);
+  });
+});

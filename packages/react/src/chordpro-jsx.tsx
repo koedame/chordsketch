@@ -640,7 +640,12 @@ export function tokenizeGridLine(input: string): GridToken[] {
  * grid-line emitter produces so both surfaces pick up the same
  * `.grid-*` CSS rules.
  */
-function renderGridLine(line: ChordproLyricsLine, key: number): JSX.Element {
+function renderGridLine(
+  line: ChordproLyricsLine,
+  key: number,
+  lineStyle: CSSProperties | null,
+  chordStyle: CSSProperties | null,
+): JSX.Element {
   // Reconstruct the raw source text from the AST. Chord segments
   // re-acquire their `[name]` brackets so the tokeniser can
   // recognise them; pure-text segments pass through verbatim.
@@ -1031,7 +1036,9 @@ function renderGridLine(line: ChordproLyricsLine, key: number): JSX.Element {
         if (slot.names.length === 1) {
           return (
             <span key={idx} className="grid-beat">
-              <span className="grid-chord">{unicodeAccidentals(slot.names[0]!)}</span>
+              <span className="grid-chord" style={chordStyle ?? undefined}>
+                {unicodeAccidentals(slot.names[0]!)}
+              </span>
             </span>
           );
         }
@@ -1047,7 +1054,7 @@ function renderGridLine(line: ChordproLyricsLine, key: number): JSX.Element {
                     ~
                   </span>
                 ) : null}
-                <span className="grid-chord">
+                <span className="grid-chord" style={chordStyle ?? undefined}>
                   {name.length > 0 ? unicodeAccidentals(name) : ''}
                 </span>
               </Fragment>
@@ -1249,6 +1256,7 @@ function renderGridLine(line: ChordproLyricsLine, key: number): JSX.Element {
     <div
       key={key}
       className={isStrumRow ? 'grid-line grid-line--strum' : 'grid-line'}
+      style={lineStyle ?? undefined}
       data-label-text={labelText}
       data-comment-text={commentText}
       data-max-barline-em={maxBarlineEm}
@@ -1660,10 +1668,6 @@ function renderLyricsLine(
   line: ChordproLyricsLine,
   key: number,
   fmt: FormattingState,
-  /** Override style applied to `.lyrics` when the line sits
-   * inside a `section.tab` / `section.grid` — those families
-   * use the `tab` / `grid` element styles for body content
-   * instead of `text`. */
   lyricsOverride: CSSProperties | null = null,
   /** Caret placement for the in-preview marker. */
   caret: CaretPlacement | null = null,
@@ -2717,14 +2721,8 @@ function renderComment(
   style: 'normal' | 'italic' | 'boxed' | 'highlight',
   text: string,
   key: number,
-  fmt: FormattingState,
+  textStyle: CSSProperties | null,
 ): JSX.Element {
-  // Comments pick up the running `.text` style — they sit in the
-  // body flow alongside lyric lines, so a `{textfont: ...}` /
-  // `{textsize: ...}` directive should affect them in lockstep
-  // with the surrounding lyrics. Mirror of the Rust renderer's
-  // comment-body style attribution.
-  const textStyle = elementStyleToCss(fmt.text);
   if (style === 'boxed') {
     return (
       <div key={key} className="comment-box" style={textStyle ?? undefined}>
@@ -2861,6 +2859,8 @@ interface SectionState {
   children: JSX.Element[];
   /** 1-indexed source line of the `start_of_*` directive. */
   startLine: number;
+  labelStyle: CSSProperties | null;
+  sectionStyle: CSSProperties | null;
   /**
    * For `{start_of_grid shape="L+MxB+R"}` sections, the parsed
    * shape (margin-left cells + measures × beats + margin-right
@@ -3314,11 +3314,30 @@ function elementStyleToCss(style: ElementStyle): CSSProperties | null {
   return Object.keys(css).length > 0 ? css : null;
 }
 
+type BodySectionName = 'tab' | 'grid' | 'chorus';
+
+function bodyStyle(
+  fmt: FormattingState,
+  sections: ReadonlySet<BodySectionName>,
+): CSSProperties | null {
+  const styles = (['tab', 'grid', 'chorus'] as const)
+    .filter((name) => sections.has(name))
+    .map((name) => fmt[name])
+    .concat(fmt.text);
+  return elementStyleToCss(
+    styles.reduce((own, fallback) => ({
+      font: own.font ?? fallback.font,
+      size: own.size ?? fallback.size,
+      colour: own.colour ?? fallback.colour,
+    })),
+  );
+}
+
 /** Snapshot of all element styles tracked by the walker. Each
  * `{Xfont,Xsize,Xcolour}` directive updates the matching field;
  * downstream emitted elements pick up the corresponding inline
- * style. `Header`/`Footer`/`Toc` directives are intentionally
- * absent — they are PDF-only concerns. */
+ * style. `Header`/`Footer`/`Toc` directives are absent because no
+ * renderer applies them. */
 interface FormattingState {
   text: ElementStyle;
   chord: ElementStyle;
@@ -3404,8 +3423,6 @@ function applyFormattingDirective(
     case 'gridFont': state.grid.font = rawValue; break;
     case 'gridSize': state.grid.size = clampSize(rawValue); break;
     case 'gridColour': state.grid.colour = rawValue; break;
-    // Header / footer / toc directives are PDF-only — silently
-    // skip on the React surface.
     default: break;
   }
 }
@@ -3955,6 +3972,7 @@ interface WalkContext {
    * `{end_of_chorus}`. Matches the Rust renderer's behaviour.
    */
   savedFmt: FormattingState | null;
+  bodySections: Set<BodySectionName>;
   /**
    * Output buffer for top-level (non-section) elements. The walker
    * appends a finished section's `<section>` into this buffer when
@@ -4109,9 +4127,8 @@ function cssStringLiteral(s: string): string {
 
 function flushSection(ctx: WalkContext, key: number): void {
   if (!ctx.section) return;
-  const { name, label, children, startLine } = ctx.section;
+  const { name, label, children, startLine, labelStyle, sectionStyle } = ctx.section;
   const labelText = label ?? SECTION_LABEL_DEFAULT[name];
-  const labelStyle = elementStyleToCss(ctx.fmt.label);
   // Each section gets a stable `id` derived from its start line so
   // the `<section>` can `aria-labelledby` the heading. Without the
   // heading being inside the section, screen readers wouldn't pick
@@ -4127,11 +4144,6 @@ function flushSection(ctx: WalkContext, key: number): void {
       {labelText}
     </h3>
   ) : null;
-  // The chorus section as a whole picks up the `chorus` element
-  // style. Other section families don't have a dedicated style
-  // entry in `FormattingState` — they inherit `.text` via their
-  // lyric lines.
-  const sectionStyle = name === 'chorus' ? elementStyleToCss(ctx.fmt.chorus) : null;
   // Whole-section highlight: when the caret sits on the
   // `start_of_*` directive that opened this section OR on the
   // `end_of_*` directive that closes it (key = endLine here,
@@ -4312,12 +4324,6 @@ function pushElement(
   }
 }
 
-// Set of directive tags that mutate the running `FormattingState`
-// — used by `handleDirective` to dispatch to
-// `applyFormattingDirective` without re-listing the 21 cases.
-// The set covers element styles handled by the React surface;
-// header / footer / toc are PDF-only and silently drop through
-// `applyFormattingDirective`'s `default` arm.
 const FORMATTING_TAGS: ReadonlySet<ChordproDirectiveKind['tag']> = new Set<
   ChordproDirectiveKind['tag']
 >([
@@ -4340,6 +4346,13 @@ function handleDirective(
   // `tag` into a plain `string` would lose the narrowing and
   // force casts at every payload-bearing branch.
   const kind = directive.kind;
+
+  const bodyEdge = /^(start|end)Of(Chorus|Tab|Grid)$/.exec(kind.tag);
+  if (bodyEdge) {
+    const name = bodyEdge[2]!.toLowerCase() as BodySectionName;
+    if (bodyEdge[1] === 'start') ctx.bodySections.add(name);
+    else ctx.bodySections.delete(name);
+  }
 
   // Font / size / colour directive — mutate the walker's running
   // `FormattingState` so subsequent lines / sections pick up the
@@ -4390,6 +4403,9 @@ function handleDirective(
       children: [],
       startLine: key,
       gridShape: isGrid ? parseGridShape(directive.value ?? '') : null,
+      labelStyle: elementStyleToCss(ctx.fmt.label),
+      sectionStyle:
+        kind.tag === 'startOfChorus' ? elementStyleToCss(ctx.fmt.chorus) : null,
     };
     return;
   }
@@ -4406,6 +4422,8 @@ function handleDirective(
       children: [],
       startLine: key,
       gridShape: null,
+      labelStyle: elementStyleToCss(ctx.fmt.label),
+      sectionStyle: null,
     };
     return;
   }
@@ -4438,7 +4456,12 @@ function handleDirective(
     pushElement(
       ctx,
       <div key={key} className="chorus-recall">
-        <h3 className="section-label">{labelText}</h3>
+        <h3
+          className="section-label"
+          style={elementStyleToCss(ctx.fmt.label) ?? undefined}
+        >
+          {labelText}
+        </h3>
         {replay
           ? // Children are re-keyed under a `recall-` namespace so
             // a single song with multiple `{chorus}` recalls does
@@ -4565,11 +4588,6 @@ function handleDirective(
   // Page-control / song-boundary directives — no DOM impact on the
   // React preview (pagination is renderer-specific to PDF; song
   // boundaries are split-at-parse-time).
-  // Font / size / colour directives — these affect the Rust
-  // renderer's emitted `<style>` block. The React preview lives
-  // inside the consumer's stylesheet and does not read these
-  // directives; consumers that need per-song style overrides can
-  // walk the AST themselves.
   // Diagrams toggle / config override / generic meta / chord
   // definitions — consumed by the renderer's setup phase, no body
   // output. Metadata-class directives (title, artist, etc.) are
@@ -4594,7 +4612,12 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
       // rendered as glyphs, chord names typeset, beat dots
       // (`.`) shown as muted continuation marks.
       if (ctx.section?.name === 'grid') {
-        const gridLine = renderGridLine(line.value, key);
+        const gridLine = renderGridLine(
+          line.value,
+          key,
+          bodyStyle(ctx.fmt, ctx.bodySections),
+          elementStyleToCss({ ...emptyElementStyle(), colour: ctx.fmt.grid.colour }),
+        );
         const gridRatio =
           ctx.activeSourceLine === sourceLine &&
           ctx.caretColumn !== undefined &&
@@ -4603,14 +4626,6 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
             : undefined;
         pushElement(ctx, gridLine, sourceLine, gridRatio);
         return;
-      }
-      // Inside a `section.tab`, the body picks up the `tab`
-      // element style instead of the running `.text` style —
-      // mirrors `chordsketch-render-html`'s per-section style
-      // override.
-      let lyricsOverride: CSSProperties | null = null;
-      if (ctx.section?.name === 'tab') {
-        lyricsOverride = elementStyleToCss(ctx.fmt.tab);
       }
       // Compute the per-line caret placement. A chord-bearing
       // line renders as two stacked rows per segment (`.chord`
@@ -4656,7 +4671,7 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
           line.value,
           key,
           ctx.fmt,
-          lyricsOverride,
+          bodyStyle(ctx.fmt, ctx.bodySections),
           placement,
           repositionCtx,
           ctx.diagramsState && ctx.diagramsState.visible
@@ -4678,7 +4693,12 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
       return;
     }
     case 'comment':
-      pushElement(ctx, renderComment(line.style, line.text, key, ctx.fmt), sourceLine);
+      pushElement(ctx, renderComment(
+        line.style,
+        line.text,
+        key,
+        bodyStyle(ctx.fmt, ctx.bodySections),
+      ), sourceLine);
       return;
     case 'empty':
       // Empty lines are visual spacing; hide them from assistive
@@ -4728,6 +4748,7 @@ export function renderChordproAst(
     lastChorusLabel: null,
     fmt: emptyFormattingState(),
     savedFmt: null,
+    bodySections: new Set(),
     activeSourceLine: options.activeSourceLine,
     caretRatio:
       effectiveCaretColumn !== undefined && effectiveCaretLineLength !== undefined

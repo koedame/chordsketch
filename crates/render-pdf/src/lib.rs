@@ -21,7 +21,7 @@ use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::inline_markup::TextSpan;
 use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
 use chordsketch_chordpro::internal::formatting::{
-    StyleElement, StyleProperty, parse_font_size, style_target,
+    BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
@@ -348,42 +348,108 @@ fn pdf_title_hex_string(s: &str) -> String {
 // Formatting state
 // ---------------------------------------------------------------------------
 
-/// Tracks the current font size for an element type.
-///
-/// PDF Type1 fonts are limited to the Helvetica family, so font name changes
-/// from directives are not applicable. Size changes are applied directly.
-#[derive(Default, Clone)]
+type Colour = (f32, f32, f32);
+
+/// Tracks the current size and colour for an element type.
+#[derive(Default, Clone, Copy)]
 struct PdfElementStyle {
     size: Option<f32>,
+    colour: Option<Colour>,
+}
+
+impl PdfElementStyle {
+    fn or(self, fallback: Self) -> Self {
+        Self {
+            size: self.size.or(fallback.size),
+            colour: self.colour.or(fallback.colour),
+        }
+    }
+
+    fn size_or(self, default: f32) -> f32 {
+        self.size.unwrap_or(default)
+    }
 }
 
 /// Formatting state for PDF rendering.
 #[derive(Default, Clone)]
-struct PdfFormattingState {
-    text: PdfElementStyle,
-    chord: PdfElementStyle,
-}
+struct PdfFormattingState(StyleSheet<PdfElementStyle>);
 
 impl PdfFormattingState {
     /// Apply a formatting directive, updating the appropriate style.
-    fn apply(&mut self, kind: &DirectiveKind, value: &Option<String>) {
-        let size_val = parse_font_size(value.as_deref());
-        match style_target(kind) {
-            Some((StyleElement::Text, StyleProperty::Size)) => self.text.size = size_val,
-            Some((StyleElement::Chord, StyleProperty::Size)) => self.chord.size = size_val,
-            _ => {}
+    fn apply(&mut self, kind: &DirectiveKind, value: &Option<String>, warnings: &mut Vec<String>) {
+        let Some((element, property)) = style_target(kind) else {
+            return;
+        };
+        let style = self.0.element_mut(element);
+        match property {
+            StyleProperty::Font => {}
+            StyleProperty::Size => style.size = parse_font_size(value.as_deref()),
+            StyleProperty::Colour => {
+                let name = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
+                style.colour = name.and_then(parse_colour);
+                if let Some(name) = name
+                    && style.colour.is_none()
+                {
+                    push_warning(
+                        warnings,
+                        format!(
+                            "{{{}}}: unrecognised colour {name:?}; using black",
+                            kind.canonical_name()
+                        ),
+                    );
+                }
+            }
         }
     }
 
-    /// Get the effective lyrics font size.
-    fn lyrics_size(&self) -> f32 {
-        self.text.size.unwrap_or(LYRICS_SIZE)
+    fn body(&self, section: BodySection) -> PdfElementStyle {
+        section
+            .elements()
+            .fold(PdfElementStyle::default(), |style, element| {
+                style.or(*self.0.element(element))
+            })
+            .or(self.0.text)
     }
+}
 
-    /// Get the effective chord font size.
-    fn chord_size(&self) -> f32 {
-        self.chord.size.unwrap_or(CHORD_SIZE)
-    }
+fn parse_colour(value: &str) -> Option<Colour> {
+    let rgb = if let Some(hex) = value.strip_prefix('#') {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let number = u32::from_str_radix(hex, 16).ok()?;
+        match hex.len() {
+            3 => [8, 4, 0].map(|shift| ((number >> shift) & 0xF) * 0x11),
+            6 => [16, 8, 0].map(|shift| (number >> shift) & 0xFF),
+            _ => return None,
+        }
+    } else {
+        let packed: u32 = match value.to_ascii_lowercase().as_str() {
+            "black" => 0x00_00_00,
+            "white" => 0xFF_FF_FF,
+            "gray" | "grey" => 0x80_80_80,
+            "silver" => 0xC0_C0_C0,
+            "red" => 0xFF_00_00,
+            "maroon" => 0x80_00_00,
+            "yellow" => 0xFF_FF_00,
+            "olive" => 0x80_80_00,
+            "lime" => 0x00_FF_00,
+            "green" => 0x00_80_00,
+            "aqua" | "cyan" => 0x00_FF_FF,
+            "teal" => 0x00_80_80,
+            "blue" => 0x00_00_FF,
+            "navy" => 0x00_00_80,
+            "fuchsia" | "magenta" => 0xFF_00_FF,
+            "purple" => 0x80_00_80,
+            "orange" => 0xFF_A5_00,
+            "brown" => 0xA5_2A_2A,
+            "pink" => 0xFF_C0_CB,
+            _ => return None,
+        };
+        [16, 8, 0].map(|shift| (packed >> shift) & 0xFF)
+    };
+    let [r, g, b] = rgb.map(|c| c as f32 / 255.0);
+    Some((r, g, b))
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +479,7 @@ const SECTION_SIZE: f32 = 10.0;
 /// Comment font size.
 const COMMENT_SIZE: f32 = 9.0;
 /// Spacing between lines.
+const CAP_HEIGHT: f32 = 0.72;
 const LINE_GAP: f32 = 4.0;
 /// Gap (pt) between the chord-name title baseline and the grid top in the
 /// HORIZONTAL chord-diagram layout. Tighter than the vertical renderer's 15-pt
@@ -917,10 +984,19 @@ fn render_song_into_doc(
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, config, warnings);
 
+    let mut header_fmt = PdfFormattingState::default();
+    for directive in header_formatting(song) {
+        header_fmt.apply(&directive.kind, &directive.value, &mut Vec::new());
+    }
+
     // Title
     if let Some(title) = &song.metadata.title {
-        doc.text(title, Font::HelveticaBold, TITLE_SIZE);
-        doc.newline(TITLE_SIZE + LINE_GAP);
+        let size = header_fmt.0.title.size_or(TITLE_SIZE);
+        doc.start_line(size, TITLE_SIZE, size + LINE_GAP);
+        doc.in_colour(header_fmt.0.title.colour, |doc| {
+            doc.text(title, Font::HelveticaBold, size);
+        });
+        doc.newline(size + LINE_GAP);
     }
     // Subtitles
     for subtitle in &song.metadata.subtitles {
@@ -946,6 +1022,7 @@ fn render_song_into_doc(
     // The most recently defined chorus body, replayed on `{chorus}`.
     let mut chorus = ChorusTracker::default();
     let mut saved_fmt_state: Option<PdfFormattingState> = None;
+    let mut section = BodySection::default();
 
     // #1825: the HTML renderer invokes external tools (abc2svg / lilypond /
     // musescore) to render notation blocks into embedded SVG. The PDF
@@ -990,6 +1067,7 @@ fn render_song_into_doc(
                     transpose_offset,
                     prefer_flat,
                     &fmt_state,
+                    section,
                     doc,
                     in_verbatim_section,
                 );
@@ -1069,6 +1147,7 @@ fn render_song_into_doc(
                 }
             }
             Line::Directive(d) if !d.kind.is_metadata() => {
+                section.apply(&d.kind);
                 if d.kind == DirectiveKind::Diagrams {
                     auto_diagrams_instrument =
                         resolve_diagrams_instrument(d.value.as_deref(), &default_instrument);
@@ -1085,7 +1164,8 @@ fn render_song_into_doc(
                     continue;
                 }
                 if d.kind.is_font_size_color() {
-                    fmt_state.apply(&d.kind, &d.value);
+                    chorus.record(line);
+                    fmt_state.apply(&d.kind, &d.value, warnings);
                     continue;
                 }
                 // #1825 — Notation blocks: emit the section label
@@ -1095,7 +1175,7 @@ fn render_song_into_doc(
                 // the body source does not land in the PDF as plain
                 // text.
                 if let Some(kind) = NotationKind::from_start_directive(&d.kind) {
-                    render_section_label(d, doc);
+                    render_section_label(d, fmt_state.0.label, doc);
                     let placeholder = notation_skip.begin(kind, "PDF", warnings);
                     doc.ensure_space(LYRICS_SIZE + LINE_GAP);
                     doc.text(&placeholder, Font::HelveticaOblique, LYRICS_SIZE);
@@ -1104,7 +1184,7 @@ fn render_song_into_doc(
                 }
                 match &d.kind {
                     DirectiveKind::StartOfChorus => {
-                        render_section_label(d, doc);
+                        render_section_label(d, fmt_state.0.label, doc);
                         chorus.start();
                         saved_fmt_state = Some(fmt_state.clone());
                     }
@@ -1177,7 +1257,14 @@ fn render_song_into_doc(
                     | DirectiveKind::StartOfTextblock => {
                         chorus.record(line);
                         in_verbatim_section = true;
-                        render_directive(d, show_diagrams, diagram_frets, diagram_orientation, doc);
+                        render_directive(
+                            d,
+                            show_diagrams,
+                            diagram_frets,
+                            diagram_orientation,
+                            fmt_state.0.label,
+                            doc,
+                        );
                     }
                     DirectiveKind::EndOfTab
                     | DirectiveKind::EndOfGrid
@@ -1199,13 +1286,20 @@ fn render_song_into_doc(
                                 inline_defined.insert(canonical_chord_name(&name));
                             }
                         }
-                        render_directive(d, show_diagrams, diagram_frets, diagram_orientation, doc);
+                        render_directive(
+                            d,
+                            show_diagrams,
+                            diagram_frets,
+                            diagram_orientation,
+                            fmt_state.0.label,
+                            doc,
+                        );
                     }
                 }
             }
             Line::Comment(style, text) => {
                 chorus.record(line);
-                render_comment(*style, text, doc);
+                render_comment(*style, text, fmt_state.body(section), doc);
             }
             Line::Empty => {
                 chorus.record(line);
@@ -1270,12 +1364,14 @@ fn render_lyrics(
     transpose_offset: i8,
     prefer_flat: bool,
     fmt_state: &PdfFormattingState,
+    section: BodySection,
     doc: &mut PdfDocument,
     verbatim: bool,
 ) {
     let has_markup = lyrics.segments.iter().any(|s| s.has_markup());
-    let lyrics_size = fmt_state.lyrics_size();
-    let chord_size = fmt_state.chord_size();
+    let body = fmt_state.body(section);
+    let lyrics_size = body.size_or(LYRICS_SIZE);
+    let chord_size = fmt_state.0.chord.size_or(CHORD_SIZE);
     // Verbatim sections (`{start_of_tab}`, `{start_of_grid}`,
     // `{start_of_textblock}`) carry whitespace-significant content where
     // column alignment matters; switch to Courier so fret diagrams and
@@ -1287,18 +1383,21 @@ fn render_lyrics(
     };
 
     if !lyrics.has_chords() {
-        doc.ensure_space(lyrics_size + LINE_GAP);
-        if has_markup {
-            render_lyrics_spans(lyrics, lyrics_size, doc);
-        } else {
-            doc.text(&lyrics.text(), body_font, lyrics_size);
-        }
+        doc.start_line(lyrics_size, LYRICS_SIZE, lyrics_size + LINE_GAP);
+        doc.in_colour(body.colour, |doc| {
+            if has_markup {
+                render_lyrics_spans(lyrics, lyrics_size, doc);
+            } else {
+                doc.text(&lyrics.text(), body_font, lyrics_size);
+            }
+        });
         doc.newline(lyrics_size + LINE_GAP);
         return;
     }
 
     // Need space for chord row + lyrics row
-    doc.ensure_space(chord_size + 2.0 + lyrics_size + LINE_GAP);
+    let row_gap = (chord_size + 2.0).max(lyrics_size);
+    doc.start_line(chord_size, CHORD_SIZE, row_gap + lyrics_size + LINE_GAP);
 
     // Chord row
     let mut x = doc.margin_left();
@@ -1316,7 +1415,9 @@ fn render_lyrics(
             }
         });
         if let Some(ref name) = chord_display {
-            doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
+            doc.in_colour(fmt_state.0.chord.colour, |doc| {
+                doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
+            });
         }
         let text_w = text_width(&seg.text, lyrics_size);
         let chord_w = chord_display.as_ref().map_or(0.0, |name| {
@@ -1326,12 +1427,15 @@ fn render_lyrics(
     }
 
     // Lyrics row
-    doc.advance_y(chord_size + 2.0);
-    if has_markup {
-        render_lyrics_spans(lyrics, lyrics_size, doc);
-    } else {
-        doc.text(&lyrics.text(), Font::Helvetica, lyrics_size);
-    }
+    doc.advance_y(row_gap);
+    doc.last_line_size = lyrics_size;
+    doc.in_colour(body.colour, |doc| {
+        if has_markup {
+            render_lyrics_spans(lyrics, lyrics_size, doc);
+        } else {
+            doc.text(&lyrics.text(), Font::Helvetica, lyrics_size);
+        }
+    });
     doc.newline(lyrics_size + LINE_GAP);
 }
 
@@ -1429,16 +1533,27 @@ fn render_span_list(
 }
 
 /// Render the section label for a start-of-section directive.
-fn render_section_label(directive: &chordsketch_chordpro::ast::Directive, doc: &mut PdfDocument) {
+fn render_section_label(
+    directive: &chordsketch_chordpro::ast::Directive,
+    style: PdfElementStyle,
+    doc: &mut PdfDocument,
+) {
     if let Some(heading) = directive.section_heading() {
         let text = match heading.value {
             Some(v) if !v.is_empty() => format!("{}: {v}", heading.label),
             _ => heading.label.into_owned(),
         };
-        doc.ensure_space(SECTION_SIZE + LINE_GAP);
-        doc.text(&text, Font::HelveticaBoldOblique, SECTION_SIZE);
-        doc.newline(SECTION_SIZE + LINE_GAP);
+        draw_label(&text, style, doc);
     }
+}
+
+fn draw_label(text: &str, style: PdfElementStyle, doc: &mut PdfDocument) {
+    let size = style.size_or(SECTION_SIZE);
+    doc.start_line(size, SECTION_SIZE, size + LINE_GAP);
+    doc.in_colour(style.colour, |doc| {
+        doc.text(text, Font::HelveticaBoldOblique, size);
+    });
+    doc.newline(size + LINE_GAP);
 }
 
 fn render_directive(
@@ -1446,6 +1561,7 @@ fn render_directive(
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    label_style: PdfElementStyle,
     doc: &mut PdfDocument,
 ) {
     if directive.kind == DirectiveKind::Define
@@ -1497,7 +1613,7 @@ fn render_directive(
         return;
     }
 
-    render_section_label(directive, doc);
+    render_section_label(directive, label_style, doc);
 }
 
 /// Check whether an image path is safe to open.
@@ -2382,17 +2498,27 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, doc: 
         Some(v) if !v.is_empty() => format!("{}: {v}", DirectiveKind::CHORUS_LABEL),
         _ => DirectiveKind::CHORUS_LABEL.to_string(),
     };
-    doc.ensure_space(SECTION_SIZE + LINE_GAP);
-    doc.text(&text, Font::HelveticaBoldOblique, SECTION_SIZE);
-    doc.newline(SECTION_SIZE + LINE_GAP);
+    draw_label(&text, ctx.fmt_state.0.label, doc);
 
     // Replay the stored chorus body lines.
-    replay_chorus_body(ctx.chorus_body, &mut PdfReplay { ctx, doc });
+    let mut section = BodySection::default();
+    section.apply(&DirectiveKind::StartOfChorus);
+    replay_chorus_body(
+        ctx.chorus_body,
+        &mut PdfReplay {
+            ctx,
+            fmt_state: ctx.fmt_state.clone(),
+            section,
+            doc,
+        },
+    );
 }
 
 /// [`ChorusReplay`] sink that draws the recalled chorus into the PDF.
 struct PdfReplay<'a, 'b> {
     ctx: &'a ChorusRecallCtx<'b>,
+    fmt_state: PdfFormattingState,
+    section: BodySection,
     doc: &'a mut PdfDocument,
 }
 
@@ -2402,14 +2528,15 @@ impl ChorusReplay for PdfReplay<'_, '_> {
             line,
             self.ctx.transpose_offset,
             self.ctx.prefer_flat,
-            self.ctx.fmt_state,
+            &self.fmt_state,
+            self.section,
             self.doc,
-            false,
+            self.section.is_verbatim(),
         );
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {
-        render_comment(style, text, self.doc);
+        render_comment(style, text, self.fmt_state.body(self.section), self.doc);
     }
 
     fn empty(&mut self) {
@@ -2417,17 +2544,25 @@ impl ChorusReplay for PdfReplay<'_, '_> {
     }
 
     fn directive(&mut self, directive: &Directive) {
+        self.section.apply(&directive.kind);
+        if directive.kind.is_font_size_color() {
+            self.fmt_state
+                .apply(&directive.kind, &directive.value, &mut Vec::new());
+            return;
+        }
         render_directive(
             directive,
             self.ctx.show_diagrams,
             self.ctx.diagram_frets,
             self.ctx.diagram_orientation,
+            self.fmt_state.0.label,
             self.doc,
         );
     }
 }
 
-fn render_comment(style: CommentStyle, text: &str, doc: &mut PdfDocument) {
+fn render_comment(style: CommentStyle, text: &str, body: PdfElementStyle, doc: &mut PdfDocument) {
+    let size = body.size_or(COMMENT_SIZE);
     let font = match style {
         CommentStyle::Normal => Font::Helvetica,
         CommentStyle::Italic | CommentStyle::Boxed => Font::HelveticaOblique,
@@ -2441,27 +2576,29 @@ fn render_comment(style: CommentStyle, text: &str, doc: &mut PdfDocument) {
         let padding = 3.0_f32;
         // Approximate Helvetica metrics: cap-height ≈ 0.72 em, descent
         // ≈ 0.21 em. The original implementation placed `rect_y` at
-        // `text_y - COMMENT_SIZE - padding`, which treated the entire em
+        // `text_y - size - padding`, which treated the entire em
         // box as descent below the baseline. The box bottom landed
         // ~10 pt too low and the box top fell below the cap line, so
         // characters like `B` and `f` poked above the rectangle.
-        let cap_height = COMMENT_SIZE * 0.72;
-        let descent = COMMENT_SIZE * 0.21;
+        let cap_height = size * 0.72;
+        let descent = size * 0.21;
         let box_h = cap_height + descent + padding * 2.0;
-        doc.ensure_space(box_h + LINE_GAP);
+        doc.start_line(size, COMMENT_SIZE, box_h + LINE_GAP);
         let x = doc.margin_left();
         let text_y = doc.y();
         // PDF rect y is bottom-left; text_y is the glyph baseline.
         let rect_y = text_y - descent - padding;
-        let text_w = text_width(text, COMMENT_SIZE);
+        let text_w = text_width(text, size);
         let box_w = text_w + padding * 2.0;
         doc.rect_stroke(x, rect_y, box_w, box_h, 0.5);
-        doc.text_at(text, font, COMMENT_SIZE, x + padding, text_y);
+        doc.in_colour(body.colour, |doc| {
+            doc.text_at(text, font, size, x + padding, text_y);
+        });
         doc.newline(box_h + LINE_GAP);
     } else {
-        doc.ensure_space(COMMENT_SIZE + LINE_GAP);
-        doc.text(text, font, COMMENT_SIZE);
-        doc.newline(COMMENT_SIZE + LINE_GAP);
+        doc.start_line(size, COMMENT_SIZE, size + LINE_GAP);
+        doc.in_colour(body.colour, |doc| doc.text(text, font, size));
+        doc.newline(size + LINE_GAP);
     }
 }
 
@@ -3060,6 +3197,8 @@ struct PdfDocument {
     /// to songbook title, if any") and avoiding a misleading title for
     /// multi-song output, which has no aggregate title concept.
     doc_title: Option<String>,
+    text_colour: Option<Colour>,
+    last_line_size: f32,
 }
 
 impl PdfDocument {
@@ -3072,6 +3211,8 @@ impl PdfDocument {
     /// Create a new document with one empty page and custom margins.
     fn with_margins(top: f32, bottom: f32, left: f32, right: f32) -> Self {
         Self {
+            text_colour: None,
+            last_line_size: 0.0,
             pages: vec![Vec::new()],
             y: PAGE_H - top,
             num_columns: 1,
@@ -3275,6 +3416,7 @@ impl PdfDocument {
 
     /// Put the cursor at the top of the page, in the first column.
     fn move_to_page_top(&mut self) {
+        self.last_line_size = 0.0;
         self.y = PAGE_H - self.margin_top;
         self.current_column = 0;
         self.column_top = self.y;
@@ -3296,6 +3438,13 @@ impl PdfDocument {
                 self.new_page();
             }
         }
+    }
+
+    fn start_line(&mut self, size: f32, default_size: f32, height: f32) {
+        let extra = (size - self.last_line_size.max(default_size)).max(0.0) * CAP_HEIGHT;
+        self.ensure_space(extra + height);
+        self.advance_y(extra);
+        self.last_line_size = size;
     }
 
     /// Advance to the next column, or to a new page if in the last column.
@@ -3321,6 +3470,17 @@ impl PdfDocument {
         self.move_to_page_top();
     }
 
+    fn in_colour(&mut self, colour: Option<Colour>, draw: impl FnOnce(&mut Self)) {
+        self.text_colour = colour;
+        draw(self);
+        self.text_colour = None;
+    }
+
+    fn fill_op(&self) -> Option<String> {
+        self.text_colour
+            .map(|(r, g, b)| format!("{} {} {} rg", fmt_f32(r), fmt_f32(g), fmt_f32(b)))
+    }
+
     /// Emit text at the current column margin and Y position.
     fn text(&mut self, text: &str, font: Font, size: f32) {
         let x = self.margin_left();
@@ -3341,9 +3501,11 @@ impl PdfDocument {
         // Collect CID mappings before mutably borrowing pages.
         let mut cid_mappings: Vec<(CidFont, u16, char)> = Vec::new();
         let mut ops_batch: Vec<String> = Vec::new();
+        let fill = self.fill_op();
         let mut cur_x = x;
         for (cid_font, seg) in &segments {
             ops_batch.push("BT".to_string());
+            ops_batch.extend(fill.clone());
             if let Some(cid_font) = *cid_font {
                 let (hex, mappings) = encode_cid_text(cid_font, seg);
                 cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
@@ -3358,6 +3520,9 @@ impl PdfDocument {
                 cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
+            if fill.is_some() {
+                ops_batch.push("0 0 0 rg".to_string());
+            }
         }
         self.current_page_mut().extend(ops_batch);
         for (cid_font, cid, ch) in cid_mappings {
@@ -3400,9 +3565,11 @@ impl PdfDocument {
                 fmt_f32(PAGE_H)
             ));
         }
+        let fill = self.fill_op();
         let mut cur_x = x;
         for (cid_font, seg) in &segments {
             ops_batch.push("BT".to_string());
+            ops_batch.extend(fill.clone());
             if let Some(cid_font) = *cid_font {
                 let (hex, mappings) = encode_cid_text(cid_font, seg);
                 cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
@@ -3417,6 +3584,9 @@ impl PdfDocument {
                 cur_x += text_width_in(seg, size, font);
             }
             ops_batch.push("ET".to_string());
+            if fill.is_some() {
+                ops_batch.push("0 0 0 rg".to_string());
+            }
         }
         if clip {
             ops_batch.push("Q".to_string());
@@ -5565,6 +5735,169 @@ mod formatting_directive_tests {
         let content = String::from_utf8_lossy(&bytes);
         assert!(!content.contains("500"));
         assert!(content.contains("200"));
+    }
+
+    fn text_runs(input: &str) -> Vec<(String, String, String)> {
+        let song = chordsketch_chordpro::parse(input).unwrap();
+        let content = String::from_utf8_lossy(&render_song(&song)).into_owned();
+        let mut runs = Vec::new();
+        let (mut colour, mut size) = (String::new(), String::new());
+        for line in content.lines() {
+            if line == "BT" {
+                colour.clear();
+            } else if let Some(rgb) = line.strip_suffix(" rg") {
+                colour = rgb.to_string();
+            } else if let Some(font) = line.strip_suffix(" Tf") {
+                size = font
+                    .split_once(' ')
+                    .map(|(_, s)| s.to_string())
+                    .unwrap_or_default();
+            } else if let Some(text) = line.strip_suffix(") Tj") {
+                let text = text.trim_start_matches('(').to_string();
+                runs.push((text, size.clone(), colour.clone()));
+            }
+        }
+        runs
+    }
+
+    fn run_of(input: &str, text: &str) -> (String, String) {
+        text_runs(input)
+            .into_iter()
+            .find(|(t, _, _)| t == text)
+            .map(|(_, size, colour)| (size, colour))
+            .unwrap_or_else(|| panic!("no text run {text:?} in {input:?}"))
+    }
+
+    fn styled(size: &str, colour: &str) -> (String, String) {
+        (size.to_string(), colour.to_string())
+    }
+
+    #[test]
+    fn test_each_element_takes_its_own_size_and_colour() {
+        let red = "1 0 0";
+        for (input, text) in [
+            (
+                "{title: Song}\n{titlesize: 30}\n{titlecolour: red}\nla",
+                "Song",
+            ),
+            (
+                "{chorussize: 30}\n{choruscolour: red}\n{soc}\nla\n{eoc}",
+                "la",
+            ),
+            ("{tabsize: 30}\n{tabcolour: red}\n{sot}\nla\n{eot}", "la"),
+            ("{gridsize: 30}\n{gridcolour: red}\n{sog}\nla\n{eog}", "la"),
+            (
+                "{labelsize: 30}\n{labelcolour: red}\n{sov: Verse 1}\nla\n{eov}",
+                "Verse: Verse 1",
+            ),
+            ("{chordsize: 30}\n{chordcolour: red}\n[Am]la", "Am"),
+            ("{textsize: 30}\n{textcolour: red}\n{comment: note}", "note"),
+            (
+                "{textsize: 30}\n{textcolour: red}\n{comment_box: note}",
+                "note",
+            ),
+        ] {
+            assert_eq!(run_of(input, text), styled("30", red), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn test_section_style_falls_back_to_text_style_per_property() {
+        let input =
+            "{textsize: 20}\n{textcolour: blue}\n{tabcolour: red}\n{sot}\ntab\n{eot}\nplain";
+        assert_eq!(run_of(input, "tab"), styled("20", "1 0 0"));
+        assert_eq!(run_of(input, "plain"), styled("20", "0 0 1"));
+    }
+
+    #[test]
+    fn test_section_style_does_not_reach_outside_the_section() {
+        let input = "{choruscolour: red}\n{soc}\nin\n{eoc}\nout";
+        assert_eq!(run_of(input, "out"), styled("11", ""));
+    }
+
+    #[test]
+    fn test_chorus_recall_keeps_directives_set_inside_the_chorus() {
+        let input = "{soc}\n{textcolour: red}\nla\n{eoc}\n{chorus}\nafter";
+        let colours: Vec<String> = text_runs(input)
+            .into_iter()
+            .filter(|(text, _, _)| text == "la")
+            .map(|(_, _, colour)| colour)
+            .collect();
+        assert_eq!(colours, ["1 0 0", "1 0 0"]);
+        assert_eq!(run_of(input, "after"), styled("11", ""));
+    }
+
+    #[test]
+    fn test_hex_and_named_colours_are_parsed() {
+        for (value, expected) in [
+            ("#f00", Some((1.0, 0.0, 0.0))),
+            ("#0000FF", Some((0.0, 0.0, 1.0))),
+            ("White", Some((1.0, 1.0, 1.0))),
+            ("#12345", None),
+            ("#+ff", None),
+            ("rgb(1,2,3)", None),
+        ] {
+            assert_eq!(parse_colour(value), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn test_unrecognised_colour_warns_and_draws_black() {
+        let song = chordsketch_chordpro::parse("{textcolour: blurple}\nla").unwrap();
+        let result = render_song_with_warnings(&song, 0, &Config::defaults());
+        assert!(
+            result.warnings.iter().any(|w| w.contains("blurple")),
+            "{:?}",
+            result.warnings
+        );
+        assert_eq!(run_of("{textcolour: blurple}\nla", "la"), styled("11", ""));
+    }
+
+    fn baselines(input: &str) -> Vec<(String, f32)> {
+        let song = chordsketch_chordpro::parse(input).unwrap();
+        let content = String::from_utf8_lossy(&render_song(&song)).into_owned();
+        let mut y = 0.0;
+        let mut out = Vec::new();
+        for line in content.lines() {
+            if let Some(position) = line.strip_suffix(" Td") {
+                y = position.split(' ').nth(1).unwrap().parse().unwrap();
+            } else if let Some(text) = line.strip_suffix(") Tj") {
+                out.push((text.trim_start_matches('(').to_string(), y));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_enlarged_text_does_not_overlap_the_line_above_it() {
+        for (input, above, below, size) in [
+            ("small\n{textsize: 30}\nbig", "small", "big", 30.0),
+            ("[Am]big", "Am", "big", 11.0),
+            ("{textsize: 30}\n[Am]big", "Am", "big", 30.0),
+            ("{chordsize: 30}\nsmall\n[Am]la", "small", "Am", 30.0),
+            ("{chorussize: 30}\n{soc}\nbig\n{eoc}", "Chorus", "big", 30.0),
+            (
+                "small\n{labelsize: 30}\n{soc}\nla\n{eoc}",
+                "small",
+                "Chorus",
+                30.0,
+            ),
+            (
+                "small\n{textsize: 30}\n{comment: big}",
+                "small",
+                "big",
+                30.0,
+            ),
+        ] {
+            let lines = baselines(input);
+            let y = |text: &str| lines.iter().find(|(t, _)| t == text).unwrap().1;
+            assert!(
+                y(above) - y(below) >= size * CAP_HEIGHT,
+                "{input:?}: {above} at {}, {below} at {}",
+                y(above),
+                y(below)
+            );
+        }
     }
 }
 
