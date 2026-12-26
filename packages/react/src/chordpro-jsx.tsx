@@ -456,27 +456,41 @@ function renderChord(chord: ChordproChord): string {
     : unicodeAccidentals(chord.display ?? chord.name);
 }
 
-const SECTION_ATTRIBUTE =
-  /\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|(?!["'])(\S+))(?=\s|$)/y;
-
 function sectionLabelValue(value: string | null): string | null {
   if (value === null) return null;
-  const trimmed = value.trim();
-  const attributes: Array<{ name: string; value: string; quoted: boolean }> = [];
-  SECTION_ATTRIBUTE.lastIndex = 0;
-  while (SECTION_ATTRIBUTE.lastIndex < trimmed.length) {
-    const match = SECTION_ATTRIBUTE.exec(trimmed);
-    if (match === null) return value;
-    const [, name, double, single, bare] = match;
-    attributes.push({
-      name: name!.toLowerCase(),
-      value: double ?? single ?? bare!,
-      quoted: bare === undefined,
-    });
+  let rest = value.trim();
+  let label: string | null = null;
+  let count = 0;
+  let allQuoted = true;
+  while (rest !== '') {
+    const name = /^[A-Za-z][A-Za-z0-9_-]*/.exec(rest)?.[0];
+    if (name === undefined) return value;
+    let after = rest.slice(name.length).trimStart();
+    if (!after.startsWith('=')) return value;
+    after = after.slice(1).trimStart();
+    const quote = after[0];
+    if (quote === undefined) return value;
+    let attribute: string;
+    let tail: string;
+    if (quote === '"' || quote === "'") {
+      const close = after.indexOf(quote, 1);
+      if (close < 0) return value;
+      attribute = after.slice(1, close);
+      tail = after.slice(close + 1);
+    } else {
+      allQuoted = false;
+      const space = after.search(/\s/);
+      const end = space < 0 ? after.length : space;
+      attribute = after.slice(0, end);
+      tail = after.slice(end);
+    }
+    if (tail !== '' && !/^\s/.test(tail)) return value;
+    if (label === null && name.toLowerCase() === 'label') label = attribute;
+    count += 1;
+    rest = tail.trimStart();
   }
-  const label = attributes.find((a) => a.name === 'label');
-  if (label) return label.value;
-  return attributes.length > 0 && attributes.every((a) => a.quoted) ? null : value;
+  if (label !== null) return label;
+  return count > 0 && allQuoted ? null : value;
 }
 
 // ---- Grid line tokeniser ------------------------------------------
