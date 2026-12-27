@@ -2,6 +2,20 @@
 
 ChordSketch provides language support for ChordPro files in multiple editors.
 
+## Installing chordsketch-lsp
+
+The Zed, Neovim, Helix and generic LSP setups below need the `chordsketch-lsp`
+binary on your `PATH`. It is not published to crates.io. Either:
+
+- download the archive for your platform from
+  [GitHub Releases](https://github.com/koedame/chordsketch/releases/latest) and
+  put the `chordsketch-lsp` binary inside it on your `PATH`, or
+- build it from source with Cargo (Rust 1.89 or later):
+
+  ```bash
+  cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp
+  ```
+
 ## VS Code / Cursor / Windsurf / VSCodium
 
 Install the **ChordSketch** extension from the
@@ -23,11 +37,7 @@ integration via `chordsketch-lsp`.
 ### LSP setup
 
 The Zed extension requires `chordsketch-lsp` to be installed and available in
-your `PATH`:
-
-```bash
-cargo install chordsketch-lsp
-```
+your `PATH` (see [Installing chordsketch-lsp](#installing-chordsketch-lsp)).
 
 ### Manual configuration (alternative)
 
@@ -48,9 +58,7 @@ is added to nvim-lspconfig.
 
 ### Prerequisites
 
-```bash
-cargo install chordsketch-lsp
-```
+[Install `chordsketch-lsp`](#installing-chordsketch-lsp).
 
 ### File type recognition
 
@@ -156,9 +164,7 @@ is merged and ships in a Helix release.
 
 ### Prerequisites
 
-```bash
-cargo install chordsketch-lsp
-```
+[Install `chordsketch-lsp`](#installing-chordsketch-lsp).
 
 ### Configuration
 
@@ -222,11 +228,8 @@ indent level.
 ## Language Server (any editor)
 
 `chordsketch-lsp` implements the Language Server Protocol and can be used with
-any editor that supports LSP. Install the server:
-
-```bash
-cargo install chordsketch-lsp
-```
+any editor that supports LSP. See
+[Installing chordsketch-lsp](#installing-chordsketch-lsp).
 
 The server communicates over stdio and supports:
 

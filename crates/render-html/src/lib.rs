@@ -9,14 +9,15 @@
 //!
 //! # Security
 //!
-//! Delegate section environments (`{start_of_svg}`, `{start_of_abc}`,
-//! `{start_of_ly}`, `{start_of_textblock}`) emit their content as raw,
-//! unescaped HTML. This is by design per the ChordPro specification, as these
-//! sections contain verbatim markup (e.g., inline SVG).
+//! No section of a ChordPro document is copied into the output as raw HTML.
+//! `{start_of_svg}` sections are embedded as SVG markup. `{start_of_textblock}`
+//! sections are escaped as text, and so are `{start_of_abc}`, `{start_of_ly}`
+//! and `{start_of_musicxml}` sections unless the matching delegate is enabled
+//! and its tool draws them as SVG.
 //!
-//! SVG sections are sanitized by default with an allowlist (see the
-//! `svg_sanitize` module): only SVG drawing elements and attributes are
-//! kept, `href` may only point to a fragment of the same document, and
+//! SVG from a section or from a delegate tool is sanitized with an allowlist
+//! (see the `svg_sanitize` module): only SVG drawing elements and attributes
+//! are kept, `href` may only point to a fragment of the same document, and
 //! `<style>`, scripts, HTML elements and event handlers are removed.
 //! When rendering untrusted ChordPro input, consumers should still
 //! apply Content Security Policy (CSP) headers as additional defense.

@@ -63,10 +63,12 @@ automatically.
 On any platform not in the table, VS Code installs the universal VSIX
 and the LSP resolver falls back to (in order) the path set by the
 `chordsketch.lsp.path` setting, then `chordsketch-lsp` on `PATH`. In
-that case install the CLI separately:
+that case
+[install the language server](https://github.com/koedame/chordsketch/blob/main/docs/editors.md#installing-chordsketch-lsp)
+separately, for example from source:
 
 ```bash
-cargo install chordsketch-lsp
+cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp
 ```
 
 ## Quick start
