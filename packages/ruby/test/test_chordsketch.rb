@@ -101,4 +101,14 @@ class TestChordSketch < Minitest::Test
     assert_equal "%PDF-".b, pdf[0, 5].b,
                  "expected PDF signature, got: #{pdf[0, 5]}"
   end
+
+  def test_rescuing_the_error_namespace_catches_every_error
+    error = assert_raises(Chordsketch::ChordSketchError) do
+      Chordsketch.chord_diagram_svg("C", "theremin")
+    end
+    assert_instance_of Chordsketch::ChordSketchError::UnknownInstrument, error
+    Chordsketch::ChordSketchError.constants.each do |name|
+      assert_operator Chordsketch::ChordSketchError.const_get(name), :<, Chordsketch::ChordSketchError
+    end
+  end
 end

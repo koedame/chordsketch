@@ -16,6 +16,7 @@
 
 mod abc_importer;
 pub mod ast;
+pub mod binding_error;
 mod chord;
 #[path = "chord_diagram.rs"]
 mod chord_diagram_impl;

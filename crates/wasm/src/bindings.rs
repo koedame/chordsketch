@@ -32,7 +32,9 @@
 //! added here must also land in `crates/napi/src/bindings.rs` and
 //! `crates/ffi/src/lib.rs` in the same PR.
 
+use chordsketch_chordpro::binding_error::{self, BindingError};
 use serde::Serialize;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::WarningPayload;
@@ -89,7 +91,12 @@ where
     T: Serialize + ?Sized,
 {
     value
-        .serialize(&serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true))
+        .serialize(
+            &serde_wasm_bindgen::Serializer::new()
+                .serialize_maps_as_objects(true)
+                // "No value" is `null` on every export, as in the Node.js addon.
+                .serialize_missing_as_null(true),
+        )
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
@@ -117,25 +124,104 @@ extern "C" {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn console_warn(_s: &str) {}
 
-/// Decode a JS-supplied `options` value into a [`RenderOptions`]
-/// struct.
-///
-/// Treats `undefined` and `null` as the default options object so the
-/// `*_with_options` entry points can be called without an explicit
-/// options argument from JS callers.
-fn deserialize_options(options: JsValue) -> Result<RenderOptions, JsValue> {
-    if options.is_undefined() || options.is_null() {
-        Ok(RenderOptions::default())
-    } else {
-        serde_wasm_bindgen::from_value(options).map_err(|e| JsValue::from_str(&e.to_string()))
-    }
+/// Turn a [`BindingError`] into the thrown value: a JS `Error` whose `code`
+/// property names the kind of failure.
+fn js_error(error: BindingError) -> JsValue {
+    let thrown = js_sys::Error::new(&error.message);
+    // `Reflect::set` on a freshly constructed `Error` cannot fail.
+    let _ = js_sys::Reflect::set(
+        &thrown,
+        &JsValue::from_str("code"),
+        &JsValue::from_str(error.code.as_str()),
+    );
+    thrown.into()
 }
 
-/// `JsValue`-error wrapper around [`resolve_config_inner`]. The single
-/// source of truth for the `String` → `JsValue` mapping done by every
-/// wasm-bindgen entry point.
+fn invalid_argument(message: &str) -> JsValue {
+    js_error(BindingError::invalid_argument(message))
+}
+
+fn is_missing(value: &JsValue) -> bool {
+    value.is_undefined() || value.is_null()
+}
+
+/// Read a `RenderOptions` object. `undefined` / `null`, for the object or for
+/// a property, selects the default.
+fn parse_options(options: JsValue) -> Result<RenderOptions, JsValue> {
+    if is_missing(&options) {
+        return Ok(RenderOptions::default());
+    }
+    if !options.is_object() || js_sys::Array::is_array(&options) {
+        return Err(invalid_argument("options must be an object"));
+    }
+    for key in js_sys::Object::keys(options.unchecked_ref::<js_sys::Object>()).iter() {
+        let key = key.as_string().unwrap_or_default();
+        if !binding_error::RENDER_OPTION_KEYS.contains(&key.as_str()) {
+            return Err(js_error(BindingError::unknown_option(&key)));
+        }
+    }
+    let property = |name: &str| js_sys::Reflect::get(&options, &JsValue::from_str(name));
+
+    let transpose = property("transpose")?;
+    let transpose = if is_missing(&transpose) {
+        0
+    } else {
+        let number = transpose
+            .as_f64()
+            .ok_or_else(|| invalid_argument("invalid transpose: expected a number"))?;
+        binding_error::transpose_from_number(number).map_err(js_error)?
+    };
+
+    let config = property("config")?;
+    let config = if is_missing(&config) {
+        None
+    } else {
+        Some(
+            config
+                .as_string()
+                .ok_or_else(|| invalid_argument("invalid config option: expected a string"))?,
+        )
+    };
+
+    Ok(RenderOptions { transpose, config })
+}
+
+/// Read the `defines` argument: an array of `[name, raw]` string pairs, or
+/// `undefined` / `null` for none.
+fn parse_defines(defines: JsValue) -> Result<Vec<(String, String)>, JsValue> {
+    const SHAPE: &str = "invalid defines argument: expected an array of [name, raw] string pairs";
+    if is_missing(&defines) {
+        return Ok(Vec::new());
+    }
+    let list = |value: JsValue| {
+        value
+            .dyn_into::<js_sys::Array>()
+            .map_err(|_| invalid_argument(SHAPE))
+    };
+    let mut entries = Vec::new();
+    for entry in list(defines)?.iter() {
+        let strings = list(entry)?
+            .iter()
+            .map(|item| item.as_string().ok_or_else(|| invalid_argument(SHAPE)))
+            .collect::<Result<Vec<_>, _>>()?;
+        entries.push(strings);
+    }
+    binding_error::define_pairs(entries).map_err(js_error)
+}
+
+/// `null` for "no value", as in the Node.js addon.
+fn string_or_null(value: Option<String>) -> JsValue {
+    value.map_or(JsValue::NULL, JsValue::from)
+}
+
+fn bytes_or_null(value: Option<Vec<u8>>) -> JsValue {
+    value.map_or(JsValue::NULL, |bytes| {
+        js_sys::Uint8Array::from(bytes.as_slice()).into()
+    })
+}
+
 fn resolve_config(opts: &RenderOptions) -> Result<chordsketch_chordpro::config::Config, JsValue> {
-    resolve_config_inner(opts).map_err(|e| JsValue::from_str(&e))
+    resolve_config_inner(opts).map_err(js_error)
 }
 
 /// Resolve config and dispatch a string-returning render call.
@@ -252,13 +338,16 @@ pub fn render_pdf(input: &str) -> Result<Vec<u8>, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
-pub fn render_html_with_options(input: &str, options: JsValue) -> Result<String, JsValue> {
+pub fn render_html_with_options(
+    input: &str,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<String, JsValue> {
     render_string_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_html::render_songs_with_warnings,
     )
 }
@@ -269,13 +358,16 @@ pub fn render_html_with_options(input: &str, options: JsValue) -> Result<String,
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
-pub fn render_text_with_options(input: &str, options: JsValue) -> Result<String, JsValue> {
+pub fn render_text_with_options(
+    input: &str,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<String, JsValue> {
     render_string_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_text::render_songs_with_warnings,
     )
 }
@@ -291,14 +383,17 @@ pub fn render_text_with_options(input: &str, options: JsValue) -> Result<String,
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[cfg(feature = "png-pdf")]
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
-pub fn render_pdf_with_options(input: &str, options: JsValue) -> Result<Vec<u8>, JsValue> {
+pub fn render_pdf_with_options(
+    input: &str,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<Vec<u8>, JsValue> {
     render_bytes_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_pdf::render_songs_with_warnings,
     )
 }
@@ -318,7 +413,7 @@ pub fn render_pdf_with_options(input: &str, options: JsValue) -> Result<Vec<u8>,
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure.
+/// Throws a `ChordSketchError` on parse failure.
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
 pub fn render_html_body(input: &str) -> Result<String, JsValue> {
@@ -336,13 +431,16 @@ pub fn render_html_body(input: &str) -> Result<String, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
-pub fn render_html_body_with_options(input: &str, options: JsValue) -> Result<String, JsValue> {
+pub fn render_html_body_with_options(
+    input: &str,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<String, JsValue> {
     render_string_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_html::render_songs_body_with_warnings,
     )
 }
@@ -371,12 +469,14 @@ pub fn render_html_css() -> String {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string if the `config` option value is not a
+/// Throws a `ChordSketchError` if the `config` option value is not a
 /// known preset and cannot be parsed as RRJSON.
 #[must_use = "callers must handle render errors"]
 #[wasm_bindgen]
-pub fn render_html_css_with_options(options: JsValue) -> Result<String, JsValue> {
-    let opts = deserialize_options(options)?;
+pub fn render_html_css_with_options(
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<String, JsValue> {
+    let opts = parse_options(options)?;
     let config = resolve_config(&opts)?;
     Ok(chordsketch_render_html::render_html_css_with_config(
         &config,
@@ -418,8 +518,8 @@ fn render_string_with_warnings_inner(
         &chordsketch_chordpro::config::Config,
     ) -> chordsketch_chordpro::RenderResult<String>,
 ) -> Result<JsValue, JsValue> {
-    let (output, warnings) = render_string_with_warnings_core(input, &opts, render_fn)
-        .map_err(|e| JsValue::from_str(&e))?;
+    let (output, warnings) =
+        render_string_with_warnings_core(input, &opts, render_fn).map_err(js_error)?;
     let payload = StringWithWarnings {
         output,
         warnings: warning_payloads(warnings),
@@ -449,8 +549,8 @@ fn render_bytes_with_warnings_inner(
         &chordsketch_chordpro::config::Config,
     ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<JsValue, JsValue> {
-    let (bytes, warnings) = render_bytes_with_warnings_core(input, &opts, render_fn)
-        .map_err(|e| JsValue::from_str(&e))?;
+    let (bytes, warnings) =
+        render_bytes_with_warnings_core(input, &opts, render_fn).map_err(js_error)?;
     let obj = js_sys::Object::new();
     let arr = js_sys::Uint8Array::from(bytes.as_slice());
     js_sys::Reflect::set(&obj, &JsValue::from_str("output"), &arr.into())?;
@@ -473,8 +573,8 @@ fn render_bytes_with_warnings_inner(
     // a serde serialization so the unit tests can at least round-trip
     // the *structure* of the return value (the byte payload lands as a
     // plain array, which is fine for shape-only tests).
-    let (bytes, warnings) = render_bytes_with_warnings_core(input, &opts, render_fn)
-        .map_err(|e| JsValue::from_str(&e))?;
+    let (bytes, warnings) =
+        render_bytes_with_warnings_core(input, &opts, render_fn).map_err(js_error)?;
     #[derive(Serialize)]
     struct BytesWithWarnings {
         output: Vec<u8>,
@@ -495,9 +595,9 @@ fn render_bytes_with_warnings_inner(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure.
+/// Throws a `ChordSketchError` on parse failure.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderHtmlWithWarnings)]
+#[wasm_bindgen(js_name = renderHtmlWithWarnings, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_html_with_warnings(input: &str) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
@@ -512,9 +612,9 @@ pub fn render_html_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure.
+/// Throws a `ChordSketchError` on parse failure.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderTextWithWarnings)]
+#[wasm_bindgen(js_name = renderTextWithWarnings, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_text_with_warnings(input: &str) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
@@ -530,12 +630,12 @@ pub fn render_text_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure.
+/// Throws a `ChordSketchError` on parse failure.
 // `renderPdfWithWarnings` is gated by `png-pdf` —
 // only present in the `@chordsketch/wasm-export` build (#2466).
 #[cfg(feature = "png-pdf")]
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderPdfWithWarnings)]
+#[wasm_bindgen(js_name = renderPdfWithWarnings, unchecked_return_type = "PdfRenderWithWarnings")]
 pub fn render_pdf_with_warnings(input: &str) -> Result<JsValue, JsValue> {
     render_bytes_with_warnings_inner(
         input,
@@ -552,16 +652,16 @@ pub fn render_pdf_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderHtmlWithWarningsAndOptions)]
+#[wasm_bindgen(js_name = renderHtmlWithWarningsAndOptions, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_html_with_warnings_and_options(
     input: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_html::render_songs_with_warnings,
     )
 }
@@ -573,16 +673,16 @@ pub fn render_html_with_warnings_and_options(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderTextWithWarningsAndOptions)]
+#[wasm_bindgen(js_name = renderTextWithWarningsAndOptions, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_text_with_warnings_and_options(
     input: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_text::render_songs_with_warnings,
     )
 }
@@ -594,19 +694,19 @@ pub fn render_text_with_warnings_and_options(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 // `renderPdfWithWarningsAndOptions` is gated by `png-pdf` —
 // only present in the `@chordsketch/wasm-export` build (#2466).
 #[cfg(feature = "png-pdf")]
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderPdfWithWarningsAndOptions)]
+#[wasm_bindgen(js_name = renderPdfWithWarningsAndOptions, unchecked_return_type = "PdfRenderWithWarnings")]
 pub fn render_pdf_with_warnings_and_options(
     input: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     render_bytes_with_warnings_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_pdf::render_songs_with_warnings,
     )
 }
@@ -622,9 +722,9 @@ pub fn render_pdf_with_warnings_and_options(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure.
+/// Throws a `ChordSketchError` on parse failure.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderHtmlBodyWithWarnings)]
+#[wasm_bindgen(js_name = renderHtmlBodyWithWarnings, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_html_body_with_warnings(input: &str) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
@@ -642,16 +742,16 @@ pub fn render_html_body_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on parse failure or invalid options.
+/// Throws a `ChordSketchError` on parse failure or invalid options.
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderHtmlBodyWithWarningsAndOptions)]
+#[wasm_bindgen(js_name = renderHtmlBodyWithWarningsAndOptions, unchecked_return_type = "TextRenderWithWarnings")]
 pub fn render_html_body_with_warnings_and_options(
     input: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     render_string_with_warnings_inner(
         input,
-        deserialize_options(options)?,
+        parse_options(options)?,
         chordsketch_render_html::render_songs_body_with_warnings,
     )
 }
@@ -688,12 +788,14 @@ pub fn version() -> String {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string on unknown instrument. Unknown
+/// Throws a `ChordSketchError` on unknown instrument. Unknown
 /// chords are signalled by returning `Option::None`, not an error.
 #[must_use = "callers must handle the unknown-instrument error"]
-#[wasm_bindgen]
-pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<Option<String>, JsValue> {
-    chord_diagram_svg_inner(chord, instrument, &[]).map_err(|e| JsValue::from_str(&e))
+#[wasm_bindgen(unchecked_return_type = "string | null")]
+pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<JsValue, JsValue> {
+    chord_diagram_svg_inner(chord, instrument, &[])
+        .map(string_or_null)
+        .map_err(js_error)
 }
 
 /// Variant of [`chord_diagram_svg`] that consults song-level
@@ -716,25 +818,25 @@ pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<Option<String>
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when:
+/// Throws a `ChordSketchError` when:
 ///   * `instrument` is not one of `"guitar"` / `"ukulele"` /
 ///     `"charango"` / `"piano"` (or their aliases).
 ///   * `defines` is not a deserialisable `[[string, string], …]`
 ///     array.
+#[wasm_bindgen(
+    js_name = chordDiagramSvgWithDefines,
+    unchecked_return_type = "string | null"
+)]
 #[must_use = "callers must handle the unknown-instrument error"]
-#[wasm_bindgen(js_name = chordDiagramSvgWithDefines)]
 pub fn chord_diagram_svg_with_defines(
     chord: &str,
     instrument: &str,
-    defines: JsValue,
-) -> Result<Option<String>, JsValue> {
-    let defines_vec: Vec<(String, String)> = if defines.is_undefined() || defines.is_null() {
-        Vec::new()
-    } else {
-        serde_wasm_bindgen::from_value(defines)
-            .map_err(|e| JsValue::from_str(&format!("invalid defines argument: {e}")))?
-    };
-    chord_diagram_svg_inner(chord, instrument, &defines_vec).map_err(|e| JsValue::from_str(&e))
+    #[wasm_bindgen(unchecked_param_type = "[string, string][] | null")] defines: JsValue,
+) -> Result<JsValue, JsValue> {
+    let defines_vec = parse_defines(defines)?;
+    chord_diagram_svg_inner(chord, instrument, &defines_vec)
+        .map(string_or_null)
+        .map_err(js_error)
 }
 
 /// Variant of [`chord_diagram_svg`] that takes a diagram orientation as
@@ -742,8 +844,8 @@ pub fn chord_diagram_svg_with_defines(
 ///
 /// `orientation` accepts `"vertical"` (default) or `"horizontal"`
 /// (case-insensitive). Horizontal mode is reader-view only
-/// (high pitch on top). `null` / `undefined` / unrecognised values silently fall
-/// back to the default, matching `resolve_orientation`.
+/// (high pitch on top). `null` / `undefined` select the default; any other
+/// string is rejected.
 ///
 /// # Errors
 ///
@@ -754,9 +856,10 @@ pub fn chord_diagram_svg_with_orientation(
     chord: &str,
     instrument: &str,
     orientation: Option<String>,
-) -> Result<Option<String>, JsValue> {
+) -> Result<JsValue, JsValue> {
     chord_diagram_svg_inner_with_orientation(chord, instrument, &[], orientation.as_deref())
-        .map_err(|e| JsValue::from_str(&e))
+        .map(string_or_null)
+        .map_err(js_error)
 }
 
 /// Combination of [`chord_diagram_svg_with_defines`] and
@@ -766,7 +869,7 @@ pub fn chord_diagram_svg_with_orientation(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when:
+/// Throws a `ChordSketchError` when:
 ///   * `instrument` is not one of `"guitar"` / `"ukulele"` / `"charango"` /
 ///     `"piano"` (or their aliases).
 ///   * `defines` is not a deserialisable `[[string, string], …]` array.
@@ -777,20 +880,16 @@ pub fn chord_diagram_svg_with_defines_orientation(
     instrument: &str,
     defines: JsValue,
     orientation: Option<String>,
-) -> Result<Option<String>, JsValue> {
-    let defines_vec: Vec<(String, String)> = if defines.is_undefined() || defines.is_null() {
-        Vec::new()
-    } else {
-        serde_wasm_bindgen::from_value(defines)
-            .map_err(|e| JsValue::from_str(&format!("invalid defines argument: {e}")))?
-    };
+) -> Result<JsValue, JsValue> {
+    let defines_vec = parse_defines(defines)?;
     chord_diagram_svg_inner_with_orientation(
         chord,
         instrument,
         &defines_vec,
         orientation.as_deref(),
     )
-    .map_err(|e| JsValue::from_str(&e))
+    .map(string_or_null)
+    .map_err(js_error)
 }
 
 /// Compact-size counterpart of [`chord_diagram_svg_with_defines_orientation`]
@@ -805,7 +904,7 @@ pub fn chord_diagram_svg_with_defines_orientation(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when:
+/// Throws a `ChordSketchError` when:
 ///   * `instrument` is not one of `"guitar"` / `"ukulele"` / `"charango"` /
 ///     `"piano"` (or their aliases).
 ///   * `defines` is not a deserialisable `[[string, string], …]` array.
@@ -816,13 +915,8 @@ pub fn chord_diagram_svg_with_defines_orientation_compact(
     instrument: &str,
     defines: JsValue,
     orientation: Option<String>,
-) -> Result<Option<String>, JsValue> {
-    let defines_vec: Vec<(String, String)> = if defines.is_undefined() || defines.is_null() {
-        Vec::new()
-    } else {
-        serde_wasm_bindgen::from_value(defines)
-            .map_err(|e| JsValue::from_str(&format!("invalid defines argument: {e}")))?
-    };
+) -> Result<JsValue, JsValue> {
+    let defines_vec = parse_defines(defines)?;
     chord_diagram_svg_inner_with_options(
         chord,
         instrument,
@@ -830,13 +924,14 @@ pub fn chord_diagram_svg_with_defines_orientation_compact(
         orientation.as_deref(),
         true,
     )
-    .map_err(|e| JsValue::from_str(&e))
+    .map(string_or_null)
+    .map_err(js_error)
 }
 
 /// Constituent pitches of a chord as MIDI note numbers, for driving an
 /// audio synth (the React `useChordAudio` chord-playback surface, #2650).
 ///
-/// Returns `undefined` when `chord` is not parseable as a chord; otherwise
+/// Returns `null` when `chord` is not parseable as a chord; otherwise
 /// a `Uint8Array` of ascending, de-duplicated MIDI note numbers describing
 /// a block voicing (root, third, fifth, plus any extension / altered /
 /// added tones, with a slash bass dropped one octave below the root).
@@ -844,10 +939,10 @@ pub fn chord_diagram_svg_with_defines_orientation_compact(
 /// Thin wrapper over [`chordsketch_chordpro::chord_pitches`] via the
 /// pure-Rust `chord_pitches_inner`. Sister-site to the NAPI
 /// `chordPitches` export and the FFI `chord_pitches` function.
-#[wasm_bindgen(js_name = chordPitches)]
+#[wasm_bindgen(js_name = chordPitches, unchecked_return_type = "Uint8Array | null")]
 #[must_use]
-pub fn chord_pitches(chord: &str) -> Option<Vec<u8>> {
-    crate::chord_pitches_inner(chord)
+pub fn chord_pitches(chord: &str) -> JsValue {
+    bytes_or_null(crate::chord_pitches_inner(chord))
 }
 
 /// MIDI note numbers **sounded** by the chord diagram drawn for
@@ -861,41 +956,34 @@ pub fn chord_pitches(chord: &str) -> Option<Vec<u8>> {
 /// highlighted keys. `defines` is the same `[[name, raw], …]` shape
 /// [`chord_diagram_svg_with_defines`] accepts (ignored for keyboard, matching
 /// the SVG path). The accepted instrument set is the same as
-/// [`chord_diagram_svg_with_defines`]'s; any other instrument returns
-/// `undefined`. Also `undefined` when no diagram is available for the chord.
+/// [`chord_diagram_svg_with_defines`]'s; any other instrument is an
+/// `UnknownInstrument` error. Returns `null` when no diagram is available.
 ///
 /// Thin wrapper over the pure-Rust `diagram_pitches_inner`. Sister-site to the
 /// NAPI `diagramPitches` export and the FFI `diagram_pitches` function.
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when `defines` is not a deserialisable
-/// `[[string, string], …]` array.
+/// Throws a `ChordSketchError` when `instrument` is unsupported or `defines`
+/// is not an array of `[name, raw]` pairs.
 #[must_use = "callers must handle input errors"]
-#[wasm_bindgen(js_name = diagramPitches)]
+#[wasm_bindgen(js_name = diagramPitches, unchecked_return_type = "Uint8Array | null")]
 pub fn diagram_pitches(
     chord: &str,
     instrument: &str,
-    defines: JsValue,
-) -> Result<Option<Vec<u8>>, JsValue> {
-    let defines_vec: Vec<(String, String)> = if defines.is_undefined() || defines.is_null() {
-        Vec::new()
-    } else {
-        serde_wasm_bindgen::from_value(defines)
-            .map_err(|e| JsValue::from_str(&format!("invalid defines argument: {e}")))?
-    };
-    Ok(crate::diagram_pitches_inner(
-        chord,
-        instrument,
-        &defines_vec,
-    ))
+    #[wasm_bindgen(unchecked_param_type = "[string, string][] | null")] defines: JsValue,
+) -> Result<JsValue, JsValue> {
+    let defines_vec = parse_defines(defines)?;
+    crate::diagram_pitches_inner(chord, instrument, &defines_vec)
+        .map(bytes_or_null)
+        .map_err(js_error)
 }
 
 /// Constituent tones of a chord spelled for staff notation — note letter,
 /// signed accidental, octave, and MIDI — for drawing the chord on a
 /// five-line staff (the React `<ChordStaff>` surface, #2695).
 ///
-/// Returns `undefined` when `chord` is not parseable as a chord; otherwise a
+/// Returns `null` when `chord` is not parseable as a chord; otherwise a
 /// JS array of `{letter, accidental, octave, midi}` objects, ascending by
 /// pitch (a slash bass sorts first). Each tone is spelled diatonically from
 /// the chord's structure so it lands on its conventional staff line (e.g.
@@ -907,7 +995,7 @@ pub fn diagram_pitches(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string only if serialisation fails — a
+/// Throws a `ChordSketchError` only if serialisation fails — a
 /// defensive path callers can treat as infallible in normal use.
 // No `#[must_use]`: like the sibling `validate` / `listDirectives` JsValue
 // exports, the return is a `Result` (already `#[must_use]`), so a bare
@@ -925,17 +1013,17 @@ pub fn chord_staff_notes(chord: &str) -> Result<JsValue, JsValue> {
 ///
 /// `key` is a ChordPro `{key}` value (`"C"`, `"Am"`, `"Bb"`, `"F#m"`, …).
 /// Major keys yield the major scale; minor keys the natural-minor scale.
-/// Returns `undefined` when `key` is not parseable as a chord; otherwise a
+/// Returns `null` when `key` is not parseable as a chord; otherwise a
 /// `Uint8Array` of eight ascending MIDI note numbers (the seven scale
 /// degrees plus the octave).
 ///
 /// Thin wrapper over [`chordsketch_chordpro::key_scale_pitches`] via the
 /// pure-Rust `key_scale_pitches_inner`. Sister-site to the NAPI
 /// `keyScalePitches` export and the FFI `key_scale_pitches` function.
-#[wasm_bindgen(js_name = keyScalePitches)]
+#[wasm_bindgen(js_name = keyScalePitches, unchecked_return_type = "Uint8Array | null")]
 #[must_use]
-pub fn key_scale_pitches(key: &str) -> Option<Vec<u8>> {
-    crate::key_scale_pitches_inner(key)
+pub fn key_scale_pitches(key: &str) -> JsValue {
+    bytes_or_null(crate::key_scale_pitches_inner(key))
 }
 
 /// Tonic triad of a musical key as MIDI note numbers — the "do mi sol"
@@ -944,16 +1032,16 @@ pub fn key_scale_pitches(key: &str) -> Option<Vec<u8>> {
 /// Major keys yield a major triad, minor keys a minor triad. A key is a
 /// tonal centre, not a chord: the strict key grammar (issue #2665) rejects
 /// an extension on a key (`"Cmaj7"`) outright rather than reducing it.
-/// Returns `undefined` when `key` is not a well-formed key; otherwise a
+/// Returns `null` when `key` is not a well-formed key; otherwise a
 /// `Uint8Array` of three ascending MIDI note numbers.
 ///
 /// Thin wrapper over [`chordsketch_chordpro::key_tonic_triad`] via the
 /// pure-Rust `key_tonic_triad_inner`. Sister-site to the NAPI
 /// `keyTonicTriad` export and the FFI `key_tonic_triad` function.
-#[wasm_bindgen(js_name = keyTonicTriad)]
+#[wasm_bindgen(js_name = keyTonicTriad, unchecked_return_type = "Uint8Array | null")]
 #[must_use]
-pub fn key_tonic_triad(key: &str) -> Option<Vec<u8>> {
-    crate::key_tonic_triad_inner(key)
+pub fn key_tonic_triad(key: &str) -> JsValue {
+    bytes_or_null(crate::key_tonic_triad_inner(key))
 }
 
 /// Validate ChordPro input and return any parse errors as structured
@@ -965,7 +1053,7 @@ pub fn key_tonic_triad(key: &str) -> Option<Vec<u8>> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string if serialisation fails. In practice,
+/// Throws a `ChordSketchError` if serialisation fails. In practice,
 /// `serde_wasm_bindgen::to_value` only fails on programmer error, so
 /// this is a defensive return path — callers can treat it as infallible
 /// in normal use.
@@ -980,6 +1068,58 @@ pub fn key_tonic_triad(key: &str) -> Option<Vec<u8>> {
 pub fn validate(input: &str) -> Result<JsValue, JsValue> {
     to_js_value(&validate_inner(input))
 }
+
+#[wasm_bindgen(typescript_custom_section)]
+const ERRORS_AND_OPTIONS_TS: &'static str = r#"
+/** The kind of failure carried by a {@link ChordSketchError}. */
+export type ChordSketchErrorCode =
+  | "InvalidArgument"
+  | "InvalidConfig"
+  | "UnknownInstrument"
+  | "ConversionFailed";
+
+/**
+ * What every export throws when it rejects its input. Branch on `code`; the
+ * wording of `message` may change between releases.
+ */
+export interface ChordSketchError extends Error {
+  code: ChordSketchErrorCode;
+}
+
+/**
+ * Options of the `*WithOptions` exports. A `null` or `undefined` property
+ * selects the default. Any other key throws `InvalidArgument`.
+ */
+export interface RenderOptions {
+  /** Semitone offset, an integer in -128..=127. Defaults to 0. */
+  transpose?: number | null;
+  /** A preset name (e.g. "guitar", "ukulele") or inline RRJSON. */
+  config?: string | null;
+}
+
+/** Result of the text / HTML `*WithWarnings` exports. */
+export interface TextRenderWithWarnings {
+  output: string;
+  warnings: string[];
+}
+
+/** Result of the PDF `*WithWarnings` exports. */
+export interface PdfRenderWithWarnings {
+  output: Uint8Array;
+  warnings: string[];
+}
+
+/** Result of the `parseChordproWithWarnings` exports. */
+export interface ParseChordproResult {
+  /** The song AST as a JSON string. */
+  ast: string;
+  warnings: string[];
+  /** The `{key}` after transposition; absent when unchanged. */
+  transposedKey?: string;
+  /** Authored `{key}` value to transposed value; absent when empty. */
+  transposedKeyDirectives?: Record<string, string>;
+}
+"#;
 
 #[wasm_bindgen(typescript_custom_section)]
 const VALIDATION_ERROR_TS: &'static str = r#"
@@ -1009,8 +1149,8 @@ export function validate(input: string): ValidationError[];
  * Layout orientation for the orientation-aware chord-diagram exports.
  *
  * `"horizontal"` renders the Japanese tablature layout (nut on the left,
- * reader-view — high pitch on top). `null` / `undefined` /
- * unrecognised strings fall back to `"vertical"`.
+ * reader-view — high pitch on top). `null` / `undefined` select `"vertical"`;
+ * any other string throws `InvalidArgument`.
  */
 export type ChordDiagramOrientation = "vertical" | "horizontal";
 
@@ -1033,7 +1173,7 @@ export function chordDiagramSvgWithOrientation(
 export function chordDiagramSvgWithDefinesOrientation(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]>,
+  defines: [string, string][] | null,
   orientation?: ChordDiagramOrientation | null,
 ): string | null;
 
@@ -1051,7 +1191,7 @@ export function chordDiagramSvgWithDefinesOrientation(
 export function chordDiagramSvgWithDefinesOrientationCompact(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]>,
+  defines: [string, string][] | null,
   orientation?: ChordDiagramOrientation | null,
 ): string | null;
 
@@ -1081,11 +1221,11 @@ export interface StaffNote {
  * Constituent tones of a chord spelled for staff notation, ascending by
  * pitch (a slash bass sorts first).
  *
- * Returns `undefined` when `chord` is not parseable as a chord. Each tone is
+ * Returns `null` when `chord` is not parseable as a chord. Each tone is
  * spelled diatonically from the chord's structure (e.g. `Ebm7` → E♭ G♭ B♭ D♭,
  * not D♯ F♯ A♯ C♯) so a renderer can place it on its conventional staff line.
  */
-export function chordStaffNotes(chord: string): StaffNote[] | undefined;
+export function chordStaffNotes(chord: string): StaffNote[] | null;
 "#;
 
 /// Return the ChordPro directive catalog as a JS array of `DirectiveInfo`
@@ -1100,7 +1240,7 @@ export function chordStaffNotes(chord: string): StaffNote[] | undefined;
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string only if serialisation fails — a
+/// Throws a `ChordSketchError` only if serialisation fails — a
 /// defensive path callers can treat as infallible in normal use.
 #[must_use = "callers must handle serialisation errors"]
 #[wasm_bindgen(js_name = listDirectives, skip_typescript)]
@@ -1113,7 +1253,7 @@ pub fn list_directives() -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string only if serialisation fails.
+/// Throws a `ChordSketchError` only if serialisation fails.
 #[must_use = "callers must handle serialisation errors"]
 #[wasm_bindgen(js_name = directiveValueOptions, skip_typescript)]
 pub fn directive_value_options(name: &str) -> Result<JsValue, JsValue> {
@@ -1215,14 +1355,14 @@ struct ParseChordproResult {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the parser cannot start
+/// Throws a `ChordSketchError` when the parser cannot start
 /// (e.g., input exceeds the lenient parser's hard preconditions).
 #[must_use = "callers must handle parse errors"]
 #[wasm_bindgen(js_name = parseChordpro)]
 pub fn parse_chordpro(input: &str) -> Result<String, JsValue> {
     do_parse_chordpro(input, None)
         .map(|(json, _, _, _)| json)
-        .map_err(|e| JsValue::from_str(&e))
+        .map_err(js_error)
 }
 
 /// Parse a ChordPro source string with optional render options
@@ -1233,11 +1373,14 @@ pub fn parse_chordpro(input: &str) -> Result<String, JsValue> {
 /// the demoted Rust HTML renderer.
 #[must_use = "callers must handle parse errors"]
 #[wasm_bindgen(js_name = parseChordproWithOptions)]
-pub fn parse_chordpro_with_options(input: &str, options: JsValue) -> Result<String, JsValue> {
-    let opts = deserialize_options(options)?;
+pub fn parse_chordpro_with_options(
+    input: &str,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
+) -> Result<String, JsValue> {
+    let opts = parse_options(options)?;
     do_parse_chordpro(input, Some(&opts))
         .map(|(json, _, _, _)| json)
-        .map_err(|e| JsValue::from_str(&e))
+        .map_err(js_error)
 }
 
 /// `parse_chordpro` with the lenient parser's recovered
@@ -1256,10 +1399,10 @@ pub fn parse_chordpro_with_options(input: &str, options: JsValue) -> Result<Stri
 ///
 /// Same as [`parse_chordpro`] — only hard preconditions fail.
 #[must_use = "callers must handle parse errors"]
-#[wasm_bindgen(js_name = parseChordproWithWarnings)]
+#[wasm_bindgen(js_name = parseChordproWithWarnings, unchecked_return_type = "ParseChordproResult")]
 pub fn parse_chordpro_with_warnings(input: &str) -> Result<JsValue, JsValue> {
     let (ast, warnings, transposed_key, transposed_key_directives) =
-        do_parse_chordpro(input, None).map_err(|e| JsValue::from_str(&e))?;
+        do_parse_chordpro(input, None).map_err(js_error)?;
     to_js_value(&ParseChordproResult {
         ast,
         warnings: warning_payloads(warnings),
@@ -1273,14 +1416,14 @@ pub fn parse_chordpro_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 /// preview can drive transpose without losing the warnings
 /// channel.
 #[must_use = "callers must handle parse errors"]
-#[wasm_bindgen(js_name = parseChordproWithWarningsAndOptions)]
+#[wasm_bindgen(js_name = parseChordproWithWarningsAndOptions, unchecked_return_type = "ParseChordproResult")]
 pub fn parse_chordpro_with_warnings_and_options(
     input: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
-    let opts = deserialize_options(options)?;
+    let opts = parse_options(options)?;
     let (ast, warnings, transposed_key, transposed_key_directives) =
-        do_parse_chordpro(input, Some(&opts)).map_err(|e| JsValue::from_str(&e))?;
+        do_parse_chordpro(input, Some(&opts)).map_err(js_error)?;
     to_js_value(&ParseChordproResult {
         ast,
         warnings: warning_payloads(warnings),
@@ -1298,12 +1441,12 @@ pub fn parse_chordpro_with_warnings_and_options(
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the converter rejects the
+/// Throws a `ChordSketchError` when the converter rejects the
 /// source as unrepresentable in iReal.
 #[must_use = "callers must handle conversion errors"]
-#[wasm_bindgen(js_name = convertChordproToIrealb)]
+#[wasm_bindgen(js_name = convertChordproToIrealb, skip_typescript)]
 pub fn convert_chordpro_to_irealb(input: &str) -> Result<JsValue, JsValue> {
-    let payload = do_convert_chordpro_to_irealb(input).map_err(|e| JsValue::from_str(&e))?;
+    let payload = do_convert_chordpro_to_irealb(input).map_err(js_error)?;
     to_js_value(&payload)
 }
 
@@ -1316,12 +1459,12 @@ pub fn convert_chordpro_to_irealb(input: &str) -> Result<JsValue, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the URL is not a valid
+/// Throws a `ChordSketchError` when the URL is not a valid
 /// `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
-#[wasm_bindgen(js_name = convertIrealbToChordproText)]
+#[wasm_bindgen(js_name = convertIrealbToChordproText, skip_typescript)]
 pub fn convert_irealb_to_chordpro_text(input: &str) -> Result<JsValue, JsValue> {
-    let payload = do_convert_irealb_to_chordpro_text(input).map_err(|e| JsValue::from_str(&e))?;
+    let payload = do_convert_irealb_to_chordpro_text(input).map_err(js_error)?;
     to_js_value(&payload)
 }
 
@@ -1334,12 +1477,12 @@ pub fn convert_irealb_to_chordpro_text(input: &str) -> Result<JsValue, JsValue> 
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the URL is not a valid
+/// Throws a `ChordSketchError` when the URL is not a valid
 /// `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
-#[wasm_bindgen(js_name = renderIrealSvg)]
+#[wasm_bindgen(js_name = renderIrealSvg, skip_typescript)]
 pub fn render_ireal_svg(input: &str) -> Result<String, JsValue> {
-    do_render_ireal_svg(input).map_err(|e| JsValue::from_str(&e))
+    do_render_ireal_svg(input).map_err(js_error)
 }
 
 /// Parse an `irealb://` URL into an AST-shaped JSON string
@@ -1354,12 +1497,12 @@ pub fn render_ireal_svg(input: &str) -> Result<String, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the URL is not a valid
+/// Throws a `ChordSketchError` when the URL is not a valid
 /// `irealb://` payload.
 #[must_use = "callers must handle parse errors"]
-#[wasm_bindgen(js_name = parseIrealb)]
+#[wasm_bindgen(js_name = parseIrealb, skip_typescript)]
 pub fn parse_irealb(input: &str) -> Result<String, JsValue> {
-    do_parse_irealb(input).map_err(|e| JsValue::from_str(&e))
+    do_parse_irealb(input).map_err(js_error)
 }
 
 /// Serialize an AST-shaped JSON string into an `irealb://` URL
@@ -1371,13 +1514,13 @@ pub fn parse_irealb(input: &str) -> Result<String, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the input is not valid JSON
+/// Throws a `ChordSketchError` when the input is not valid JSON
 /// or does not match the AST shape (e.g. missing required fields,
 /// out-of-range values).
 #[must_use = "callers must handle serialization errors"]
-#[wasm_bindgen(js_name = serializeIrealb)]
+#[wasm_bindgen(js_name = serializeIrealb, skip_typescript)]
 pub fn serialize_irealb(input: &str) -> Result<String, JsValue> {
-    do_serialize_irealb(input).map_err(|e| JsValue::from_str(&e))
+    do_serialize_irealb(input).map_err(js_error)
 }
 
 /// Wasm-exposed wrapper around the pure-Rust `do_chord_typography`
@@ -1387,12 +1530,12 @@ pub fn serialize_irealb(input: &str) -> Result<String, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when `chord_json` is not valid
+/// Throws a `ChordSketchError` when `chord_json` is not valid
 /// AST-shaped JSON.
 #[must_use = "callers must handle JSON-shape errors"]
 #[wasm_bindgen(js_name = chordTypography)]
 pub fn chord_typography(chord_json: &str) -> Result<String, JsValue> {
-    do_chord_typography(chord_json).map_err(|e| JsValue::from_str(&e))
+    do_chord_typography(chord_json).map_err(js_error)
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style PNG image
@@ -1408,14 +1551,14 @@ pub fn chord_typography(chord_json: &str) -> Result<String, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the URL is not a valid
+/// Throws a `ChordSketchError` when the URL is not a valid
 /// `irealb://` payload, or when the underlying rasteriser fails
 /// (e.g. internal SVG parse error).
 #[cfg(feature = "png-pdf")]
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderIrealPng)]
+#[wasm_bindgen(js_name = renderIrealPng, skip_typescript)]
 pub fn render_ireal_png(input: &str) -> Result<Vec<u8>, JsValue> {
-    do_render_ireal_png(input).map_err(|e| JsValue::from_str(&e))
+    do_render_ireal_png(input).map_err(js_error)
 }
 
 /// Render an `irealb://` URL as a single-page A4 PDF document
@@ -1430,13 +1573,13 @@ pub fn render_ireal_png(input: &str) -> Result<Vec<u8>, JsValue> {
 ///
 /// # Errors
 ///
-/// Returns a `JsValue` error string when the URL is not a valid
+/// Throws a `ChordSketchError` when the URL is not a valid
 /// `irealb://` payload, or when the underlying converter fails.
 #[cfg(feature = "png-pdf")]
 #[must_use = "callers must handle render errors"]
-#[wasm_bindgen(js_name = renderIrealPdf)]
+#[wasm_bindgen(js_name = renderIrealPdf, skip_typescript)]
 pub fn render_ireal_pdf(input: &str) -> Result<Vec<u8>, JsValue> {
-    do_render_ireal_pdf(input).map_err(|e| JsValue::from_str(&e))
+    do_render_ireal_pdf(input).map_err(js_error)
 }
 
 #[wasm_bindgen(typescript_custom_section)]
