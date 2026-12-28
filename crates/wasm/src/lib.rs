@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn a_parse_warning_reaches_the_payload_with_its_kind_and_position() {
-        let (_, warnings, _, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
+        let (_, warnings, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
         let payload = warning_payloads(warnings);
         assert_eq!(payload[0].kind, "parse-error");
         assert_eq!(payload[0].line, Some(2));
