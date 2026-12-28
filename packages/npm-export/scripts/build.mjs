@@ -6,8 +6,7 @@
 // (`png-pdf` on), pulling in the resvg / tiny-skia / svg2pdf /
 // fontdb / harfrust transitive surface required for:
 //
-//   - renderPdf / renderPdfWithOptions / renderPdfWithWarnings /
-//     renderPdfWithWarningsAndOptions  (ChordPro → PDF)
+//   - renderPdf / renderPdfWithWarnings  (ChordPro → PDF)
 //   - renderIrealPng  (irealb:// → PNG)
 //   - renderIrealPdf  (irealb:// → PDF)
 //

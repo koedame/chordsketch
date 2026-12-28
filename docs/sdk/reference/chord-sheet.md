@@ -97,7 +97,7 @@ same `(source, options)` arguments and produce the same output.
 
 The `html` output is the body of the song only, with no
 `<!DOCTYPE>`, `<html>` or `<style>`; take the matching stylesheet
-from `render_html_css()` in `@chordsketch/wasm`. Prefer
+from `renderHtmlCss()` in `@chordsketch/wasm`. Prefer
 `useChordproAst` + `renderChordproAst` to render inside React — the
 AST walker avoids serialising through a string round-trip. The hook
 does not handle PDF; use `usePdfExport` for that.

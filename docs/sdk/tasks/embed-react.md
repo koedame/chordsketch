@@ -368,8 +368,8 @@ static content — the browser's HTTP cache stores
 which the Node `require` cache cannot do across deployments.
 
 For pure SSR (e.g. generating an OG image, emailing a PDF), drive the
-wasm packages directly from a Node module — `render_html_with_options`
-from `@chordsketch/wasm`, `render_pdf` from `@chordsketch/wasm-export`
+wasm packages directly from a Node module — `renderHtml`
+from `@chordsketch/wasm`, `renderPdf` from `@chordsketch/wasm-export`
 — and call them synchronously. The React components are the wrong
 layer for non-React server rendering.
 

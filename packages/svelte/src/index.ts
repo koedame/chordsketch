@@ -21,6 +21,7 @@ export {
 } from './use-chord-render.svelte';
 export {
   useChordDiagram,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,

@@ -7,19 +7,13 @@ import type { ChordproSong } from './chordpro-ast';
 // Narrow subset of `@chordsketch/wasm` this hook touches —
 // declared structurally so the React bundle does not pull the
 // WASM glue into its type graph. The runtime surface is the
-// `parseChordpro` / `parseChordproWithOptions` exports added in
-// #2475 alongside the AST → JSX cut-over.
+// `parseChordproWithWarnings` export.
 interface ChordproParser {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  parseChordproWithWarnings: (input: string) => {
-    ast: string;
-    warnings: ChordSketchWarning[];
-    transposedKey?: string;
-  };
-  parseChordproWithWarningsAndOptions: (
+  parseChordproWithWarnings: (
     input: string,
-    options: { transpose?: number; config?: string },
+    options?: { transpose?: number; config?: string },
   ) => {
     ast: string;
     warnings: ChordSketchWarning[];
@@ -217,10 +211,7 @@ export function useChordproAst(
       };
     }
     try {
-      const hasOptions = transpose !== undefined || config !== undefined;
-      const result = hasOptions
-        ? parser.parseChordproWithWarningsAndOptions(source, { transpose, config })
-        : parser.parseChordproWithWarnings(source);
+      const result = parser.parseChordproWithWarnings(source, { transpose, config });
       return {
         ast: JSON.parse(result.ast) as ChordproSong,
         warnings: result.warnings,

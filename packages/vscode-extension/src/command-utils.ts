@@ -43,7 +43,7 @@ export interface RenderWarning {
  * (the Rust wasm-bindgen glue converts `Err(JsValue)` into a thrown JS
  * value).  Callers must always wrap invocations in a try/catch.
  *
- * **HTML security note**: `renderHtmlWithWarningsAndOptions` produces a self-contained
+ * **HTML security note**: `renderHtmlWithWarnings` produces a self-contained
  * `<!DOCTYPE html>` document.  Delegate-section environments such as
  * `{start_of_textblock}` emit their content verbatim (by spec).  The
  * exported file must therefore NOT be served to untrusted users without
@@ -51,9 +51,9 @@ export interface RenderWarning {
  * `.cho` file, which the user is assumed to own.
  */
 export interface WasmRenderModule {
-  renderHtmlWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<string>;
-  renderTextWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<string>;
-  renderPdfWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<Uint8Array>;
+  renderHtmlWithWarnings(input: string, options: RenderOptions): Rendered<string>;
+  renderTextWithWarnings(input: string, options: RenderOptions): Rendered<string>;
+  renderPdfWithWarnings(input: string, options: RenderOptions): Rendered<Uint8Array>;
 }
 
 /**
@@ -73,9 +73,9 @@ export function isWasmRenderModule(m: unknown): m is WasmRenderModule {
   }
   const mod = m as Record<string, unknown>;
   return (
-    typeof mod['renderHtmlWithWarningsAndOptions'] === 'function' &&
-    typeof mod['renderTextWithWarningsAndOptions'] === 'function' &&
-    typeof mod['renderPdfWithWarningsAndOptions'] === 'function'
+    typeof mod['renderHtmlWithWarnings'] === 'function' &&
+    typeof mod['renderTextWithWarnings'] === 'function' &&
+    typeof mod['renderPdfWithWarnings'] === 'function'
   );
 }
 

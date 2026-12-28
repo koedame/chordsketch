@@ -22,20 +22,19 @@ console.log(ast.metadata.title, "-", ast.metadata.key);' song.cho
 
 | Function | Returns |
 |---|---|
-| `parseChordpro(src)` | the AST as a **JSON string** — call `JSON.parse` on it |
-| `parseChordproWithOptions(src, opts)` | same, with `{ transpose: N }` applied |
+| `parseChordpro(src, opts?)` | the AST as a **JSON string** — call `JSON.parse` on it |
 | `parseChordproWithWarnings(src)` | `{ ast, warnings }` — `ast` is still a JSON string |
 | `validate(src)` | array of `{ line, column, message }`; empty when the file parses |
 | `renderTextWithWarnings(src)` | `{ output, warnings }` |
 | `renderHtmlWithWarnings(src)` | `{ output, warnings }` — a full HTML document |
-| `render_html_body(src)` / `render_html_css()` | the fragment and its stylesheet, separately |
+| `renderHtmlBody(src)` / `renderHtmlCss()` | the fragment and its stylesheet, separately |
 | `parseIrealb(url)` / `renderIrealSvg(url)` | iReal Pro chart as JSON / as SVG |
 | `convertIrealbToChordproText(url)` | iReal Pro to ChordPro source |
 | `convertChordproToIrealb(src)` | ChordPro to an `irealb://` URL — the direction the CLI does not have |
-| `chord_diagram_svg(chord, instrument)` | one chord diagram as SVG; `undefined` when the chord has no voicing |
+| `chordDiagramSvg(chord, instrument)` | one chord diagram as SVG; `undefined` when the chord has no voicing |
 | `version()` | the Rust crate version the wasm was built from |
 
-Every `*WithOptions` variant takes the same options object the renderers use;
+The parse and render functions take the same optional options object;
 `{ transpose: N }` is the field that matters most.
 
 The export list grows between releases. Confirm what an installed copy actually

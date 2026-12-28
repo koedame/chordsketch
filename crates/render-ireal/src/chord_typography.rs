@@ -122,11 +122,6 @@ pub fn chord_to_typography(chord: &Chord) -> ChordTypography {
     ChordTypography { spans }
 }
 
-/// Push the letter portion of a root / bass and (optionally) the
-/// accidental as a separate raised-baseline span. Splitting the
-/// accidental out lets the SVG renderer style it as a superscript
-/// glyph the way `editor-irealb.html` does, instead of treating
-/// the whole "F\u{266F}" string as one root span.
 /// Lay out the chord described by `chord_json` and return the spans as JSON.
 ///
 /// `chord_json` is a chord as the iReal AST JSON writes it
@@ -135,6 +130,7 @@ pub fn chord_to_typography(chord: &Chord) -> ChordTypography {
 /// # Errors
 ///
 /// Returns [`JsonError`] when `chord_json` is not such a chord.
+#[must_use = "the typography JSON is returned, not stored"]
 pub fn chord_typography_json(chord_json: &str) -> Result<String, JsonError> {
     let value = chordsketch_ireal::json::parse_json(chord_json)?;
     let typography = chord_to_typography(&Chord::from_json_value(&value)?);
@@ -171,6 +167,11 @@ fn write_json_string(s: &str, out: &mut String) {
     out.push('"');
 }
 
+/// Push the letter portion of a root / bass and (optionally) the
+/// accidental as a separate raised-baseline span. Splitting the
+/// accidental out lets the SVG renderer style it as a superscript
+/// glyph the way `editor-irealb.html` does, instead of treating
+/// the whole "F\u{266F}" string as one root span.
 fn push_letter_with_accidental(
     spans: &mut Vec<TypographySpan>,
     root: ChordRoot,

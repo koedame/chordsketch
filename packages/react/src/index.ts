@@ -7,6 +7,7 @@ export { ChordDiagram, type ChordDiagramProps } from './chord-diagram';
 export {
   useChordDiagram,
   useChordDiagramPitches,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,

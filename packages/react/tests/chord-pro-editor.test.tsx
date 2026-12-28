@@ -72,16 +72,8 @@ function makeStub() {
       warnings: [],
       transposedKey: undefined,
     })),
-    parseChordproWithWarningsAndOptions: vi.fn(
-      (src: string, _opts: { transpose?: number }) => ({
-        ast: emptyAst(src),
-        warnings: [],
-        transposedKey: undefined,
-      }),
-    ),
-    render_text: vi.fn((src: string) => `TEXT:${src}`),
-    render_text_with_options: vi.fn(
-      (src: string, opts: { transpose?: number }) => `TEXT+${opts.transpose ?? 0}:${src}`,
+    renderText: vi.fn(
+      (src: string, opts?: { transpose?: number }) => `TEXT+${opts?.transpose ?? 0}:${src}`,
     ),
   };
 }

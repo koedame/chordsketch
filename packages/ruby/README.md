@@ -45,9 +45,9 @@ source = <<~CHORDPRO
   [G]Amazing [G7]grace, how [C]sweet the [G]sound
 CHORDPRO
 
-html = Chordsketch.parse_and_render_html(source, nil, nil)
-text = Chordsketch.parse_and_render_text(source, nil, nil)
-pdf  = Chordsketch.parse_and_render_pdf(source, nil, nil)  # String (binary)
+html = Chordsketch.render_html(source)
+text = Chordsketch.render_text(source)
+pdf  = Chordsketch.render_pdf(source)  # String (binary)
 
 puts Chordsketch.version
 ```
@@ -59,19 +59,35 @@ puts Chordsketch.version
 
 ### Rendering
 
-All render methods accept three arguments:
+The render and parse methods take an optional
+`Chordsketch::RenderOptions.new(config:, transpose:)` as their last argument:
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `input` | `String` | ChordPro source text |
-| `config_json` | `String \| nil` | Preset name (`"guitar"`, `"ukulele"`) or inline RRJSON; `nil` for defaults |
+| Field | Type | Description |
+|-------|------|-------------|
+| `config` | `String \| nil` | Preset name (`"guitar"`, `"ukulele"`) or inline RRJSON; `nil` for defaults |
 | `transpose` | `Integer \| nil` | Semitone offset (-128..127); `nil` defaults to 0 |
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `Chordsketch.parse_and_render_text(input, config_json, transpose)` | `String` | Plain text output |
-| `Chordsketch.parse_and_render_html(input, config_json, transpose)` | `String` | Full HTML document |
-| `Chordsketch.parse_and_render_pdf(input, config_json, transpose)` | `String` | Raw PDF bytes (binary string) |
+| `Chordsketch.render_text(input, options = nil)` | `String` | Plain text output |
+| `Chordsketch.render_html(input, options = nil)` | `String` | Full HTML document |
+| `Chordsketch.render_pdf(input, options = nil)` | `String` | Raw PDF bytes (binary string) |
+| `Chordsketch.render_html_body(input, options = nil)` | `String` | Body-only `<article class="song">…</article>` fragment |
+| `Chordsketch.render_html_css(options = nil)` | `String` | The stylesheet `render_html` embeds |
+| `Chordsketch.render_text_with_warnings(input, options = nil)` | `TextRenderWithWarnings` | Plain text + captured warnings |
+| `Chordsketch.render_html_with_warnings(input, options = nil)` | `TextRenderWithWarnings` | HTML + captured warnings |
+| `Chordsketch.render_html_body_with_warnings(input, options = nil)` | `TextRenderWithWarnings` | Body-only HTML + captured warnings |
+| `Chordsketch.render_pdf_with_warnings(input, options = nil)` | `PdfRenderWithWarnings` | PDF + captured warnings |
+
+### Parsing and catalogs
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `Chordsketch.parse_chordpro(input, options = nil)` | `String` (JSON) | Parse ChordPro into the song AST |
+| `Chordsketch.parse_chordpro_with_warnings(input, options = nil)` | `ParseChordproResult` | `ast`, `warnings` and `transposed_key` |
+| `Chordsketch.chord_typography(chord_json)` | `String` (JSON) | Typeset spans for one chord of the `parse_irealb` JSON |
+| `Chordsketch.list_directives` | `Array<DirectiveInfo>` | The ChordPro directive catalog |
+| `Chordsketch.directive_value_options(name)` | `Array<String> \| nil` | Allowed values of an enum-valued directive |
 
 ### iReal Pro conversion
 
@@ -110,12 +126,9 @@ errors.each { |e| puts "line #{e.line}, column #{e.column}: #{e.message}" }
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `Chordsketch.chord_diagram_svg(chord, instrument)` | `String \| nil` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `nil` when the chord is not in the built-in voicing database; raises `Chordsketch::ChordSketchError::UnknownInstrument` on unknown instrument. |
-| `Chordsketch.chord_diagram_svg_with_defines(chord, instrument, defines)` | `String \| nil` | Like `chord_diagram_svg` but consults song-level `{define}` voicings first. `defines` is `Array<ChordDefine>`. |
-| `Chordsketch.chord_diagram_svg_with_orientation(chord, instrument, orientation)` | `String \| nil` | Orientation-aware variant. `orientation` (`String \| nil`) accepts `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention); `nil` selects vertical; any other value raises `Chordsketch::ChordSketchError::InvalidArgument`. Horizontal mode is reader-view only (high pitch on top). |
-| `Chordsketch.chord_diagram_svg_with_defines_orientation(chord, instrument, defines, orientation)` | `String \| nil` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
+| `Chordsketch.chord_diagram_svg(chord, instrument, options = nil)` | `String \| nil` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). `options` is `Chordsketch::ChordDiagramOptions.new(defines: [], orientation: nil, compact: false)`: `defines` are song-level `{define}` voicings consulted first; `orientation` is `"vertical"` (default) or `"horizontal"` (nut on the left, high pitch on top); `compact` selects the small layout. Returns `nil` when no voicing is known; raises `Chordsketch::ChordSketchError::UnknownInstrument` on unknown instrument and `InvalidArgument` on a rejected option. |
 | `Chordsketch.chord_pitches(chord)` | `Array<Integer> \| nil` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass dropped one octave below the root); `nil` when the chord is not parseable as a chord. Does not raise. |
-| `Chordsketch.diagram_pitches(chord, instrument, defines)` | `Array<Integer> \| nil` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chord_pitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `defines` is the same `Array<ChordDefine>` `chord_diagram_svg_with_defines` accepts (ignored for keyboard). Unlike the SVG methods, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` raises `Chordsketch::ChordSketchError::UnknownInstrument`. Returns `nil` when no diagram is available for the chord. |
+| `Chordsketch.diagram_pitches(chord, instrument, options = nil)` | `Array<Integer> \| nil` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chord_pitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `options` is `Chordsketch::DiagramPitchesOptions.new(defines: [])` with the same `ChordDefine` list `chord_diagram_svg` accepts (ignored for keyboard). Unlike the SVG methods, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` raises `Chordsketch::ChordSketchError::UnknownInstrument`. Returns `nil` when no diagram is available for the chord. |
 | `Chordsketch.chord_staff_notes(chord)` | `Array<StaffNote> \| nil` | Constituent tones of a chord spelled for staff notation, ascending by pitch (a slash bass sorts first). Each tone is spelled diatonically from the chord's structure so it lands on its conventional staff line (e.g. `Ebm7` → E♭ G♭ B♭ D♭, not D♯ F♯ A♯ C♯). `nil` when the chord is not parseable as a chord. Does not raise. |
 | `Chordsketch.key_scale_pitches(key)` | `Array<Integer> \| nil` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight values; `nil` when the key is not parseable as a chord. Does not raise. |
 | `Chordsketch.key_tonic_triad(key)` | `Array<Integer> \| nil` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three values; `nil` when the key is not a well-formed key. Does not raise. |
@@ -138,13 +151,13 @@ puts Chordsketch.version  # e.g. "0.2.0"
 
 ```ruby
 # Transpose up 2 semitones with the ukulele preset
-html = Chordsketch.parse_and_render_html(source, "ukulele", 2)
+options = Chordsketch::RenderOptions.new(config: "ukulele", transpose: 2)
+html = Chordsketch.render_html(source, options)
 
 # Inline RRJSON configuration
-html = Chordsketch.parse_and_render_html(
+html = Chordsketch.render_html(
   source,
-  '{"settings": {"transpose": 2}}',
-  nil,
+  Chordsketch::RenderOptions.new(config: '{"settings": {"transpose": 2}}'),
 )
 ```
 
@@ -154,7 +167,7 @@ Methods raise one of the classes below, and `rescue Chordsketch::ChordSketchErro
 
 ```ruby
 begin
-  Chordsketch.parse_and_render_html(source, "{ bad json !!!", nil)
+  Chordsketch.render_html(source, Chordsketch::RenderOptions.new(config: "{ bad json !!!"))
 rescue Chordsketch::ChordSketchError::InvalidConfig => e
   puts e.message
 end
@@ -163,7 +176,7 @@ end
 | Class | When |
 |---|---|
 | `Chordsketch::ChordSketchError::InvalidArgument` | An argument has a value the call does not accept, such as an unknown diagram orientation |
-| `Chordsketch::ChordSketchError::InvalidConfig` | The config argument is neither a preset name nor valid RRJSON |
+| `Chordsketch::ChordSketchError::InvalidConfig` | The `config` option is neither a preset name nor valid RRJSON |
 | `Chordsketch::ChordSketchError::UnknownInstrument` | A diagram function was given an unsupported instrument |
 | `Chordsketch::ChordSketchError::ConversionFailed` | An iReal Pro function could not convert, parse, or render its input |
 

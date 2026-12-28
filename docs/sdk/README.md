@@ -118,7 +118,7 @@ same `crates/ffi` artefact — there is no separate `chordsketch-ruby`
 crate.
 
 Because every binding wraps the same parser and renderers, the
-output of `parseAndRenderHtml(input)` (or its language-specific
+output of `renderHtml(input)` (or its language-specific
 equivalent) is byte-identical across hosts for any given input.
 
 ## Status
@@ -132,13 +132,10 @@ the tool surface an AI assistant calls. Future additions will track
 new bindings and new operations as they are exposed:
 
 - **AST-direct parse + traversal**: the Rust crate exposes the AST
-  as a host object graph, `@chordsketch/wasm` exposes it as JSON
-  through `parseChordpro` (which is what `@chordsketch/react`'s
-  `useChordproAst` decodes), and the MCP server exposes it as the
-  `parse_chordpro` tool. The NAPI and UniFFI bindings still expose
-  the parser only via the `parse_and_render_*` one-shot. When AST
-  projection lands there too, a `tasks/parse.md` page will be
-  added.
+  as a host object graph, the WASM, NAPI and UniFFI bindings expose
+  it as JSON through `parseChordpro` (which is what
+  `@chordsketch/react`'s `useChordproAst` decodes), and the MCP
+  server exposes it as the `parse_chordpro` tool.
 - **Serialise back to ChordPro**: not currently exposed by any
   binding. Tracked as part of the v0.3.0 multi-format track
   (#2050).

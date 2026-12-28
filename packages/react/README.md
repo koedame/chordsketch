@@ -177,8 +177,8 @@ Render-to-string hook for custom containers (e.g. a diff view, a
 multi-pane preview). The `html` output is the body of the song only,
 with no `<!DOCTYPE>`, `<html>` or `<style>`, so it can be placed
 inside a live page. It carries no styling of its own: take the
-matching stylesheet from `render_html_css()` in `@chordsketch/wasm`,
-or call `render_html()` there for a complete document. The renderer is memoised against
+matching stylesheet from `renderHtmlCss()` in `@chordsketch/wasm`,
+or call `renderHtml()` there for a complete document. The renderer is memoised against
 `(source, format, transpose, config)`, so re-renders with
 unchanged inputs do not re-parse.
 

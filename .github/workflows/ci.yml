@@ -584,7 +584,7 @@ jobs:
         run: npm run build
         working-directory: packages/npm
 
-      # The desktop app uses `render_pdf` synchronously in
+      # The desktop app uses `renderPdf` synchronously in
       # apps/desktop/src/main.ts, so its Vite alias points
       # `@chordsketch/wasm` at the HEAVY bundle (#2466). Build it
       # here so the alias resolves at desktop-build time.

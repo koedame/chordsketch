@@ -28,19 +28,19 @@ npm install @chordsketch/wasm
 ```
 
 ```js
-import { render_html, render_text, version } from '@chordsketch/wasm';
+import { renderHtml, renderText, version } from '@chordsketch/wasm';
 
 const chordpro = `{title: Amazing Grace}
 {key: G}
 
 [G]Amazing [G7]grace, how [C]sweet the [G]sound`;
 
-const html = render_html(chordpro);
-const text = render_text(chordpro);
+const html = renderHtml(chordpro);
+const text = renderText(chordpro);
 console.log(version());
 ```
 
-PDF (`render_pdf` / `render_pdf_with_options`) and iReal Pro PNG / PDF
+PDF (`renderPdf`) and iReal Pro PNG / PDF
 (`renderIrealPng` / `renderIrealPdf`) are gated behind this crate's
 default-on `png-pdf` Cargo feature, and `@chordsketch/wasm` is built with
 `--no-default-features`. From npm they ship in the sister package
@@ -49,9 +49,9 @@ which is ~25x larger — dynamic-import it only when the user actually
 triggers an export:
 
 ```js
-const { default: initExport, render_pdf } = await import('@chordsketch/wasm-export');
+const { default: initExport, renderPdf } = await import('@chordsketch/wasm-export');
 await initExport(); // browser only — Node auto-loads via wasm-pack --target nodejs
-const pdfBytes = render_pdf(chordpro); // Uint8Array
+const pdfBytes = renderPdf(chordpro); // Uint8Array
 ```
 
 See [`packages/npm/README.md`](https://github.com/koedame/chordsketch/blob/main/packages/npm/README.md)
@@ -79,56 +79,42 @@ the
 [`### iReal Pro conversion` table in `packages/npm/README.md`](https://github.com/koedame/chordsketch/blob/main/packages/npm/README.md#ireal-pro-conversion).
 
 The tables describe the crate built with its default features. The
-`render_pdf*` / `renderPdfWithWarnings*` / `renderIrealPng` /
+`renderPdf` / `renderPdfWithWarnings` / `renderIrealPng` /
 `renderIrealPdf` entries are gated behind `png-pdf`, so on npm they are
 exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
-### Basic rendering
+### Rendering
+
+`opts` is an optional `{ transpose?, config? }` object.
 
 | Function | Description | Return type |
 |---|---|---|
-| `render_text(input)` | Render ChordPro to plain text | `string` |
-| `render_html(input)` | Render ChordPro to HTML5 | `string` |
-| `render_pdf(input)` | Render ChordPro to a PDF byte array | `Uint8Array` |
-
-### Rendering with options
-
-| Function | Description | Return type |
-|---|---|---|
-| `render_text_with_options(input, opts)` | Same as `render_text`, with `{ transpose?, config? }` | `string` |
-| `render_html_with_options(input, opts)` | Same as `render_html`, with `{ transpose?, config? }` | `string` |
-| `render_pdf_with_options(input, opts)` | Same as `render_pdf`, with `{ transpose?, config? }` | `Uint8Array` |
+| `renderText(input, opts?)` | Render ChordPro to plain text | `string` |
+| `renderHtml(input, opts?)` | Render ChordPro to HTML5 | `string` |
+| `renderPdf(input, opts?)` | Render ChordPro to a PDF byte array | `Uint8Array` |
 
 ### Body-only HTML and stylesheet
 
 | Function | Description | Return type |
 |---|---|---|
-| `render_html_body(input)` | Render ChordPro to a body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `render_html_css` when the host supplies its own document envelope | `string` |
-| `render_html_body_with_options(input, opts)` | Same as `render_html_body`, with `{ transpose?, config? }` | `string` |
-| `render_html_css()` | Return the canonical chord-over-lyrics CSS that `render_html` embeds inside `<style>` (byte-stable; safe to hash for cache-busting) | `string` |
-| `render_html_css_with_options(opts)` | Variant of `render_html_css` that honours `settings.wraplines` from `{ transpose?, config? }` (when `wraplines` is false, `.line` emits `flex-wrap: nowrap`) | `string` |
+| `renderHtmlBody(input, opts?)` | Render ChordPro to a body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `renderHtmlCss` when the host supplies its own document envelope | `string` |
+| `renderHtmlCss(opts?)` | Return the chord-over-lyrics CSS that `renderHtml` embeds inside `<style>` (byte-stable; safe to hash for cache-busting). Honours `settings.wraplines` (when false, `.line` emits `flex-wrap: nowrap`) | `string` |
 
 ### Captured warnings
 
 | Function | Description | Return type |
 |---|---|---|
-| `renderTextWithWarnings(input)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: ChordSketchWarning[] }` |
-| `renderHtmlWithWarnings(input)` | HTML render with captured warnings | `{ output: string, warnings: ChordSketchWarning[] }` |
-| `renderPdfWithWarnings(input)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
-| `renderHtmlBodyWithWarnings(input)` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) | `{ output: string, warnings: ChordSketchWarning[] }` |
-| `renderTextWithWarningsAndOptions(input, opts)` | `renderTextWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
-| `renderHtmlWithWarningsAndOptions(input, opts)` | `renderHtmlWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
-| `renderPdfWithWarningsAndOptions(input, opts)` | `renderPdfWithWarnings` + `{ transpose?, config? }` options | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
-| `renderHtmlBodyWithWarningsAndOptions(input, opts)` | `renderHtmlBodyWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderTextWithWarnings(input, opts?)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderHtmlWithWarnings(input, opts?)` | HTML render with captured warnings | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderPdfWithWarnings(input, opts?)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
+| `renderHtmlBodyWithWarnings(input, opts?)` | Body-only HTML fragment with captured warnings | `{ output: string, warnings: ChordSketchWarning[] }` |
 
 ### Parsing
 
 | Function | Description | Return type |
 |---|---|---|
-| `parseChordpro(input)` | Parse ChordPro into the song AST | `string` (JSON) |
-| `parseChordproWithOptions(input, opts)` | Same as `parseChordpro`, with `{ transpose?, config? }` | `string` (JSON) |
-| `parseChordproWithWarnings(input)` | Parse and return the warnings with the AST | `{ ast, warnings, … }` |
-| `parseChordproWithWarningsAndOptions(input, opts)` | `parseChordproWithWarnings` + `{ transpose?, config? }` options | `{ ast, warnings, … }` |
+| `parseChordpro(input, opts?)` | Parse ChordPro into the song AST | `string` (JSON) |
+| `parseChordproWithWarnings(input, opts?)` | Parse and return the warnings with the AST | `{ ast, warnings, … }` |
 
 ### Validation
 
@@ -140,13 +126,9 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
 | Function | Description | Return type |
 |---|---|---|
-| `chord_diagram_svg(chord, instrument)` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `null` when the chord is not in the built-in voicing database; throws on unknown instrument | `string \| null` (SVG markup) |
-| `chordDiagramSvgWithDefines(chord, instrument, defines)` | Same as above but consults song-level `{define}` voicings first. `defines` is an array of `[name, raw]` tuples (e.g. `[["Gsus4", "base-fret 1 frets 3 3 0 0 1 3"]]`). | `string \| null` |
-| `chordDiagramSvgWithOrientation(chord, instrument, orientation?)` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. | `string \| null` |
-| `chordDiagramSvgWithDefinesOrientation(chord, instrument, defines, orientation?)` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. | `string \| null` |
-| `chordDiagramSvgWithDefinesOrientationCompact(chord, instrument, defines, orientation?)` | Compact-size counterpart of `chordDiagramSvgWithDefinesOrientation` | `string \| null` |
+| `chordDiagramSvg(chord, instrument, options?)` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). `options` is `{ defines?, orientation?, compact? }`: `defines` is an array of `{ name, raw }` `{define}` voicings consulted first; `orientation` is `"vertical"` (default) or `"horizontal"` (nut on the left, high pitch on top); `compact` selects the small layout. Returns `null` when no voicing is known; throws on unknown instrument or a rejected option. | `string \| null` (SVG markup) |
 | `chordPitches(chord)` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below). `null` when the chord is not parseable. | `Uint8Array \| null` |
-| `diagramPitches(chord, instrument, defines)` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `[name, raw]` list `chordDiagramSvgWithDefines` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` when `defines` is malformed. | `Uint8Array \| null` |
+| `diagramPitches(chord, instrument, options?)` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `options.defines` is the same `{ name, raw }` list `chordDiagramSvg` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` on a rejected option. | `Uint8Array \| null` |
 | `chordStaffNotes(chord)` | Constituent tones of a chord spelled for staff notation, ascending by pitch. `null` when the chord is not parseable | `StaffNote[] \| null` (`{ letter, accidental, octave, midi }`) |
 | `keyScalePitches(key)` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. `null` when the key is not parseable. | `Uint8Array \| null` |
 | `keyTonicTriad(key)` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. `null` when the key is not parseable. | `Uint8Array \| null` |
@@ -192,7 +174,7 @@ and a one-based `line` and `column` when the warning belongs to one place in
 the source.
 Use the `*WithWarnings` variants when embedding the WASM package in a
 UI that needs to show warnings inline or aggregate them across renders;
-the plain `render_*` functions forward warnings to `console.warn`
+the plain `render*` functions forward warnings to `console.warn`
 instead.
 
 ## Errors

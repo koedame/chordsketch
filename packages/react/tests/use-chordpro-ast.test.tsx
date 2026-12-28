@@ -21,7 +21,6 @@ function parserStub(opts: { throwOn?: string } = {}) {
   return {
     default: vi.fn(async () => undefined),
     parseChordproWithWarnings: vi.fn(make),
-    parseChordproWithWarningsAndOptions: vi.fn(make),
   };
 }
 

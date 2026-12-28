@@ -1,4 +1,4 @@
-package uniffi.chordsketch
+package me.koeda.chordsketch
 
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -20,20 +20,20 @@ class ChordSketchTest {
 
     @Test
     fun testRenderText() {
-        val text = parseAndRenderText(minimalInput, null, null)
+        val text = renderText(minimalInput)
         assertTrue(text.contains("Test"))
         assertTrue(text.contains("Hello"))
     }
 
     @Test
     fun testRenderHtml() {
-        val html = parseAndRenderHtml(minimalInput, null, null)
+        val html = renderHtml(minimalInput)
         assertTrue(html.contains("Test"))
     }
 
     @Test
     fun testRenderPdf() {
-        val pdf = parseAndRenderPdf(minimalInput, null, null)
+        val pdf = renderPdf(minimalInput)
         assertTrue(pdf.isNotEmpty())
         // PDF files start with %PDF
         assertEquals("%PDF", String(pdf.sliceArray(0..3)))
@@ -47,14 +47,25 @@ class ChordSketchTest {
 
     @Test
     fun testRenderWithPreset() {
-        val text = parseAndRenderText(minimalInput, "guitar", null)
+        val text = renderText(minimalInput, RenderOptions(config = "guitar"))
         assertTrue(text.contains("Test"))
     }
 
     @Test
     fun testRenderWithTranspose() {
-        val text = parseAndRenderText(minimalInput, null, 2)
+        val text = renderText(minimalInput, RenderOptions(transpose = 2))
         assertTrue(text.isNotEmpty())
+    }
+
+    @Test
+    fun testChordDiagramOptions() {
+        val svg = chordDiagramSvg("Am", "guitar", ChordDiagramOptions(compact = true))
+        assertTrue(svg!!.contains("<svg"))
+    }
+
+    @Test
+    fun testParseChordpro() {
+        assertTrue(parseChordpro(minimalInput).startsWith("{"))
     }
 
     // iReal Pro conversion (#2067 Phase 1).

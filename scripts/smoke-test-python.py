@@ -26,22 +26,20 @@ v = chordsketch.version()
 assert v, "version should not be empty"
 print(f"Version: {v}")
 
-text = chordsketch.parse_and_render_text("{title: Test}\n[C]Hello", None, None)
+text = chordsketch.render_text("{title: Test}\n[C]Hello")
 assert "Test" in text and "Hello" in text
 print("Text render: OK")
 
-html = chordsketch.parse_and_render_html("{title: Test}\n[C]Hello", None, None)
+html = chordsketch.render_html("{title: Test}\n[C]Hello")
 assert "Test" in html
 print("HTML render: OK")
 
-result = chordsketch.parse_and_render_html_with_warnings(
-    "{title: Test}\n[C]Hello", None, None
-)
+result = chordsketch.render_html_with_warnings("{title: Test}\n[C]Hello")
 assert "Test" in result.output
 assert isinstance(result.warnings, list)
 print("HTML render with warnings: OK")
 
-pdf = chordsketch.parse_and_render_pdf("{title: Test}\n[C]Hello", None, None)
+pdf = chordsketch.render_pdf("{title: Test}\n[C]Hello")
 assert pdf[:4] == b"%PDF"
 print("PDF render: OK")
 
@@ -63,12 +61,25 @@ assert first.column >= 1
 assert isinstance(first.message, str) and first.message
 print("Validate (broken, structured): OK")
 
-text = chordsketch.parse_and_render_text("{title: Test}\n[C]Hello", "guitar", None)
+text = chordsketch.render_text(
+    "{title: Test}\n[C]Hello", chordsketch.RenderOptions(config="guitar")
+)
 assert "Test" in text
 print("Config preset: OK")
 
-chordsketch.parse_and_render_text("{title: Test}\n[C]Hello", None, 2)
+chordsketch.render_text(
+    "{title: Test}\n[C]Hello", chordsketch.RenderOptions(transpose=2)
+)
 print("Transpose: OK")
+
+svg = chordsketch.chord_diagram_svg(
+    "Am", "guitar", chordsketch.ChordDiagramOptions(compact=True)
+)
+assert "<svg" in svg
+print("Chord diagram options: OK")
+
+assert chordsketch.parse_chordpro("{title: Test}\n[C]Hello").startswith("{")
+print("parse_chordpro: OK")
 
 # iReal Pro conversion (#2067 Phase 1).
 TINY_IREAL_URL = "irealb://%54=%66==%41%66%72%6F=%43==%31%72%33%34%4C%62%4B%63%75%37,%37%47,%2D%20%3E%43,%44,%37%42,%2D%23%46,%47%7C,%37%44,%41%2D,%45,%2D%45%7C,%37%42,%2D%23%46,%45%2D,%7C%44%3C%34%33%54%7C%43,%44%2D%37,%7C%46,%47%37,%43%20%7C%20==%31%34%30=%33"

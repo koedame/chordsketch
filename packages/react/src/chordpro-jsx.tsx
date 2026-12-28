@@ -81,6 +81,7 @@ import type {
   ChordproTextSpan,
 } from './chordpro-ast';
 import type {
+  ChordDefine,
   ChordDiagramInstrument,
   ChordDiagramOrientation,
 } from './use-chord-diagram';
@@ -1771,7 +1772,7 @@ interface LyricsDiagramConfig {
   mode: DiagramsMode;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
 }
 
 /**
@@ -1800,7 +1801,7 @@ function ChordCell(props: {
   dragProps: Record<string, unknown> | undefined;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
   /** Chord-audio config (#2686). `null` keeps the diagram cell inert. */
   chordAudio: ChordAudioConfig | null;
 }): JSX.Element {
@@ -3245,7 +3246,7 @@ function collectChordNames(song: ChordproSong): GridChord[] {
 
 /**
  * Pull every `{define: <name> <raw>}` directive into a list of
- * `[name, raw]` tuples the wasm `chordDiagramSvgWithDefines`
+ * `{ name, raw }` voicings the wasm `chordDiagramSvg`
  * boundary can consume. Mirrors the Rust-side
  * `Song::fretted_defines()` accessor — the rest of the value
  * (`base-fret 1 frets …`) is the diagram spec, the first word
@@ -3259,8 +3260,8 @@ function collectChordNames(song: ChordproSong): GridChord[] {
  * to the inline `<ChordDiagram>` to maintain orientation parity with
  * the end-of-song grid (and with the Rust HTML output).
  */
-function collectDefines(song: ChordproSong): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
+function collectDefines(song: ChordproSong): ChordDefine[] {
+  const out: ChordDefine[] = [];
   for (const line of song.lines) {
     if (line.kind !== 'directive') continue;
     if (line.value.kind.tag !== 'define') continue;
@@ -3278,7 +3279,7 @@ function collectDefines(song: ChordproSong): Array<[string, string]> {
       rawName.startsWith('[') && rawName.endsWith(']')
         ? rawName.slice(1, -1)
         : rawName;
-    out.push([name, raw]);
+    out.push({ name, raw });
   }
   return out;
 }
@@ -4084,7 +4085,7 @@ interface WalkContext {
    * Per-`{define}` chord voicings collected once so inline / hover
    * diagrams honour user-defined shapes (mirrors the end-of-song grid).
    */
-  diagramDefines?: ReadonlyArray<readonly [string, string]>;
+  diagramDefines?: ReadonlyArray<ChordDefine>;
   /**
    * Consumer-supplied default instrument / orientation for diagrams,
    * copied from `options.chordDiagrams` so the per-line chord-block
@@ -4806,7 +4807,7 @@ export function renderChordproAst(
   // Chord-diagrams section. Mirrors
   // `chordsketch-render-html`'s `<section class="chord-diagrams">`
   // emit, but each diagram is a `<ChordDiagram>` component
-  // (which calls `chord_diagram_svg` from `@chordsketch/wasm`
+  // (which calls `chordDiagramSvg` from `@chordsketch/wasm`
   // internally) so the React surface gets per-cell loading /
   // error / not-found states for free.
   //

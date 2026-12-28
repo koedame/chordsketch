@@ -40,32 +40,29 @@ For multi-song input use `render_songs_with_transpose(&songs, 2, &Config::defaul
 ## `@chordsketch/wasm`
 
 ```ts
-import init, { render_html_with_options } from '@chordsketch/wasm';
+import init, { renderHtml } from '@chordsketch/wasm';
 
 await init();
 
-const html = render_html_with_options(input, { transpose: 2 });
+const html = renderHtml(input, { transpose: 2 });
 ```
 
 `{transpose: number}` accepts integers; values outside
 the `i8` range (`-128..=127`) reject with an error to match the
-other bindings (#1826). The `_with_options` variants exist for
-each format (`render_html_with_options` / `render_text_with_options`
-in this package; `render_pdf_with_options` in
-`@chordsketch/wasm-export`).
+other bindings (#1826). Every render function takes the same options
+object (`renderPdf` ships in `@chordsketch/wasm-export`).
 
 ## `@chordsketch/node`
 
 ```ts
-import { renderHtmlWithOptions } from '@chordsketch/node';
+import { renderHtml } from '@chordsketch/node';
 
-const html = renderHtmlWithOptions(input, { transpose: 2 });
+const html = renderHtml(input, { transpose: 2 });
 ```
 
-NAPI uses **camelCase** function names (napi-rs converts the Rust
-snake_case automatically); the options-object shape is the same as
-the WASM build. A value that is not a whole number in `-128..=127`
-is rejected with `err.code === 'InvalidArgument'` in both.
+The function names and the options object are the same as in the
+WASM build. A value that is not a whole number in `-128..=127` is
+rejected with `err.code === 'InvalidArgument'` in both.
 
 ## CLI
 
@@ -80,8 +77,7 @@ chordsketch song.cho --transpose 2 --format html
 ```python
 import chordsketch
 
-# Positional args: input, config_json, transpose
-html = chordsketch.parse_and_render_html(input, None, 2)
+html = chordsketch.render_html(input, chordsketch.RenderOptions(transpose=2))
 ```
 
 ## Swift
@@ -89,30 +85,27 @@ html = chordsketch.parse_and_render_html(input, None, 2)
 ```swift
 import ChordSketch
 
-let html = try parseAndRenderHtml(input: input, configJson: nil, transpose: 2)
+let html = try renderHtml(input: input, options: RenderOptions(transpose: 2))
 ```
 
 ## Kotlin
 
 ```kotlin
-import uniffi.chordsketch.parseAndRenderHtml
+import me.koeda.chordsketch.RenderOptions
+import me.koeda.chordsketch.renderHtml
 
-val html = parseAndRenderHtml(input, null, 2)
+val html = renderHtml(input, RenderOptions(transpose = 2))
 ```
-
-The Maven coordinate is `me.koeda:chordsketch` but the import
-path UniFFI generates is `uniffi.chordsketch.*`.
 
 ## Ruby
 
 ```ruby
 require 'chordsketch'
 
-html = Chordsketch.parse_and_render_html(input, nil, 2)
+html = Chordsketch.render_html(input, Chordsketch::RenderOptions.new(transpose: 2))
 ```
 
-The Ruby method signature matches the Python order: `(input,
-config_json, transpose)`. The capital-C `Chordsketch` module
+The capital-C `Chordsketch` module
 namespace is required (lowercase rest).
 
 ## Range and edge cases
@@ -127,15 +120,12 @@ namespace is required (lowercase rest).
   warning when transposition produces a chord that the renderer
   cannot place faithfully (e.g. extreme accidental spelling).
   Structured warning capture is available through the
-  `_with_warnings` variants in every binding that exposes them:
-  Rust (`render_*_with_warnings`), WASM
-  (`render_*_with_warnings_and_options`), NAPI
-  (`render*WithWarningsAndOptions`), and UniFFI bindings —
-  Python / Swift / Kotlin / Ruby — via the
-  `parse_and_render_*_with_warnings` variants which return a
-  struct carrying both the rendered output and a `Vec<String>` of
-  warnings. The default (non-`_with_warnings`) entry points
-  forward warnings to stderr.
+  `_with_warnings` variants in every binding: Rust
+  (`render_*_with_warnings`), WASM and NAPI
+  (`render*WithWarnings`), and Python / Swift / Kotlin / Ruby
+  (`render_*_with_warnings` in the language's naming), which return
+  the rendered output together with a list of warnings. The other
+  entry points forward warnings to stderr (`console.warn` in WASM).
 
 ## Next step
 

@@ -12,18 +12,18 @@ final class ChordSketchTests: XCTestCase {
     }
 
     func testRenderText() throws {
-        let text = try ChordSketch.parseAndRenderText(input: minimalInput, configJson: nil, transpose: nil)
+        let text = try ChordSketch.renderText(input: minimalInput)
         XCTAssert(text.contains("Test"))
         XCTAssert(text.contains("Hello"))
     }
 
     func testRenderHtml() throws {
-        let html = try ChordSketch.parseAndRenderHtml(input: minimalInput, configJson: nil, transpose: nil)
+        let html = try ChordSketch.renderHtml(input: minimalInput)
         XCTAssert(html.contains("Test"))
     }
 
     func testRenderPdf() throws {
-        let pdf = try ChordSketch.parseAndRenderPdf(input: minimalInput, configJson: nil, transpose: nil)
+        let pdf = try ChordSketch.renderPdf(input: minimalInput)
         XCTAssertFalse(pdf.isEmpty)
         // PDF files start with %PDF
         XCTAssertEqual(String(bytes: Array(pdf.prefix(4)), encoding: .ascii), "%PDF")
@@ -35,13 +35,24 @@ final class ChordSketchTests: XCTestCase {
     }
 
     func testRenderWithPreset() throws {
-        let text = try ChordSketch.parseAndRenderText(input: minimalInput, configJson: "guitar", transpose: nil)
+        let text = try ChordSketch.renderText(input: minimalInput, options: RenderOptions(config: "guitar"))
         XCTAssert(text.contains("Test"))
     }
 
     func testRenderWithTranspose() throws {
-        let text = try ChordSketch.parseAndRenderText(input: minimalInput, configJson: nil, transpose: 2)
+        let text = try ChordSketch.renderText(input: minimalInput, options: RenderOptions(transpose: 2))
         XCTAssertFalse(text.isEmpty)
+    }
+
+    func testChordDiagramOptions() throws {
+        let svg = try ChordSketch.chordDiagramSvg(
+            chord: "Am", instrument: "guitar", options: ChordDiagramOptions(compact: true))
+        XCTAssertTrue(svg?.contains("<svg") ?? false)
+    }
+
+    func testParseChordpro() throws {
+        let json = try ChordSketch.parseChordpro(input: minimalInput)
+        XCTAssertTrue(json.hasPrefix("{"))
     }
 
     // iReal Pro conversion (#2067 Phase 1).

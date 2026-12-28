@@ -11,15 +11,13 @@ import type { ChordAudioWasmLoader } from '../src/use-chord-audio';
 import { FakeAudioContext } from './fake-audio-context';
 
 // Stub renderer surface — covers BOTH the AST → JSX path
-// (parseChordproWithWarnings* used by `format="html"`
-// post-#2475) and the legacy text path (render_text* still used
+// (parseChordproWithWarnings used by `format="html"`
+// post-#2475) and the text path (renderText still used
 // by `format="text"`).
 interface StubRenderer {
   default: ReturnType<typeof vi.fn>;
   parseChordproWithWarnings: ReturnType<typeof vi.fn>;
-  parseChordproWithWarningsAndOptions: ReturnType<typeof vi.fn>;
-  render_text: ReturnType<typeof vi.fn>;
-  render_text_with_options: ReturnType<typeof vi.fn>;
+  renderText: ReturnType<typeof vi.fn>;
 }
 
 // Minimal AST shape — one lyrics line carrying the source text
@@ -68,20 +66,17 @@ function astFor(source: string, marker = ''): string {
 function makeStub(): StubRenderer {
   return {
     default: vi.fn(async () => undefined),
-    parseChordproWithWarnings: vi.fn((src: string) => ({
-      ast: astFor(src),
-      warnings: [],
-      transposedKey: undefined,
-    })),
-    parseChordproWithWarningsAndOptions: vi.fn(
-      (src: string, opts: { transpose?: number; config?: string }) => ({
-        ast: astFor(src, JSON.stringify(opts)),
+    parseChordproWithWarnings: vi.fn(
+      (src: string, opts?: { transpose?: number; config?: string }) => ({
+        ast: astFor(
+          src,
+          opts?.transpose === undefined && opts?.config === undefined ? '' : JSON.stringify(opts),
+        ),
         warnings: [],
         transposedKey: undefined,
       }),
     ),
-    render_text: vi.fn((src: string) => `TEXT:${src}`),
-    render_text_with_options: vi.fn((src: string) => `TEXT+OPT:${src}`),
+    renderText: vi.fn((src: string) => `TEXT:${src}`),
   };
 }
 
@@ -131,7 +126,6 @@ function chordNamedStub(name: string): StubRenderer {
   return {
     ...makeStub(),
     parseChordproWithWarnings: vi.fn(() => result),
-    parseChordproWithWarningsAndOptions: vi.fn(() => result),
   };
 }
 
@@ -178,7 +172,6 @@ function chordWithChipStub(): StubRenderer {
   return {
     ...makeStub(),
     parseChordproWithWarnings: vi.fn(() => result),
-    parseChordproWithWarningsAndOptions: vi.fn(() => result),
   };
 }
 
@@ -194,25 +187,23 @@ describe('<ChordSheet>', () => {
       const lyrics = container.querySelector('.chordsketch-sheet__content .song .lyrics');
       expect(lyrics?.textContent).toBe('{title: Hi}');
     });
-    expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('{title: Hi}');
-    expect(stub.parseChordproWithWarningsAndOptions).not.toHaveBeenCalled();
+    expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('{title: Hi}', {});
   });
 
-  test('forwards transpose via parseChordproWithOptions', async () => {
+  test('forwards transpose to the parser', async () => {
     const stub = makeStub();
 
     render(<ChordSheet source="{title: T}" transpose={2} astWasmLoader={makeAstLoader(stub)} />);
 
     await waitFor(() =>
-      expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledWith('{title: T}', {
+      expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('{title: T}', {
         transpose: 2,
         config: undefined,
       }),
     );
-    expect(stub.parseChordproWithWarnings).not.toHaveBeenCalled();
   });
 
-  test('forwards config via parseChordproWithOptions', async () => {
+  test('forwards config to the parser', async () => {
     const stub = makeStub();
 
     render(
@@ -220,15 +211,11 @@ describe('<ChordSheet>', () => {
     );
 
     await waitFor(() =>
-      expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledWith('{title: T}', {
+      expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('{title: T}', {
         transpose: undefined,
         config: 'ukulele',
       }),
     );
-    // Symmetric with the transpose test above — a regression
-    // where the options branch silently falls back to
-    // `parseChordpro` would otherwise pass this test. #2173.
-    expect(stub.parseChordproWithWarnings).not.toHaveBeenCalled();
   });
 
   test('HTML branch keeps stale output when a subsequent render errors', async () => {
@@ -260,7 +247,7 @@ describe('<ChordSheet>', () => {
     await waitFor(() => {
       expect(screen.getByText('TEXT:source-text').tagName).toBe('PRE');
     });
-    expect(stub.render_text).toHaveBeenCalledWith('source-text');
+    expect(stub.renderText).toHaveBeenCalledWith('source-text', {});
   });
 
   test('initial state sets aria-busy="true" while WASM loads', () => {
@@ -312,7 +299,7 @@ describe('<ChordSheet>', () => {
 
   test('custom errorFallback overrides the default alert', async () => {
     const stub = makeStub();
-    stub.render_text.mockImplementation(() => {
+    stub.renderText.mockImplementation(() => {
       throw new Error('custom-error');
     });
 
@@ -341,9 +328,9 @@ describe('<ChordSheet>', () => {
         errorFallback={null}
       />,
     );
-    await waitFor(() => expect(stub.render_text).toHaveBeenCalledWith('first'));
+    await waitFor(() => expect(stub.renderText).toHaveBeenCalledWith('first', {}));
 
-    stub.render_text.mockImplementation(() => {
+    stub.renderText.mockImplementation(() => {
       throw new Error('ignored');
     });
     rerender(
@@ -355,7 +342,7 @@ describe('<ChordSheet>', () => {
       />,
     );
 
-    await waitFor(() => expect(stub.render_text).toHaveBeenCalledWith('second'));
+    await waitFor(() => expect(stub.renderText).toHaveBeenCalledWith('second', {}));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('TEXT:first')).toBeTruthy();
   });
@@ -367,7 +354,7 @@ describe('<ChordSheet>', () => {
     );
     await waitFor(() => expect(screen.getByText('TEXT:one')).toBeTruthy());
 
-    stub.render_text.mockImplementation(() => {
+    stub.renderText.mockImplementation(() => {
       throw new Error('bad');
     });
     rerender(<ChordSheet source="two" format="text" wasmLoader={makeLoader(stub)} />);
@@ -438,9 +425,9 @@ describe('<ChordSheet>', () => {
     const stub = makeStub();
     const loader = makeAstLoader(stub);
     const { rerender } = render(<ChordSheet source="a" astWasmLoader={loader} />);
-    await waitFor(() => expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('a'));
+    await waitFor(() => expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('a', {}));
     rerender(<ChordSheet source="b" astWasmLoader={loader} />);
-    await waitFor(() => expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('b'));
+    await waitFor(() => expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('b', {}));
 
     expect(loader).toHaveBeenCalledTimes(1);
     expect(stub.default).toHaveBeenCalledTimes(1);

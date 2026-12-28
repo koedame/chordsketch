@@ -1,12 +1,12 @@
 import { render } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
-import { parseChordproWithOptions } from '@chordsketch/wasm';
+import { parseChordpro } from '@chordsketch/wasm';
 
 import type { ChordproSong } from '../src/chordpro-ast';
 import { renderChordproAst } from '../src/chordpro-jsx';
 
 function renderSource(source: string, transpose = 0) {
-  const json = parseChordproWithOptions(source, { transpose });
+  const json = parseChordpro(source, { transpose });
   const ast = JSON.parse(json) as ChordproSong;
   return render(renderChordproAst(ast, { chordDiagrams: { instrument: 'guitar' } })).container;
 }

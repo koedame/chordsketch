@@ -6,10 +6,11 @@
 # via UniFFI-generated Ruby code.
 #
 # @example Render ChordPro as text
-#   text = Chordsketch.parse_and_render_text("{title: Hello}\n[C]Hello", nil, nil)
+#   text = Chordsketch.render_text("{title: Hello}\n[C]Hello")
 #
 # @example Render with transposition
-#   text = Chordsketch.parse_and_render_text(input, "guitar", 2)
+#   options = Chordsketch::RenderOptions.new(config: "guitar", transpose: 2)
+#   text = Chordsketch.render_text(input, options)
 
 require "ffi"
 require "rbconfig"

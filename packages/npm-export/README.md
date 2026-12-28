@@ -8,7 +8,7 @@
 bindings for **PDF / PNG export** — the heavy companion of
 [`@chordsketch/wasm`](https://www.npmjs.com/package/@chordsketch/wasm).
 
-This package adds `render_pdf` / `renderIrealPng` / `renderIrealPdf`
+This package adds `renderPdf` / `renderIrealPng` / `renderIrealPdf`
 on top of every export the lean package ships, so a single import of
 `@chordsketch/wasm-export` is sufficient for any app that needs to
 emit binary chart artefacts. The price is bundle weight: this
@@ -51,7 +51,7 @@ conditional `exports` to pick the right one for the runtime:
 ### Browser
 
 ```js
-import init, { render_pdf, render_pdf_with_options } from '@chordsketch/wasm-export';
+import init, { renderPdf } from '@chordsketch/wasm-export';
 
 await init();
 
@@ -60,16 +60,16 @@ const chordpro = `{title: Amazing Grace}
 
 [G]Amazing [G7]grace, how [C]sweet the [G]sound`;
 
-const pdfBytes = render_pdf(chordpro);                // Uint8Array
-const transposed = render_pdf_with_options(chordpro, { transpose: 2 });
+const pdfBytes = renderPdf(chordpro);                  // Uint8Array
+const transposed = renderPdf(chordpro, { transpose: 2 });
 ```
 
 ### Node.js
 
 ```js
-import { render_pdf } from '@chordsketch/wasm-export';
+import { renderPdf } from '@chordsketch/wasm-export';
 
-const pdfBytes = render_pdf('{title: T}\n[C]Hello');  // Uint8Array
+const pdfBytes = renderPdf('{title: T}\n[C]Hello');  // Uint8Array
 ```
 
 ### Lazy dynamic import (recommended in the browser)
@@ -77,9 +77,9 @@ const pdfBytes = render_pdf('{title: T}\n[C]Hello');  // Uint8Array
 ```js
 async function downloadPdf(chordpro) {
   // Only the user clicking "export" pays the ~6 MB gzipped download.
-  const { default: init, render_pdf } = await import('@chordsketch/wasm-export');
+  const { default: init, renderPdf } = await import('@chordsketch/wasm-export');
   await init();
-  const bytes = render_pdf(chordpro);
+  const bytes = renderPdf(chordpro);
   // ... wrap in Blob, anchor.click, etc.
 }
 ```
@@ -95,8 +95,8 @@ The export-specific additions:
 
 | Function | Input | Output |
 |----------|-------|--------|
-| `render_pdf(input)` | ChordPro string | `Uint8Array` (PDF bytes) |
-| `render_pdf_with_options(input, options)` | ChordPro string + options | `Uint8Array` (PDF bytes) |
+| `renderPdf(input, options?)` | ChordPro string + optional options | `Uint8Array` (PDF bytes) |
+| `renderPdfWithWarnings(input, options?)` | ChordPro string + optional options | `{ output: Uint8Array, warnings }` |
 | `renderIrealPng(input)` | `irealb://` URL | `Uint8Array` — encoded PNG (300 DPI default, A4-equivalent canvas) |
 | `renderIrealPdf(input)` | `irealb://` URL | `Uint8Array` — single-page A4 PDF (vector content) |
 

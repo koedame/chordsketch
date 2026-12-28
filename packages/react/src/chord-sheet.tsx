@@ -216,7 +216,7 @@ export interface ChordSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 'c
   /**
    * Test-only WASM loader override applied to the
    * `format="text"` branch (which still uses the wasm
-   * `render_text` string surface). Production callers never
+   * `renderText` string surface). Production callers never
    * need to supply this — the default lazy-loads
    * `@chordsketch/wasm`.
    *
@@ -327,7 +327,7 @@ function defaultErrorFallback(error: Error): ReactNode {
  *   AST directly via the chordpro-jsx walker — pure React DOM,
  *   no HTML-string injection, no `<style>` block on the React
  *   surface.
- * - `format="text"` retains the wasm `render_text` path because
+ * - `format="text"` retains the wasm `renderText` path because
  *   ChordPro's text rendering is column-aligned plain output the
  *   AST walker would have to re-derive.
  *
