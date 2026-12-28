@@ -108,6 +108,7 @@ export type {
   ChordproCommentStyle,
   ChordproDirective,
   ChordproDirectiveKind,
+  ChordproDocument,
   ChordproImageAttributes,
   ChordproLine,
   ChordproLyricsLine,

@@ -198,7 +198,11 @@ export function Capo(props: CapoProps): JSX.Element {
   });
   const derivedBestPositions = useMemo(() => {
     if (!sourceMode || !sourceAst) return undefined;
-    const result = computeBestCapoPositions(sourceAst);
+    // The control writes the last `{capo}` of the source, so the
+    // recommendation is for the song that holds it.
+    const song =
+      sourceAst.songs.filter((s) => s.metadata.capo !== null).pop() ?? sourceAst.songs[0];
+    const result = computeBestCapoPositions(song);
     return result?.positions;
   }, [sourceMode, sourceAst]);
   const effectiveBestPositions = bestPositions ?? derivedBestPositions;

@@ -10,8 +10,16 @@ import type { ChordproWasmLoader } from '../src/use-chordpro-ast';
 // preview pane is just a `<ChordSheet>` under the hood. Post-#2475
 // the html branch parses to AST JSON via parseChordproWithWarnings
 // instead of rendering an HTML string; the text branch is unchanged.
-function emptyAst(marker?: string): string {
+/** The document `parseChordpro` returns for a source holding one song. */
+function documentOf(song: object): string {
   return JSON.stringify({
+    formatVersion: 1,
+    songs: [{ firstLine: 1, transposedKey: null, ...song }],
+  });
+}
+
+function emptyAst(marker?: string): string {
+  return documentOf({
     metadata: {
       title: marker ?? null,
       subtitles: [],
@@ -42,7 +50,6 @@ function makeStub() {
     parseChordproWithWarnings: vi.fn((src: string) => ({
       ast: emptyAst(src),
       warnings: [],
-      transposedKey: undefined,
     })),
     renderText: vi.fn(
       (src: string, opts?: { transpose?: number }) => `TEXT+${opts?.transpose ?? 0}:${src}`,

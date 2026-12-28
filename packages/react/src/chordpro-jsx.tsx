@@ -77,6 +77,7 @@ import type {
   ChordproLyricsLine,
   ChordproLyricsSegment,
   ChordproMetadata,
+  ChordproDocument,
   ChordproSong,
   ChordproTextSpan,
 } from './chordpro-ast';
@@ -3626,7 +3627,7 @@ function collectMetadataLines(song: ChordproSong): MetadataLines {
   };
   song.lines.forEach((line, i) => {
     if (line.kind !== 'directive') return;
-    const sourceLine = i + 1;
+    const sourceLine = song.firstLine + i;
     const kind = line.value.kind;
     switch (kind.tag) {
       case 'title':
@@ -4712,19 +4713,37 @@ function renderRecalledChorus(ctx: WalkContext, recall: ChordproChorusRecall): J
 }
 
 /**
- * Top-level renderer: AST → React tree. The output is wrapped in
- * `<div class="song">` to match `chordsketch-render-html`'s
- * top-level container so existing CSS (and any consumer
+ * Top-level renderer: AST → React tree. Each song is rendered in
+ * order in its own `<article class="song">`, with
+ * `<hr class="song-separator">` between songs, to match
+ * `chordsketch-render-html` so existing CSS (and any consumer
  * stylesheet keyed on `.song`) lights up unchanged.
  *
- * @param song    Parsed AST returned by
+ * @param document Parsed document returned by
  *                `@chordsketch/wasm::parseChordpro*`.
  * @param options Optional render hints (caret marker, chord selection
  *                and editing). Pass `{}` or omit for a static sheet.
  */
 export function renderChordproAst(
-  song: ChordproSong,
+  document: ChordproDocument,
   options: RenderChordproAstOptions = {},
+): JSX.Element {
+  return (
+    <>
+      {document.songs.map((song, index) => (
+        <Fragment key={index}>
+          {index > 0 ? <hr className="song-separator" /> : null}
+          {renderSong(song, index, options)}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function renderSong(
+  song: ChordproSong,
+  songIndex: number,
+  options: RenderChordproAstOptions,
 ): JSX.Element {
   // While a chord is selected, suppress the preview caret-marker: the
   // selected-chord badge already marks the position, and the marker's
@@ -4799,10 +4818,10 @@ export function renderChordproAst(
   // the count of header wrappers (0 or 1) when the body walk
   // begins.
   const headEnd = ctx.out.length;
-  song.lines.forEach((line, i) => renderLine(ctx, line, i + 1));
+  song.lines.forEach((line, i) => renderLine(ctx, line, song.firstLine + i));
   // Final close: if the song ends inside an open section, flush
   // it so the user sees their lines instead of dropping them.
-  flushSection(ctx, song.lines.length + 1);
+  flushSection(ctx, song.firstLine + song.lines.length);
 
   // Chord-diagrams section. Mirrors
   // `chordsketch-render-html`'s `<section class="chord-diagrams">`
@@ -4851,7 +4870,8 @@ export function renderChordproAst(
       // voicings reach the wasm `lookup_diagram` call. Mirrors
       // the Rust HTML renderer's `song.fretted_defines()` path.
       const defines = collectDefines(song);
-      const diagramsLabelId = 'cs-chord-diagrams-label';
+      const diagramsLabelId =
+        songIndex === 0 ? 'cs-chord-diagrams-label' : `cs-chord-diagrams-label-${songIndex + 1}`;
       const section = (
         <section
           key="chord-diagrams"

@@ -38,6 +38,8 @@ function lyrics(...chords: ChordproChord[]): ChordproLine {
 
 function song(...lines: ChordproLine[]): ChordproSong {
   return {
+    firstLine: 1,
+    transposedKey: null,
     metadata: {
       title: null,
       subtitles: [],

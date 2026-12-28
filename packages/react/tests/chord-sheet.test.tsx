@@ -20,12 +20,20 @@ interface StubRenderer {
   renderText: ReturnType<typeof vi.fn>;
 }
 
+/** The document `parseChordpro` returns for a source holding one song. */
+function documentOf(song: object): string {
+  return JSON.stringify({
+    formatVersion: 1,
+    songs: [{ firstLine: 1, transposedKey: null, ...song }],
+  });
+}
+
 // Minimal AST shape — one lyrics line carrying the source text
 // inside a single chord-block. Captures enough structure for the
 // JSX walker to emit `.song > .line > .chord-block > .lyrics`,
 // which is what the assertions below key off.
 function astFor(source: string, marker = ''): string {
-  return JSON.stringify({
+  return documentOf({
     metadata: {
       title: null,
       subtitles: [],
@@ -73,7 +81,6 @@ function makeStub(): StubRenderer {
           opts?.transpose === undefined && opts?.config === undefined ? '' : JSON.stringify(opts),
         ),
         warnings: [],
-        transposedKey: undefined,
       }),
     ),
     renderText: vi.fn((src: string) => `TEXT:${src}`),
@@ -92,7 +99,7 @@ function makeAstLoader(stub: StubRenderer): ChordproWasmLoader {
 // given raw name (e.g. `"Bb"`), so a test can assert how the inspector
 // renders that name.
 function chordNamedStub(name: string): StubRenderer {
-  const songAst = JSON.stringify({
+  const songAst = documentOf({
     metadata: {
       title: null,
       subtitles: [],
@@ -122,7 +129,7 @@ function chordNamedStub(name: string): StubRenderer {
       },
     ],
   });
-  const result = { ast: songAst, warnings: [], transposedKey: undefined };
+  const result = { ast: songAst, warnings: [] };
   return {
     ...makeStub(),
     parseChordproWithWarnings: vi.fn(() => result),
@@ -134,7 +141,7 @@ function chordNamedStub(name: string): StubRenderer {
 // test can assert that pressing an inline chip does not clear the
 // chord selection.
 function chordWithChipStub(): StubRenderer {
-  const songAst = JSON.stringify({
+  const songAst = documentOf({
     metadata: {
       title: null,
       subtitles: [],
@@ -168,7 +175,7 @@ function chordWithChipStub(): StubRenderer {
       },
     ],
   });
-  const result = { ast: songAst, warnings: [], transposedKey: undefined };
+  const result = { ast: songAst, warnings: [] };
   return {
     ...makeStub(),
     parseChordproWithWarnings: vi.fn(() => result),
@@ -448,7 +455,7 @@ describe('<ChordSheet>', () => {
     // Build a richer AST so the walker actually emits a diagrams grid
     // and we can read the <ChordDiagram> orientation props back from
     // the DOM. The stub returns this AST instead of `astFor(src)`.
-    const songAst = JSON.stringify({
+    const songAst = documentOf({
       metadata: {
         title: null,
         subtitles: [],
@@ -489,7 +496,6 @@ describe('<ChordSheet>', () => {
       parseChordproWithWarnings: vi.fn(() => ({
         ast: songAst,
         warnings: [],
-        transposedKey: undefined,
       })),
     };
 
@@ -720,8 +726,8 @@ describe('<ChordSheet>', () => {
     // the raw source token. Editing must rewrite the raw chord. Here the
     // raw name is "Am" while detail claims root B (as if transposed +2);
     // picking the "7" chip must write "A7" (raw root A), never "B7".
-    const transposedDetailAst = JSON.stringify({
-      metadata: JSON.parse(astFor('x')).metadata,
+    const transposedDetailAst = documentOf({
+      metadata: JSON.parse(astFor('x')).songs[0].metadata,
       lines: [
         {
           kind: 'lyrics',
@@ -752,7 +758,6 @@ describe('<ChordSheet>', () => {
       parseChordproWithWarnings: vi.fn(() => ({
         ast: transposedDetailAst,
         warnings: [],
-        transposedKey: undefined,
       })),
     };
     const onChordEdit = vi.fn();
@@ -1305,5 +1310,36 @@ describe('<ChordSheet>', () => {
         expect(fragment).not.toMatch(/background/);
       }
     }
+  });
+});
+
+describe('<ChordSheet> with two songs', () => {
+  test('edits a chord of the second song at its line in the whole source', async () => {
+    const onChordEdit = vi.fn();
+    const { container } = render(
+      <ChordSheet
+        source={'[C]one\n{new_song}\n[Am]two'}
+        onChordReposition={vi.fn()}
+        onChordEdit={onChordEdit}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll(".chord[role='button']")).toHaveLength(2);
+    });
+
+    fireEvent.click(container.querySelectorAll<HTMLElement>(".chord[role='button']")[1]);
+    expect(container.querySelector('.chordsketch-sheet__cins-name')?.textContent).toBe('Am');
+    const seventh = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Seventh"] button'),
+    ).find((button) => button.textContent === '7');
+    fireEvent.click(seventh!);
+
+    expect(onChordEdit).toHaveBeenCalledWith({
+      line: 3,
+      fromColumn: 0,
+      fromLength: 4,
+      chord: 'Am7',
+      expected: 'Am',
+    });
   });
 });

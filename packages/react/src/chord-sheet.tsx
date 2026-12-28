@@ -6,7 +6,7 @@ import { renderChordproAst, unicodeAccidentals } from './chordpro-jsx';
 import type { ChordAudioConfig, ChordSelection } from './chordpro-jsx';
 import { useChordAudio } from './use-chord-audio';
 import type { ChordAudioWasmLoader } from './use-chord-audio';
-import type { ChordproChord, ChordproSong } from './chordpro-ast';
+import type { ChordproChord, ChordproDocument } from './chordpro-ast';
 import {
   activeKeyAtLine,
   buildChordName,
@@ -261,8 +261,12 @@ interface ResolvedChord {
  * `(offset, ordinal)` identity. Returns `null` when the line is not a
  * lyrics line or the selection no longer resolves.
  */
-function resolveSelectedChord(ast: ChordproSong, selection: ChordSelection): ResolvedChord | null {
-  const line = ast.lines[selection.line - 1];
+function resolveSelectedChord(
+  ast: ChordproDocument,
+  selection: ChordSelection,
+): ResolvedChord | null {
+  const song = ast.songs.filter((s) => s.firstLine <= selection.line).pop();
+  const line = song?.lines[selection.line - song.firstLine];
   if (!line || line.kind !== 'lyrics') return null;
   const segments = line.value.segments;
   // Shared layout helper — single source of truth for the chord

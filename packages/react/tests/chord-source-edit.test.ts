@@ -367,8 +367,10 @@ describe('readCapo', () => {
       '{meta: live Off}\n{capo: 1}\n{capo-live: 4}',
       '{meta: start_of_verse 1}\n{capo-piano: 4}\n{capo: 3}',
     ]) {
-      const ast = JSON.parse(wasm.parseChordpro(source)) as { metadata: { capo: string | null } };
-      expect(capoTransposeOffset(source), source).toBe(Number(ast.metadata.capo) || 0);
+      const { songs } = JSON.parse(wasm.parseChordpro(source)) as {
+        songs: { metadata: { capo: string | null } }[];
+      };
+      expect(capoTransposeOffset(source), source).toBe(Number(songs[0].metadata.capo) || 0);
     }
   });
 
@@ -1063,6 +1065,19 @@ describe('chordSourceEditableUnderTranspose', () => {
     expect(chordSourceEditableUnderTranspose('{transpose: up}\n[C]La', 0)).toBe(true);
     expect(chordSourceEditableUnderTranspose('{transpose: 2}\n[C]La', -2)).toBe(false);
   });
+
+  test('judges each song by its own capo', () => {
+    for (const source of [
+      '{capo: 2}\n[C]a\n{new_song}\n{capo: 0}\n[C]b',
+      '{capo: 0}\n[C]a\n{ns}\n{capo: 2}\n[C]b',
+      '{sot}\n{new_song: two}\n{capo: 2}\n[C]b',
+    ]) {
+      expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
+    }
+    // The transpose cancels the capo of the first song only.
+    expect(chordSourceEditableUnderTranspose('{capo: 2}\n[C]a\n{new_song}\n[C]b', 2)).toBe(false);
+    expect(chordSourceEditableUnderTranspose('[C]a\n{new_song}\n[C]b', 0)).toBe(true);
+  });
 });
 
 describe('chordLayoutForLine', () => {
@@ -1627,6 +1642,13 @@ describe('activeKeyAtLine', () => {
     const src = '[C]top\n{key: G}\n[G]below';
     expect(activeKeyAtLine(src, 1)).toBeNull();
     expect(activeKeyAtLine(src, 3)).toBe('G');
+  });
+
+  test('does not carry a key from one song into the next', () => {
+    const src = '{key: G}\n[G]x\n{new_song}\n[C]y\n{key: D}\n[D]z';
+    expect(activeKeyAtLine(src, 2)).toBe('G');
+    expect(activeKeyAtLine(src, 4)).toBeNull();
+    expect(activeKeyAtLine(src, 6)).toBe('D');
   });
 
   test('clamps an out-of-range line to the document', () => {

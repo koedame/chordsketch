@@ -7,15 +7,22 @@ import { useChordproAst, type ChordproWasmLoader } from '../src/use-chordpro-ast
 // a test can assert which source the visible AST reflects. The real
 // `ChordproSong` shape has many more fields, but the hook only
 // `JSON.parse`s + casts, so a minimal object is sufficient at runtime.
+/** The document `parseChordpro` returns for a source holding one song. */
+function documentOf(song: object): string {
+  return JSON.stringify({
+    formatVersion: 1,
+    songs: [{ firstLine: 1, transposedKey: null, ...song }],
+  });
+}
+
 function parserStub(opts: { throwOn?: string } = {}) {
   const make = (src: string) => {
     if (opts.throwOn !== undefined && src === opts.throwOn) {
       throw new Error('boom');
     }
     return {
-      ast: JSON.stringify({ metadata: { title: src }, lines: [] }),
+      ast: documentOf({ metadata: { title: src }, lines: [] }),
       warnings: [] as string[],
-      transposedKey: undefined,
     };
   };
   return {
@@ -36,7 +43,7 @@ function Probe({
   const { ast, loading, error } = useChordproAst(source, { skip }, loader);
   return (
     <div data-testid="out">
-      {loading ? 'loading' : error ? `error:${ast?.metadata.title ?? 'null'}` : (ast?.metadata.title ?? 'null')}
+      {loading ? 'loading' : error ? `error:${ast?.songs[0].metadata.title ?? 'null'}` : (ast?.songs[0].metadata.title ?? 'null')}
     </div>
   );
 }
