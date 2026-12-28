@@ -36,7 +36,6 @@ export const CAPO_MAX = 12;
 // another directive there), and the body of a tab, grid or delegate
 // section is plain text. The parser's AST carries no line positions,
 // which is why the source is scanned here.
-const DIRECTIVE_AT_RE = /\{((?:\\.|[^\\}])*)\}/y;
 const VERBATIM_START_RE =
   /^(?:start_of_(tab|grid|abc|ly|svg|textblock|musicxml)|so([tg]))(?:-[^-]+)?$/;
 
@@ -50,16 +49,25 @@ interface SourceDirective {
   value: string | null;
 }
 
+/** The end of the `{…}` group that opens at `start`, or -1 when none does. */
+function directiveEnd(text: string, start: number): number {
+  if (text[start] !== '{') return -1;
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '}') return i + 1;
+  }
+  return -1;
+}
+
 function sourceDirectives(source: string): SourceDirective[] {
   const found: SourceDirective[] = [];
   let verbatim: string | null = null;
   source.split('\n').forEach((text, line) => {
     let start = line === 0 && text.startsWith('\uFEFF') ? 1 : 0;
     for (;;) {
-      DIRECTIVE_AT_RE.lastIndex = start;
-      const match = DIRECTIVE_AT_RE.exec(text);
-      if (match === null) return;
-      const inner = match[1]!;
+      const end = directiveEnd(text, start);
+      if (end === -1) return;
+      const inner = text.slice(start + 1, end - 1);
       const colon = inner.indexOf(':');
       let name = (colon === -1 ? inner : inner.slice(0, colon)).trim().toLowerCase();
       let value = colon === -1 ? null : inner.slice(colon + 1).trim();
@@ -88,7 +96,6 @@ function sourceDirectives(source: string): SourceDirective[] {
         value = gap === -1 ? null : value.slice(gap).trim();
       }
 
-      const end = start + match[0].length;
       found.push({ line, start, end, name, value });
       start = end;
     }
