@@ -21,8 +21,8 @@ use crate::config::Config;
 use crate::notation::NotationKind;
 use crate::render_result::push_warning;
 use crate::token::Position;
-use crate::warning::{Warning, WarningKind};
 use crate::transpose::{combine_transpose, effective_transpose};
+use crate::warning::{Warning, WarningKind};
 
 /// Maximum number of `{chorus}` recall directives rendered per song.
 ///
@@ -43,7 +43,9 @@ fn add_config_transpose(config: &Config, cli_transpose: i8, warnings: &mut Vec<W
             warnings,
             Warning::new(
                 WarningKind::TransposeClamped,
-                format!("settings.transpose value {raw} is out of i8 range, clamped to {configured}"),
+                format!(
+                    "settings.transpose value {raw} is out of i8 range, clamped to {configured}"
+                ),
             ),
         );
     }

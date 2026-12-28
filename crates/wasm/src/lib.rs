@@ -35,7 +35,7 @@
 use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::binding_error::{self, BindingError};
 use chordsketch_chordpro::warning::{Warning, WarningKind};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub mod bindings;
 
