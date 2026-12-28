@@ -38,7 +38,9 @@
 //! function accepts both spellings (e.g., "Bb" resolves to the same entry
 //! as "A#").
 
+use crate::ast::Song;
 use crate::chord_diagram_impl::{DEFAULT_FRETS_SHOWN, DiagramData};
+use crate::warning::{Warning, WarningKind};
 
 // ---------------------------------------------------------------------------
 // Internal data type
@@ -335,22 +337,22 @@ const GUITAR_MAJ7: &[StaticVoicing] = &[
     StaticVoicing {
         name: "A#maj7",
         base_fret: 1,
-        frets: &[-1, 1, 3, 2, 2, 1],
+        frets: &[-1, 1, 3, 2, 3, 1],
     },
     StaticVoicing {
         name: "Bmaj7",
         base_fret: 2,
-        frets: &[-1, 1, 3, 2, 2, 1],
+        frets: &[-1, 1, 3, 2, 3, 1],
     },
     StaticVoicing {
         name: "C#maj7",
         base_fret: 4,
-        frets: &[-1, 1, 3, 2, 2, 1],
+        frets: &[-1, 1, 3, 2, 3, 1],
     },
     StaticVoicing {
         name: "D#maj7",
         base_fret: 6,
-        frets: &[-1, 1, 3, 2, 2, 1],
+        frets: &[-1, 1, 3, 2, 3, 1],
     },
 ];
 
@@ -754,22 +756,79 @@ pub fn lookup_diagram(
     }
 
     // 1. Song-level {define} directives take priority.
-    // Normalize both the lookup key and the define names to their canonical sharp
-    // form so that e.g. a {define: A# …} entry is found when looking up "Bb",
-    // and vice-versa.
-    let canonical_chord_owned = flat_to_sharp(chord_name);
-    let canonical_chord = canonical_chord_owned.as_deref().unwrap_or(chord_name);
-    if let Some((_, raw)) = defines.iter().find(|(n, _)| {
-        let canonical_n_owned = flat_to_sharp(n.as_str());
-        let canonical_n = canonical_n_owned.as_deref().unwrap_or(n.as_str());
-        canonical_n == canonical_chord
-    }) {
-        return crate::chord_diagram_impl::DiagramData::from_raw_infer_frets(
-            chord_name,
-            raw,
-            frets_shown,
-        );
+    match defined_diagram(chord_name, defines, instrument, frets_shown) {
+        Defined::Drawn(data) => return Some(data),
+        Defined::Undrawable => return None,
+        Defined::Absent | Defined::UnknownSource(_) => {}
     }
+    built_in_diagram(chord_name, instrument, frets_shown)
+}
+
+/// What the song's `{define}` list says about a chord.
+enum Defined {
+    Absent,
+    Drawn(DiagramData),
+    Undrawable,
+    UnknownSource(String),
+}
+
+fn defined_diagram(
+    chord_name: &str,
+    defines: &[(String, String)],
+    instrument: &str,
+    frets_shown: usize,
+) -> Defined {
+    // Names are compared in their canonical sharp form so that e.g. a
+    // {define: A# …} entry is found when looking up "Bb", and vice-versa.
+    let find = |name: &str, within: usize| {
+        let canonical = |n: &str| flat_to_sharp(n).unwrap_or_else(|| n.to_string());
+        let wanted = canonical(name);
+        defines[..within]
+            .iter()
+            .position(|(n, _)| canonical(n) == wanted)
+    };
+    let Some(mut at) = find(chord_name, defines.len()) else {
+        return Defined::Absent;
+    };
+    let mut overrides: Vec<&str> = Vec::new();
+    let base = loop {
+        let raw = defines[at].1.as_str();
+        let mut tokens = raw.split_whitespace();
+        if tokens.next() != Some("copy") {
+            break raw.to_string();
+        }
+        let Some(source) = tokens.next() else {
+            return Defined::Undrawable;
+        };
+        overrides.push(raw);
+        if let Some(earlier) = find(source, at) {
+            at = earlier;
+            continue;
+        }
+        overrides.pop();
+        let Some(shape) = built_in_diagram(source, instrument, frets_shown) else {
+            return Defined::UnknownSource(source.to_string());
+        };
+        overrides.push(raw);
+        break shape.to_raw();
+    };
+    let raw = overrides.iter().rev().fold(base, |shape, copy| {
+        let own = copy.split_whitespace().skip(2).collect::<Vec<_>>();
+        crate::ast::merge_properties(&shape, Some(&own.join(" ")))
+    });
+    if !raw
+        .split_whitespace()
+        .any(|t| t.eq_ignore_ascii_case("frets"))
+    {
+        return Defined::Absent;
+    }
+    match DiagramData::from_raw_infer_frets(chord_name, &raw, frets_shown) {
+        Some(data) => Defined::Drawn(data),
+        None => Defined::Undrawable,
+    }
+}
+
+fn built_in_diagram(chord_name: &str, instrument: &str, frets_shown: usize) -> Option<DiagramData> {
     // 2. Built-in curated database.
     let curated = match instrument.to_ascii_lowercase().as_str() {
         "ukulele" | "uke" => ukulele_voicing(chord_name),
@@ -793,6 +852,97 @@ pub fn lookup_diagram(
     //    fretboard from its pitch-class content, so the chord-type palette's
     //    diagram coverage stays at 100% with no per-type data to maintain.
     crate::voicing_synth::synth_fretted_voicing(chord_name, instrument, frets_shown)
+}
+
+/// The diagram a `{define}` or `{chord}` directive shows where it stands.
+#[derive(Debug, Clone)]
+pub enum DefinedDiagram {
+    /// A fret grid.
+    Fretted(DiagramData),
+    /// A keyboard.
+    Keyboard(KeyboardVoicing),
+}
+
+/// The diagram for the `{define}` or `{chord}` directive of `song` whose value
+/// is `value`. `None` when it defines no shape or the shape cannot be drawn.
+///
+/// `instrument` and `frets_shown` are those of [`lookup_diagram`].
+#[must_use]
+pub fn defined_directive_diagram(
+    song: &Song,
+    value: &str,
+    instrument: &str,
+    frets_shown: usize,
+) -> Option<DefinedDiagram> {
+    let definition = song.definition(value);
+    let keys: Vec<u8> = definition
+        .keys
+        .iter()
+        .flatten()
+        .filter_map(|&k| u8::try_from(k).ok().filter(|k| *k <= 127))
+        .collect();
+    if let Some(&root_key) = keys.first() {
+        return Some(DefinedDiagram::Keyboard(KeyboardVoicing {
+            name: definition.name,
+            display_name: definition.display,
+            keys,
+            root_key,
+        }));
+    }
+    let raw = definition.raw?;
+    let keyboard = matches!(instrument, "piano" | "keyboard" | "keys");
+    if keyboard && raw.starts_with("copy ") {
+        let mut voicing = lookup_keyboard_voicing(&definition.name, &song.keyboard_defines())?;
+        voicing.display_name = definition.display;
+        return Some(DefinedDiagram::Keyboard(voicing));
+    }
+    let instrument = if keyboard { "guitar" } else { instrument };
+    let defines = [(definition.name.clone(), raw)];
+    let mut diagram = lookup_diagram(&definition.name, &defines, instrument, frets_shown)?;
+    diagram.display_name = definition.display;
+    Some(DefinedDiagram::Fretted(diagram))
+}
+
+/// The warning to report when `chord_name` gets no diagram, or not the one the
+/// song asked for, because something could not be read. `None` when the
+/// diagram is the one asked for, and for names that are not chords (`N.C.`).
+///
+/// The parameters are those of [`lookup_diagram`]; `instrument` may also be a
+/// keyboard instrument.
+#[must_use]
+pub fn diagram_warning(
+    chord_name: &str,
+    defines: &[(String, String)],
+    keyboard_defines: &[(String, Vec<i32>)],
+    instrument: &str,
+    frets_shown: usize,
+) -> Option<Warning> {
+    let keyboard = matches!(
+        instrument.to_ascii_lowercase().as_str(),
+        "piano" | "keyboard" | "keys"
+    );
+    let message = if keyboard {
+        let unread = lookup_keyboard_voicing(chord_name, keyboard_defines).is_none();
+        (unread && crate::chord::parse_chord(chord_name).is_some())
+            .then(|| format!("no diagram for {chord_name}: the chord name is not fully understood"))
+    } else {
+        match defined_diagram(chord_name, defines, instrument, frets_shown) {
+            Defined::Drawn(_) => None,
+            Defined::Undrawable => Some(format!(
+                "no diagram for {chord_name}: its definition cannot be drawn"
+            )),
+            Defined::UnknownSource(source) => Some(format!(
+                "definition of {chord_name} ignored: unknown chord to copy: {source}"
+            )),
+            Defined::Absent => (built_in_diagram(chord_name, instrument, frets_shown).is_none()
+                && crate::chord::parse_chord(chord_name).is_some()
+                && !crate::chord_reading::is_fully_read(chord_name))
+            .then(|| {
+                format!("no diagram for {chord_name}: the chord name is not fully understood")
+            }),
+        }
+    };
+    message.map(|message| Warning::new(WarningKind::UndrawableDiagram, message))
 }
 
 // ---------------------------------------------------------------------------
@@ -1876,28 +2026,11 @@ mod tests {
         pcs.iter().fold(0u16, |m, &pc| m | (1u16 << (pc % 12)))
     }
 
-    /// Whether a chord has a hand-authored entry in the curated table for an
-    /// instrument (as opposed to being synthesised). Curated data may
-    /// intentionally use rootless / reduced voicings, so the strict musical
-    /// checks below apply only to the synthesiser's output — the new code path
-    /// — while curated entries are required only to exist.
-    fn is_curated(name: &str, instrument: &str) -> bool {
-        match instrument {
-            "ukulele" | "uke" => ukulele_voicing(name).is_some(),
-            "charango" => false,
-            _ => guitar_voicing(name).is_some(),
-        }
-    }
-
-    /// Asserts a fretted diagram exists for `name` on `instrument`. When the
-    /// diagram was synthesised (not curated), additionally asserts it sounds
-    /// only chord tones, contains every essential tone, and sounds the bass.
+    /// Asserts a fretted diagram exists for `name` on `instrument`, sounds only
+    /// chord tones, contains every essential tone, and sounds the bass.
     fn assert_fretted_valid(name: &str, instrument: &str) {
         let data = lookup_diagram(name, &[], instrument, 5)
             .unwrap_or_else(|| panic!("no {instrument} diagram for {name}"));
-        if is_curated(name, instrument) {
-            return;
-        }
         let tones = crate::chord::chord_tones(name).unwrap();
         let target = pc_mask(&tones.pitch_classes);
         let essential = pc_mask(&tones.essential);
@@ -1921,7 +2054,7 @@ mod tests {
             "{name} ({instrument}): bass {} not sounded",
             tones.bass_pc,
         );
-        // A synthesised shape must be fretable by a human hand: at most
+        // Every shape must be fretable by a human hand: at most
         // `MAX_FINGERS` fingers, within a `SPAN`-fret reach. Assert against the
         // synthesiser's own constants so this sister test cannot drift from the
         // bound the synthesiser actually enforces.
@@ -1939,6 +2072,63 @@ mod tests {
             data.frets,
             data.base_fret,
         );
+    }
+
+    const CURATED_OMISSIONS: &[(&str, &str, &str)] =
+        &[("guitar", "C7", "fifth"), ("ukulele", "F7", "fifth")];
+
+    #[test]
+    fn a_curated_shape_sounds_its_chord_tones() {
+        let tables: &[(&str, &[&[StaticVoicing]])] = &[
+            (
+                "guitar",
+                &[
+                    GUITAR_MAJOR,
+                    GUITAR_MINOR,
+                    GUITAR_DOM7,
+                    GUITAR_MAJ7,
+                    GUITAR_MIN7,
+                ],
+            ),
+            ("ukulele", &[UKULELE_MAJOR, UKULELE_MINOR, UKULELE_DOM7]),
+        ];
+        let mut wrong = Vec::new();
+        for &(instrument, families) in tables {
+            for v in families.iter().copied().flatten() {
+                let tones = crate::chord::chord_tones(v.name).unwrap();
+                let data = v.to_diagram(v.name);
+                let sounded = pc_mask(&crate::voicing_synth::sounded_pitch_classes(
+                    &data, instrument,
+                ));
+                let omitted = CURATED_OMISSIONS
+                    .iter()
+                    .filter(|(i, n, _)| *i == instrument && *n == v.name)
+                    .map(|(_, _, degree)| match *degree {
+                        "fifth" => 1u16 << ((tones.root_pc + 7) % 12),
+                        other => panic!("unknown degree {other}"),
+                    })
+                    .fold(0, |mask, bit| mask | bit);
+                let expected = pc_mask(&tones.pitch_classes) & !omitted;
+                if sounded != expected {
+                    wrong.push(format!(
+                        "{instrument} {} {:?}: sounds {sounded:012b}, chord is {expected:012b}",
+                        v.name, v.frets
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_curated_keyboard_voicing_sounds_its_chord_tones() {
+        let families = [PIANO_MAJOR, PIANO_MINOR, PIANO_DOM7, PIANO_MAJ7, PIANO_MIN7];
+        for v in families.iter().copied().flatten() {
+            let tones = crate::chord::chord_tones(v.name).unwrap();
+            let pcs: Vec<u8> = v.keys.iter().map(|k| k % 12).collect();
+            assert_eq!(pc_mask(&pcs), pc_mask(&tones.pitch_classes), "{}", v.name);
+            assert_eq!(v.root_key % 12, tones.root_pc, "{}", v.name);
+        }
     }
 
     #[test]
@@ -2084,20 +2274,6 @@ mod tests {
                     );
                     assert!(!got.is_empty(), "{name} ({instrument}): sounded nothing");
 
-                    // The chord-tone purity check applies only to *synthesised*
-                    // voicings — the synthesiser guarantees it sounds only chord
-                    // tones. A curated table may include a stray non-chord open
-                    // string; faithfully auditioning the drawn shape means we
-                    // sound it, so those are exempt, mirroring the coverage
-                    // test's "curated → required only to exist" rule.
-                    let curated = match instrument {
-                        "ukulele" => ukulele_voicing(&name).is_some(),
-                        "charango" => false,
-                        _ => guitar_voicing(&name).is_some(),
-                    };
-                    if curated {
-                        continue;
-                    }
                     for p in got {
                         let pc = u16::from(p % 12);
                         assert!(

@@ -24,7 +24,7 @@ fn fixture(name: &str) -> String {
 #[test]
 fn simple_import_chords() {
     let xml = fixture("simple.xml");
-    let song = from_musicxml(&xml).expect("simple.xml should parse");
+    let song = from_musicxml(&xml).expect("simple.xml should parse").output;
 
     let lyrics: Vec<&Line> = song
         .lines
@@ -77,7 +77,9 @@ fn simple_import_chords() {
 #[test]
 fn metadata_import() {
     let xml = fixture("metadata.xml");
-    let song = from_musicxml(&xml).expect("metadata.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("metadata.xml should parse")
+        .output;
 
     assert_eq!(song.metadata.title.as_deref(), Some("Amazing Grace"));
     assert!(
@@ -96,7 +98,9 @@ fn metadata_import() {
 #[test]
 fn metadata_import_lyrics_content() {
     let xml = fixture("metadata.xml");
-    let song = from_musicxml(&xml).expect("metadata.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("metadata.xml should parse")
+        .output;
 
     // Should have lyric content including the word "grace"
     let all_text: String = song
@@ -129,7 +133,9 @@ fn metadata_import_lyrics_content() {
 #[test]
 fn sections_import_structure() {
     let xml = fixture("sections.xml");
-    let song = from_musicxml(&xml).expect("sections.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("sections.xml should parse")
+        .output;
 
     assert_eq!(song.metadata.title.as_deref(), Some("Section Demo"));
 
@@ -154,7 +160,9 @@ fn sections_import_structure() {
 #[test]
 fn sections_import_chorus_label() {
     let xml = fixture("sections.xml");
-    let song = from_musicxml(&xml).expect("sections.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("sections.xml should parse")
+        .output;
 
     // The Chorus rehearsal mark should produce a start_of_chorus directive
     let has_chorus = song.lines.iter().any(|l| {
@@ -201,10 +209,12 @@ fn round_trip_preserves_title() {
     song.lines.push(Line::Lyrics(ll));
 
     // Export to MusicXML
-    let xml = to_musicxml(&song);
+    let xml = to_musicxml(&song).output;
 
     // Import back
-    let reimported = from_musicxml(&xml).expect("round-trip should succeed");
+    let reimported = from_musicxml(&xml)
+        .expect("round-trip should succeed")
+        .output;
 
     // Title preserved
     assert_eq!(
@@ -278,8 +288,10 @@ fn round_trip_preserves_lyrics() {
     ];
     song.lines.push(Line::Lyrics(ll));
 
-    let xml = to_musicxml(&song);
-    let reimported = from_musicxml(&xml).expect("lyrics round-trip should succeed");
+    let xml = to_musicxml(&song).output;
+    let reimported = from_musicxml(&xml)
+        .expect("lyrics round-trip should succeed")
+        .output;
 
     let all_text: String = reimported
         .lines
@@ -320,7 +332,9 @@ fn round_trip_preserves_lyrics() {
 #[test]
 fn sections_have_end_directives() {
     let xml = fixture("sections.xml");
-    let song = from_musicxml(&xml).expect("sections.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("sections.xml should parse")
+        .output;
 
     use chordsketch_chordpro::ast::DirectiveKind;
 
@@ -351,7 +365,9 @@ fn sections_have_end_directives() {
 #[test]
 fn section_end_follows_content() {
     let xml = fixture("sections.xml");
-    let song = from_musicxml(&xml).expect("sections.xml should parse");
+    let song = from_musicxml(&xml)
+        .expect("sections.xml should parse")
+        .output;
 
     use chordsketch_chordpro::ast::DirectiveKind;
 
@@ -440,8 +456,10 @@ fn round_trip_section_labels_preserved_and_ordered() {
         .push(Line::Directive(Directive::name_only("end_of_chorus")));
 
     // Export → import round-trip
-    let xml = to_musicxml(&song);
-    let reimported = from_musicxml(&xml).expect("section round-trip should succeed");
+    let xml = to_musicxml(&song).output;
+    let reimported = from_musicxml(&xml)
+        .expect("section round-trip should succeed")
+        .output;
 
     // Both section starts must be present after the round-trip.
     let verse_start_pos = reimported
@@ -482,13 +500,17 @@ fn musicxml_with_key(fifths: i32, mode: &str) -> String {
 
 #[test]
 fn when_a_score_has_no_accidentals_and_minor_mode_the_key_is_a_minor() {
-    let song = from_musicxml(&musicxml_with_key(0, "minor")).expect("import");
+    let song = from_musicxml(&musicxml_with_key(0, "minor"))
+        .expect("import")
+        .output;
     assert_eq!(song.metadata.key.as_deref(), Some("Am"));
 }
 
 #[test]
 fn when_a_score_has_three_flats_and_minor_mode_the_key_is_c_minor() {
-    let song = from_musicxml(&musicxml_with_key(-3, "minor")).expect("import");
+    let song = from_musicxml(&musicxml_with_key(-3, "minor"))
+        .expect("import")
+        .output;
     assert_eq!(song.metadata.key.as_deref(), Some("Cm"));
 }
 
@@ -514,7 +536,7 @@ fn when_a_minor_key_is_exported_the_fifths_is_the_signature_count() {
     for (key, fifths) in expected {
         let mut song = chordsketch_chordpro::ast::Song::new();
         song.metadata.key = Some(key.to_string());
-        let xml = to_musicxml(&song);
+        let xml = to_musicxml(&song).output;
         assert!(
             xml.contains(&format!("<fifths>{fifths}</fifths>")),
             "{key} should export fifths {fifths}"
@@ -531,7 +553,9 @@ fn when_any_minor_key_is_exported_and_imported_the_key_is_preserved() {
     ] {
         let mut song = chordsketch_chordpro::ast::Song::new();
         song.metadata.key = Some(key.to_string());
-        let reimported = from_musicxml(&to_musicxml(&song)).expect("round-trip");
+        let reimported = from_musicxml(&to_musicxml(&song).output)
+            .expect("round-trip")
+            .output;
         assert_eq!(reimported.metadata.key.as_deref(), Some(key), "{key}");
     }
 }

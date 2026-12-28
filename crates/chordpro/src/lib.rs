@@ -20,6 +20,7 @@ pub mod binding_error;
 mod chord;
 #[path = "chord_diagram.rs"]
 mod chord_diagram_impl;
+mod chord_reading;
 pub mod config;
 pub mod diagram_instrument;
 pub mod directive_catalog;
@@ -87,8 +88,8 @@ pub use parser::{
 pub use render_result::RenderResult;
 pub use token::{Position, Span};
 pub use voicings::{
-    charango_voicing, diagram_pitches, guitar_voicing, keyboard_voicing, lookup_diagram,
-    lookup_keyboard_voicing, ukulele_voicing,
+    DefinedDiagram, charango_voicing, defined_directive_diagram, diagram_pitches, diagram_warning,
+    guitar_voicing, keyboard_voicing, lookup_diagram, lookup_keyboard_voicing, ukulele_voicing,
 };
 
 /// Helpers shared by the ChordSketch crates. **Not public API**: anything
@@ -102,7 +103,7 @@ pub mod internal {
         pub use crate::chord_diagram_impl::{
             DEFAULT_FRETS_SHOWN, DiagramTitle, DiagramsMode, DiagramsModeKind, MAX_BASE_FRET,
             MAX_FRETS_SHOWN, MAX_RESOLVER_INPUT_LEN, MAX_STRINGS, MIN_FRETS_SHOWN, MIN_STRINGS,
-            OrientationKind, decompose_diagram_title, default_diagrams_instrument,
+            OrientationKind, decompose_diagram_title, default_diagrams_instrument, finger_label,
             normalise_keyboard_keys, resolve_diagrams_instrument, resolve_diagrams_mode,
             resolve_orientation, try_parse_diagrams_mode, try_parse_orientation_value,
         };
@@ -123,10 +124,13 @@ pub mod internal {
     pub mod image_path {
         pub use crate::image_path::*;
     }
+    pub mod parser {
+        pub use crate::parser::Parser;
+    }
     pub mod render_result {
         pub use crate::render_result::{
-            MAX_WARNINGS, push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
-            validate_multiple_capo, validate_strict_key,
+            MAX_WARNINGS, push_warning, render_lenient, validate_ambiguous_chords, validate_capo,
+            validate_keys, validate_multiple_capo, validate_strict_key,
         };
     }
     pub mod rrjson {

@@ -42,8 +42,9 @@ pub struct Lexer {
     ///
     /// [`Token::utf16_col`]: crate::token::Token::utf16_col
     utf16_column: usize,
-    /// Whether the lexer is currently inside a directive (`{` … `}`).
-    in_directive: bool,
+    /// Number of `{` still open on the current line; colons are tokens while
+    /// it is above zero.
+    directive_depth: usize,
 }
 
 const BYTE_ORDER_MARK: char = '\u{feff}';
@@ -62,7 +63,7 @@ impl Lexer {
             line: 1,
             column: 1,
             utf16_column: 1,
-            in_directive: false,
+            directive_depth: 0,
         }
     }
 
@@ -113,6 +114,7 @@ impl Lexer {
         if let Some(&(_, ch)) = self.chars.get(self.pos) {
             self.pos += 1;
             if ch == '\n' {
+                self.directive_depth = 0;
                 self.line += 1;
                 self.column = 1;
                 self.utf16_column = 1;
@@ -137,7 +139,7 @@ impl Lexer {
             '}' => self.lex_single(TokenKind::DirectiveClose, false),
             '[' => self.lex_single(TokenKind::ChordOpen, false),
             ']' => self.lex_single(TokenKind::ChordClose, false),
-            ':' if self.in_directive => self.lex_single(TokenKind::Colon, false),
+            ':' if self.directive_depth > 0 => self.lex_single(TokenKind::Colon, false),
             _ => self.lex_text(),
         }
     }
@@ -152,10 +154,10 @@ impl Lexer {
         let end = Position::new(self.line, self.column);
 
         if enter_directive {
-            self.in_directive = true;
+            self.directive_depth += 1;
         }
         if kind == TokenKind::DirectiveClose {
-            self.in_directive = false;
+            self.directive_depth = self.directive_depth.saturating_sub(1);
         }
 
         Some(Token::with_utf16_col(
@@ -230,7 +232,7 @@ impl Lexer {
                 '\\' => {
                     // Look ahead to see if the next char is a special character.
                     if let Some(&(_, next_ch)) = self.chars.get(self.pos + 1) {
-                        if is_special(next_ch, self.in_directive) {
+                        if is_special(next_ch, self.directive_depth > 0) {
                             // Skip the backslash, include the escaped character.
                             self.advance(); // skip '\'
                             self.advance(); // consume the special char
@@ -247,7 +249,7 @@ impl Lexer {
                     }
                 }
                 '{' | '}' | '[' | ']' => break,
-                ':' if self.in_directive => break,
+                ':' if self.directive_depth > 0 => break,
                 _ => {
                     self.advance();
                     buf.push(ch);

@@ -94,7 +94,7 @@ proptest! {
     #[test]
     fn hash_comment_lines_do_not_change_the_song(
         body in prop::collection::vec("[A-Za-z]{1,10}", 1..6),
-        comment in "#[ -~]{0,20}",
+        comment in r"#([ -~]{0,19}[ -\[\]-~])?",
         at in 0usize..7,
     ) {
         let plain = body.join("\n");
@@ -104,7 +104,7 @@ proptest! {
         let after = parse_lenient(&with.join("\n"));
         prop_assert_eq!(before.errors.len(), after.errors.len());
         let strip = |s: &Song| s.lines.iter()
-            .filter(|l| !matches!(l, chordsketch_chordpro::ast::Line::Comment(..)))
+            .filter(|l| !matches!(l, chordsketch_chordpro::ast::Line::SourceComment(_)))
             .count();
         prop_assert_eq!(strip(&before.song), strip(&after.song));
     }

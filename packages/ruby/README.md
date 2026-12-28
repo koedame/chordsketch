@@ -167,8 +167,11 @@ end
 | `Chordsketch::ChordSketchError::UnknownInstrument` | A diagram function was given an unsupported instrument |
 | `Chordsketch::ChordSketchError::ConversionFailed` | An iReal Pro function could not convert, parse, or render its input |
 
-Parse errors in the ChordPro input are **not** raised — the renderer is lenient
-and produces a best-effort result. Call `validate` to surface diagnostics.
+Parse errors in the ChordPro input are **not** raised — the renderer is
+lenient and leaves a line it cannot read out of the output. The
+`…_with_warnings` render functions return each such line as a `parse-error`
+warning with its line and column; the other render functions write it to
+stderr. Call `validate()` to get the errors without rendering.
 
 ## Links
 

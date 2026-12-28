@@ -13,9 +13,9 @@ use chordsketch_chordpro::internal::grid::display_grid_row;
 use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
-    transpose_walk,
+    transpose_walk, unclosed_sections,
 };
-use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::internal::typography::{self, tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
@@ -144,11 +144,13 @@ fn render_song_impl(
     validate_strict_key(&song.metadata, _config, warnings);
     render_metadata(&song.metadata, &mut output);
 
-    for line in &song.lines {
+    let ignored = unclosed_sections(song, warnings);
+
+    for (index, line) in song.lines.iter().enumerate() {
         // #1971: inside a notation block, discard every line until
         // the matching EndOf directive. Mirrors the PDF renderer's
         // skip-until-end window introduced in #1825/#1968.
-        if notation_skip.consume(line) {
+        if ignored.contains(&index) || notation_skip.consume(line) {
             continue;
         }
         match line {
@@ -279,6 +281,7 @@ fn render_song_impl(
                 chorus.record(line);
                 render_comment(*style, text, &mut output);
             }
+            Line::SourceComment(_) => {}
             Line::Empty => {
                 chorus.record(line);
                 output.push(String::new());
@@ -289,17 +292,33 @@ fn render_song_impl(
     // Auto-inject ASCII diagram block when {diagrams} (or {diagrams: guitar/ukulele/charango/piano}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
+        let frets_shown = _config.get_path("diagrams.frets").as_f64().map_or(
+            chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
+            |n| (n as usize).max(1),
+        );
+        let fretted_defines = walked.song.fretted_defines();
+        let keyboard_defines = walked.song.keyboard_defines();
+        for name in walked.used_chord_names() {
+            if let Some(warning) = chordsketch_chordpro::diagram_warning(
+                &name,
+                &fretted_defines,
+                &keyboard_defines,
+                instrument,
+                frets_shown,
+            ) {
+                push_warning(warnings, warning);
+            }
+        }
         if instrument == "piano" {
             // Plain-text rendering of keyboard diagrams is not supported; emit a note
             // listing the chord names so the reader knows which chords are in use.
-            let kbd_defines = walked.song.keyboard_defines();
             let displays = walked.song.define_displays();
             let voicings: Vec<_> = walked
                 .used_chord_names()
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
-                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)?;
+                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &keyboard_defines)?;
                     if let Some(display) = displays.get(&name) {
                         voicing.display_name = Some(display.clone());
                     }
@@ -327,11 +346,6 @@ fn render_song_impl(
                 }
             }
         } else {
-            let frets_shown = _config.get_path("diagrams.frets").as_f64().map_or(
-                chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
-                |n| (n as usize).max(1),
-            );
-            let defines = walked.song.fretted_defines();
             let displays = walked.song.define_displays();
             let diagrams: Vec<_> = walked
                 .used_chord_names()
@@ -339,7 +353,7 @@ fn render_song_impl(
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
                         &name,
-                        &defines,
+                        &fretted_defines,
                         instrument,
                         frets_shown,
                     )?;
@@ -491,25 +505,11 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
 // Lyrics rendering (chord-over-lyrics alignment)
 // ---------------------------------------------------------------------------
 
-const TAB_STOP: usize = 8;
-
 fn expand_tabs(text: &str, start_col: usize) -> String {
-    if !text.contains('\t') {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + TAB_STOP);
-    let mut col = start_col;
-    for ch in text.chars() {
-        if ch == '\t' {
-            let next = (col / TAB_STOP + 1) * TAB_STOP;
-            out.extend(std::iter::repeat_n(' ', next - col));
-            col = next;
-        } else {
-            out.push(ch);
-            col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        }
-    }
-    out
+    typography::expand_tabs(text, start_col, |c| {
+        unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
+    })
+    .0
 }
 
 /// Render a lyrics line with chords aligned above the lyrics.
@@ -1937,20 +1937,24 @@ mod delegate_tests {
     }
 
     #[test]
-    fn test_text_unterminated_notation_block_renders_without_panic() {
-        let input = "[C]Before\n{start_of_abc}\nX:1\nK:C\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result.warnings.iter().any(|w| w.message.contains("ABC")),
-            "unterminated ABC block should still emit the warning; got {:?}",
-            result.warnings,
-        );
-        assert!(result.output.contains("Before"));
-        assert!(result.output.contains("[ABC block omitted"));
-        // Body must not leak even though no EndOf was seen.
-        assert!(!result.output.contains("X:1"));
-        assert!(!result.output.contains("K:C"));
+    fn test_text_unterminated_block_keeps_the_rest_of_the_song_and_is_reported() {
+        for name in ["abc", "ly", "svg", "musicxml", "textblock", "tab", "grid"] {
+            let input = format!("[C]Before\n{{start_of_{name}}}\nX:1\n[D]after");
+            let song = chordsketch_chordpro::parse(&input).unwrap();
+            let result = render_song_with_warnings(&song, 0, &Config::defaults());
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|w| w.kind.as_str() == "unclosed-section"
+                        && w.position.map(|p| p.line) == Some(2)),
+                "{name}: {:?}",
+                result.warnings,
+            );
+            for kept in ["Before", "X:1", "after"] {
+                assert!(result.output.contains(kept), "{name}: {}", result.output);
+            }
+        }
     }
 
     #[test]

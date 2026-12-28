@@ -45,6 +45,7 @@ use chordsketch_chordpro::internal::formatting::{
 };
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, SongTranspose, Transposition, replay_chorus_body, transpose_walk,
+    unclosed_sections,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
@@ -351,7 +352,12 @@ fn render_song_body_into(
     let mut saved_fmt_state: Option<FormattingState> = None;
     let mut section = BodySection::default();
 
-    for line in &song.lines {
+    let ignored = unclosed_sections(song, warnings);
+
+    for (index, line) in song.lines.iter().enumerate() {
+        if ignored.contains(&index) {
+            continue;
+        }
         match line {
             Line::Lyrics(lyrics_line) => {
                 if let Some(ref mut buf) = svg_buf {
@@ -581,6 +587,10 @@ fn render_song_body_into(
                                     show_diagrams,
                                     diagram_frets,
                                     diagram_orientation,
+                                    song,
+                                    instrument: auto_diagrams_instrument
+                                        .as_deref()
+                                        .unwrap_or(&default_instrument),
                                 },
                                 html,
                             );
@@ -632,14 +642,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfAbc if abc_buf.is_some() => {
@@ -662,14 +665,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfLy if ly_buf.is_some() => {
@@ -692,14 +688,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfMusicxml if musicxml_buf.is_some() => {
@@ -754,26 +743,22 @@ fn render_song_body_into(
                     }
                     _ => {
                         chorus.record(line);
-                        // Track {define} chords that are rendered inline so the
-                        // auto-inject grid can skip them (dedup for #1211/#1245/#1246).
-                        if directive.kind == DirectiveKind::Define
-                            && show_diagrams
-                            && let Some(ref val) = directive.value
-                        {
-                            let name =
-                                chordsketch_chordpro::ast::ChordDefinition::parse_value(val).name;
-                            if !name.is_empty() {
+                        if directive.kind == DirectiveKind::Define && show_diagrams {
+                            let instrument = auto_diagrams_instrument
+                                .as_deref()
+                                .unwrap_or(&default_instrument);
+                            if let Some(name) = render_defined_diagram(
+                                song,
+                                directive,
+                                instrument,
+                                diagram_frets,
+                                diagram_orientation,
+                                html,
+                            ) {
                                 inline_defined.insert(canonical_chord_name(&name));
                             }
                         }
-                        render_directive_inner(
-                            directive,
-                            show_diagrams,
-                            diagram_frets,
-                            diagram_orientation,
-                            &fmt_state,
-                            html,
-                        );
+                        render_directive_inner(directive, &fmt_state, html);
                     }
                 }
             }
@@ -781,6 +766,7 @@ fn render_song_body_into(
                 chorus.record(line);
                 render_comment(*style, text, &fmt_state.body(section).to_css(), html);
             }
+            Line::SourceComment(_) => {}
             Line::Empty => {
                 chorus.record(line);
                 html.push_str("<div class=\"empty-line\" aria-hidden=\"true\"></div>\n");
@@ -796,6 +782,8 @@ fn render_song_body_into(
     // Auto-inject diagram grid when {diagrams} (or {diagrams: guitar/ukulele/charango/piano/on}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
+        let fretted_defines = walked.song.fretted_defines();
+        let keyboard_defines = walked.song.keyboard_defines();
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
@@ -804,16 +792,26 @@ fn render_song_body_into(
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
+        for name in &chord_names {
+            if let Some(warning) = chordsketch_chordpro::diagram_warning(
+                name,
+                &fretted_defines,
+                &keyboard_defines,
+                instrument,
+                diagram_frets,
+            ) {
+                push_warning(warnings, warning);
+            }
+        }
 
         if instrument == "piano" {
             // Keyboard instrument: use the piano voicing database.
-            let kbd_defines = walked.song.keyboard_defines();
             let displays = walked.song.define_displays();
             let voicings: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
-                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)?;
+                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &keyboard_defines)?;
                     if let Some(display) = displays.get(&name) {
                         voicing.display_name = Some(display.clone());
                     }
@@ -836,14 +834,13 @@ fn render_song_body_into(
             }
         } else {
             // Fretted instruments (guitar, ukulele, etc.).
-            let defines = walked.song.fretted_defines();
             let displays = walked.song.define_displays();
             let diagrams: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
                         &name,
-                        &defines,
+                        &fretted_defines,
                         instrument,
                         diagram_frets,
                     )?;
@@ -1623,9 +1620,6 @@ fn sanitize_css_class(s: &str) -> String {
 /// `render_song` for chorus-recall state tracking.
 fn render_directive_inner(
     directive: &chordsketch_chordpro::ast::Directive,
-    show_diagrams: bool,
-    diagram_frets: usize,
-    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
     fmt_state: &FormattingState,
     html: &mut String,
 ) {
@@ -1651,60 +1645,43 @@ fn render_directive_inner(
         DirectiveKind::Image(attrs) => {
             render_image(attrs, html);
         }
-        DirectiveKind::Define if show_diagrams => {
-            if let Some(ref value) = directive.value {
-                let def = chordsketch_chordpro::ast::ChordDefinition::parse_value(value);
-                // Keyboard defines: render a piano keyboard SVG.
-                if let Some(ref keys_raw) = def.keys {
-                    let keys_u8: Vec<u8> = keys_raw
-                        .iter()
-                        .filter_map(|&k| {
-                            if (0i32..=127).contains(&k) {
-                                Some(k as u8)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    if !keys_u8.is_empty() {
-                        let root = keys_u8[0];
-                        let voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing {
-                            name: def.name.clone(),
-                            display_name: def.display.clone(),
-                            keys: keys_u8,
-                            root_key: root,
-                        };
-                        html.push_str("<figure class=\"chord-diagram-container\">");
-                        html.push_str(&chordsketch_chordpro::chord_diagram::render_keyboard_svg(
-                            &voicing,
-                        ));
-                        html.push_str("</figure>\n");
-                    }
-                } else if let Some(ref raw) = def.raw {
-                    // Fretted defines: render the standard fret-grid SVG.
-                    if let Some(mut diagram) =
-                        chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer_frets(
-                            &def.name,
-                            raw,
-                            diagram_frets,
-                        )
-                    {
-                        diagram.display_name = def.display.clone();
-                        html.push_str("<figure class=\"chord-diagram-container\">");
-                        html.push_str(
-                            &chordsketch_chordpro::chord_diagram::render_svg_with_orientation(
-                                &diagram,
-                                diagram_orientation,
-                            ),
-                        );
-                        html.push_str("</figure>\n");
-                    }
-                }
-            }
-        }
-        DirectiveKind::Define => {}
         _ => {}
     }
+}
+
+/// Draws the diagram a `{define}` shows where it stands, returning the name of
+/// the chord it drew.
+fn render_defined_diagram(
+    song: &Song,
+    directive: &chordsketch_chordpro::ast::Directive,
+    instrument: &str,
+    diagram_frets: usize,
+    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    html: &mut String,
+) -> Option<String> {
+    let value = directive.value.as_deref()?;
+    let (name, svg) = match chordsketch_chordpro::defined_directive_diagram(
+        song,
+        value,
+        instrument,
+        diagram_frets,
+    )? {
+        chordsketch_chordpro::DefinedDiagram::Fretted(diagram) => (
+            diagram.name.clone(),
+            chordsketch_chordpro::chord_diagram::render_svg_with_orientation(
+                &diagram,
+                diagram_orientation,
+            ),
+        ),
+        chordsketch_chordpro::DefinedDiagram::Keyboard(voicing) => (
+            voicing.name.clone(),
+            chordsketch_chordpro::chord_diagram::render_keyboard_svg(&voicing),
+        ),
+    };
+    html.push_str("<figure class=\"chord-diagram-container\">");
+    html.push_str(&svg);
+    html.push_str("</figure>\n");
+    Some(name)
 }
 
 /// Render ABC notation content using abc2svg, falling back to preformatted text.
@@ -2394,6 +2371,8 @@ struct ChorusRecallCtx<'a> {
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    song: &'a Song,
+    instrument: &'a str,
 }
 
 fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html: &mut String) {
@@ -2427,6 +2406,8 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html:
             show_diagrams,
             diagram_frets,
             diagram_orientation,
+            song: ctx.song,
+            instrument: ctx.instrument,
             html,
         },
     );
@@ -2441,6 +2422,8 @@ struct HtmlReplay<'a> {
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    song: &'a Song,
+    instrument: &'a str,
     html: &'a mut String,
 }
 
@@ -2472,15 +2455,17 @@ impl ChorusReplay for HtmlReplay<'_> {
         self.section.apply(&directive.kind);
         if directive.kind.is_font_size_color() {
             self.fmt_state.apply(&directive.kind, &directive.value);
-        } else {
-            render_directive_inner(
+        } else if directive.kind == DirectiveKind::Define && self.show_diagrams {
+            render_defined_diagram(
+                self.song,
                 directive,
-                self.show_diagrams,
+                self.instrument,
                 self.diagram_frets,
                 self.diagram_orientation,
-                &self.fmt_state,
                 self.html,
             );
+        } else {
+            render_directive_inner(directive, &self.fmt_state, self.html);
         }
     }
 }
@@ -4986,6 +4971,25 @@ Verse text\n\
 #[cfg(test)]
 mod delegate_tests {
     use super::*;
+
+    #[test]
+    fn test_unterminated_block_keeps_the_rest_of_the_song_and_is_reported() {
+        for name in ["abc", "ly", "svg", "musicxml", "textblock", "tab", "grid"] {
+            let input = format!("{{start_of_{name}}}\nX:1\n[D]after");
+            let song = chordsketch_chordpro::parse(&input).unwrap();
+            let result = render_song_with_warnings(&song, 0, &Config::defaults());
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|w| w.kind.as_str() == "unclosed-section"
+                        && w.position.map(|p| p.line) == Some(1)),
+                "{name}: {:?}",
+                result.warnings,
+            );
+            assert!(result.output.contains("after"), "{name}: {}", result.output);
+        }
+    }
 
     #[test]
     fn test_render_abc_section() {

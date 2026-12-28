@@ -25,8 +25,7 @@ Song {
         custom: [],
     },
     lines: [
-        Comment(
-            Normal,
+        SourceComment(
             "This is a comment",
         ),
         Directive(
@@ -45,8 +44,7 @@ Song {
                 ),
             },
         ),
-        Comment(
-            Normal,
+        SourceComment(
             "Another comment",
         ),
         Lyrics(

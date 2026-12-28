@@ -164,17 +164,25 @@ impl PlainTextImporter {
     /// - Does not contain sentence-ending punctuation (`.`, `?`, `!`), which
     ///   is a strong indicator that the line is lyrics.
     fn is_chord_line(&self, line: &str) -> bool {
-        // Sentence-ending punctuation strongly indicates lyrics.
-        if line.contains('.') || line.contains('?') || line.contains('!') {
-            return false;
+        let mut chord_count = 0_usize;
+        let mut other_count = 0_usize;
+        for (_, token) in tokenize(line) {
+            match classify_token(token) {
+                Token::Chord => chord_count += 1,
+                Token::Marker => {}
+                // Sentence-ending punctuation strongly indicates lyrics.
+                Token::Word
+                    if token.contains(['.', '?', '!']) && !matches!(token, "D.C." | "D.S.") =>
+                {
+                    return false;
+                }
+                Token::Word => other_count += 1,
+            }
         }
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        if tokens.is_empty() {
-            return false;
-        }
-        let chord_count = tokens.iter().filter(|t| is_chord_token(t)).count();
-        chord_count >= self.min_chord_tokens
-            && chord_count as f64 / tokens.len() as f64 >= self.chord_threshold
+        let total = chord_count + other_count;
+        total > 0
+            && chord_count >= self.min_chord_tokens
+            && chord_count as f64 / total as f64 >= self.chord_threshold
     }
 
     /// Detects the input format using heuristics.
@@ -412,8 +420,8 @@ enum LineKind<'a> {
     /// A section header like `[Verse]` or `CHORUS:`.
     /// Contains the inner label text.
     SectionHeader(String),
-    /// A chord line. Contains `(byte_offset, chord_name)` pairs, sorted by
-    /// byte offset.
+    /// A chord line. Contains `(column, chord_name)` pairs in display columns,
+    /// sorted by column. Words that are not chords are kept as annotations.
     ChordLine(Vec<(usize, String)>),
     /// A lyric (or unrecognised) line.
     Lyric(&'a str),
@@ -436,64 +444,99 @@ where
     LineKind::Lyric(line)
 }
 
+/// What a whitespace-separated token of a chord line is.
+enum Token {
+    /// A chord name, or `N.C.`.
+    Chord,
+    /// A bar line, repeat sign or repeat count, which says nothing about
+    /// whether the line is a chord line.
+    Marker,
+    Word,
+}
+
+fn classify_token(token: &str) -> Token {
+    let is_count = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let unwrapped = token
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .unwrap_or(token);
+    let is_repeat_count = unwrapped
+        .strip_prefix(['x', '\u{d7}'])
+        .or_else(|| unwrapped.strip_suffix(['x', '\u{d7}']))
+        .is_some_and(is_count);
+    if is_repeat_count || token.chars().all(|c| "|:%/-.".contains(c)) {
+        Token::Marker
+    } else if matches!(token, "N.C." | "N.C") || is_chord_token(token) {
+        Token::Chord
+    } else {
+        Token::Word
+    }
+}
+
 /// Returns `true` if `token` is a well-formed chord name.
 ///
-/// This is a stricter check than [`parse_chord`]: it rejects tokens whose
-/// extension part contains unexpected alphabetic characters (e.g., `"Chorus"`
-/// would be parsed as `C + "horus"` by `parse_chord`, but is rejected here).
+/// This is a stricter check than [`parse_chord`](crate::chord::parse_chord):
+/// text above lyrics is often ordinary words, so only the spellings below are
+/// taken for chords (`Go` and `Do` are not).
 ///
 /// Accepted patterns:
-/// - Root `A–G` with optional `#` / `b`
-/// - Zero or more quality+extension atoms: a quality keyword (`m`, `maj`,
-///   `min`, `dim`, `aug`, `sus`, `add`, `+`, `°`) optionally followed by a
-///   numeric extension (e.g. `m7add11`, `maj7sus4`, `7b5`)
-/// - Optional bass note: `/A–G[#b]`
+/// - Root `A–G` with optional `#` / `b` / `♯` / `♭`
+/// - Zero or more quality+extension atoms: a quality keyword (`m`, `M`, `maj`,
+///   `min`, `mi`, `dim`, `aug`, `sus`, `add`, `alt`, `omit`, `no`, `+`, `-`,
+///   `°`, `^`, `△`, `Δ`, `ø`) optionally followed by a numeric extension
+///   (e.g. `m7add11`, `maj7sus4`, `7b5`), with balanced parentheses
+/// - Optional bass note: `/A–G[#b]` or `onA–G[#b]`
 fn is_chord_token(token: &str) -> bool {
     // Reject obviously non-chord tokens.  16 characters covers multi-component
     // jazz chords like Dbmaj7#11sus4b9 (15 chars) while still catching long words.
-    if token.is_empty() || token.len() > 16 {
+    if token.is_empty() || token.chars().count() > 16 {
         return false;
     }
-    let bytes = token.as_bytes();
+    let token = token.replace('\u{266F}', "#").replace('\u{266D}', "b");
+    let token = token
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .unwrap_or(&token);
+
+    let mut depth = 0_i32;
+    for c in token.chars() {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        if depth < 0 {
+            return false;
+        }
+    }
+    if depth != 0 {
+        return false;
+    }
+    let token = token.replace(['(', ')', ','], "");
 
     // Root note: must be A–G (uppercase).
-    if !matches!(bytes[0], b'A'..=b'G') {
+    if !token.starts_with(|c| matches!(c, 'A'..='G')) {
         return false;
     }
 
-    // Split off optional bass note (/X[#b]).
-    let (body, bass) = match crate::chord::find_bass_slash(token) {
-        Some(i) => (&token[..i], Some(&token[i + 1..])),
-        None => (token, None),
+    let (body, bass) = match crate::chord::find_bass_slash(&token) {
+        Some(i) => {
+            let bass = &token[i + 1..];
+            (&token[..i], Some(bass.strip_prefix("on").unwrap_or(bass)))
+        }
+        None => match token.split_once("on") {
+            Some((body, bass)) => (body, Some(bass)),
+            None => (token.as_str(), None),
+        },
     };
 
     // Validate bass note.
     if let Some(bass) = bass {
-        if bass.is_empty() {
-            return false;
-        }
-        let b = bass.as_bytes();
-        if !matches!(b[0], b'A'..=b'G') {
-            return false;
-        }
-        if b.len() > 1 && b[1] != b'#' && b[1] != b'b' {
-            return false;
-        }
-        if b.len() > 2 {
+        let mut chars = bass.chars();
+        if !matches!(chars.next(), Some('A'..='G')) || !matches!(chars.as_str(), "" | "#" | "b") {
             return false;
         }
     }
 
     // Validate body: root [accidental] [quality] [extension]
-    let body_bytes = body.as_bytes();
-    let mut pos = 1usize; // skip root letter
-
-    // Optional accidental.
-    if pos < body_bytes.len() && (body_bytes[pos] == b'#' || body_bytes[pos] == b'b') {
-        pos += 1;
-    }
-
-    let quality_ext = &body[pos..];
+    let after_root = &body[1..];
+    let quality_ext = after_root.strip_prefix(['#', 'b']).unwrap_or(after_root);
     is_valid_quality_ext(quality_ext)
 }
 
@@ -522,12 +565,12 @@ fn consume_numeric(s: &str) -> &str {
 /// Returns `true` if `s` is a valid chord quality+extension suffix.
 ///
 /// The suffix is consumed iteratively: each step strips one quality keyword
-/// (`maj`, `min`, `dim`, `aug`, `sus`, `add`, `m`, `+`, `°`) optionally
+/// (see [`is_chord_token`]) optionally
 /// followed by a numeric extension (optional `#`/`b` accidental then digits).
 /// This allows compound forms such as `m7add11`, `maj7sus4`, or `7b5`.
 ///
 /// Acceptable atoms (zero or more, in any order):
-/// - Quality keyword: `maj`, `min`, `dim`, `aug`, `sus`, `add`, `m`, `+`, `°`
+/// - Quality keyword
 /// - Numeric extension: optional accidental (`#`/`b`, only if a digit follows)
 ///   then one or more digits
 fn is_valid_quality_ext(s: &str) -> bool {
@@ -547,7 +590,11 @@ fn is_valid_quality_ext(s: &str) -> bool {
             .or_else(|| rest.strip_prefix("add"))
             .or_else(|| rest.strip_prefix('m'))
             .or_else(|| rest.strip_prefix('+'))
-            .or_else(|| rest.strip_prefix('°'));
+            .or_else(|| rest.strip_prefix('M'))
+            .or_else(|| rest.strip_prefix("alt"))
+            .or_else(|| rest.strip_prefix("omit"))
+            .or_else(|| rest.strip_prefix("no"))
+            .or_else(|| rest.strip_prefix(['-', '^', '°', 'ø', '△', 'Δ']));
 
         if let Some(after) = after_kw {
             // Keyword consumed; optionally consume a following numeric part.
@@ -564,42 +611,83 @@ fn is_valid_quality_ext(s: &str) -> bool {
     }
 }
 
-/// Extracts `(byte_offset, chord_name)` pairs from a chord line, preserving
-/// the column position of each chord token.
-fn chord_positions(line: &str) -> Vec<(usize, String)> {
-    // Walk the string once with byte offsets. Previously this delegated to
-    // `split_whitespace` + `str::find` with a cumulative search offset,
-    // which required the caller to hold the invariant that every token
-    // occurs exactly once in the remaining slice at its natural position.
-    // Tracking the position directly sidesteps the issue entirely and
-    // never re-scans the line.
-    let mut result = Vec::new();
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-
-    while i < len {
-        // Skip whitespace. ASCII is fine here because `char::is_whitespace`
-        // for any non-ASCII whitespace codepoint is not something a chord
-        // line is expected to contain, and ASCII whitespace is all 1 byte.
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-
-        // Token runs from `i` to the next ASCII-whitespace byte. Non-ASCII
-        // bytes inside the token are forwarded byte-by-byte; `is_chord_token`
-        // rejects any token that is not pure ASCII chord syntax.
-        let start = i;
-        while i < len && !bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let token = &line[start..i];
-        if is_chord_token(token) {
-            result.push((start, token.to_string()));
+/// Splits a chord line into `(column, token)` pairs, where `column` is the
+/// display column the token starts at. A parenthesised group such as
+/// `(last time)` is one token.
+fn tokenize(line: &str) -> Vec<(usize, &str)> {
+    let mut words: Vec<(usize, usize, usize)> = Vec::new();
+    let mut open_group = false;
+    let mut start = None;
+    for (column, at, c) in columns(line).chain([(0, line.len(), ' ')]) {
+        match (c.is_whitespace(), start) {
+            (false, None) => start = Some((column, at)),
+            (true, Some((column, from))) => {
+                start = None;
+                let word = &line[from..at];
+                match words.last_mut() {
+                    Some(group) if open_group => group.2 = at,
+                    _ => words.push((column, from, at)),
+                }
+                open_group = (open_group || word.starts_with('(')) && !word.ends_with(')');
+            }
+            _ => {}
         }
     }
-    result
+    words
+        .into_iter()
+        .map(|(column, from, to)| (column, &line[from..to]))
+        .collect()
+}
+
+/// Each character of `line` with its display column and byte offset. East Asian
+/// wide characters take two columns and a tab runs to the next multiple of 8.
+fn columns(line: &str) -> impl Iterator<Item = (usize, usize, char)> + '_ {
+    line.char_indices().scan(0, |next, (at, c)| {
+        let column = *next;
+        *next = match c {
+            '\t' => column + 8 - column % 8,
+            _ => column + char_width(c),
+        };
+        Some((column, at, c))
+    })
+}
+
+fn char_width(c: char) -> usize {
+    match u32::from(c) {
+        0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0x3099..=0x309A | 0xFE00..=0xFE0F => {
+            0
+        }
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// The `(column, chord_name)` pairs of a chord line. Anything that is not a
+/// chord is kept as an annotation (`*word`).
+fn chord_positions(line: &str) -> Vec<(usize, String)> {
+    tokenize(line)
+        .into_iter()
+        .map(|(column, token)| {
+            let name = match classify_token(token) {
+                Token::Chord => token.to_string(),
+                Token::Marker | Token::Word => format!("*{token}"),
+            };
+            (column, name)
+        })
+        .collect()
 }
 
 /// Attempts to parse `line` as a section header.
@@ -725,38 +813,29 @@ fn pair_chords_with_lyric(positions: &[(usize, String)], lyric: &str) -> LyricsL
         };
     }
 
-    // Work in terms of char indices for correctness with multi-byte text, but
-    // chord positions from `chord_positions` are byte offsets into the ASCII
-    // chord line. Because chord lines are expected to be ASCII (chord names),
-    // byte == char for the chord line. We must, however, map those byte offsets
-    // to char offsets in the lyric line for correct slicing.
-    let lyric_char_offsets: Vec<usize> = lyric.char_indices().map(|(b, _)| b).collect();
+    let starts: Vec<(usize, usize, char)> = columns(lyric).collect();
     let lyric_len = lyric.len();
-
-    // Maps a byte offset from the (ASCII) chord line to a valid byte offset in
-    // the lyric string, clamped to lyric_len.  When col is beyond the end of
-    // the lyric we return lyric_len (no text to annotate).  For shorter cols
-    // we snap to the nearest char boundary so we never slice in the middle of
-    // a multi-byte codepoint.
-    let clamp_to_lyric = |col: usize| -> usize {
-        if col >= lyric_len {
+    let width = starts
+        .last()
+        .map_or(0, |&(column, _, c)| column + char_width(c));
+    let byte_at = |col: usize| -> usize {
+        if col >= width {
             return lyric_len;
         }
-        // Snap down to the nearest char-boundary offset that does not exceed col.
-        lyric_char_offsets
+        starts
             .iter()
-            .copied()
-            .rfind(|&b| b <= col)
-            .unwrap_or(0)
+            .rev()
+            .find(|&&(column, ..)| column <= col)
+            .map_or(0, |&(_, at, _)| at)
     };
 
     let mut segments: Vec<LyricsSegment> = Vec::new();
     let mut cursor = 0usize; // byte position in lyric
 
     for (i, (col, chord_name)) in positions.iter().enumerate() {
-        let text_start = clamp_to_lyric(*col);
+        let text_start = byte_at(*col);
         let text_end = if let Some((next_col, _)) = positions.get(i + 1) {
-            clamp_to_lyric(*next_col)
+            byte_at(*next_col)
         } else {
             lyric_len // last chord gets all remaining lyric text
         };
@@ -773,7 +852,7 @@ fn pair_chords_with_lyric(positions: &[(usize, String)], lyric: &str) -> LyricsL
             });
         }
 
-        // text_start is always <= lyric_len by construction of clamp_to_lyric.
+        // text_start is always <= lyric_len by construction of byte_at.
         let text = lyric[text_start..text_end.min(lyric_len)].to_string();
 
         segments.push(LyricsSegment {
@@ -873,15 +952,24 @@ fn sanitize_chord_name(s: &str) -> std::borrow::Cow<'_, str> {
 /// ```
 #[must_use]
 pub fn song_to_chordpro(song: &Song) -> String {
-    use crate::ast::{CommentStyle, Line};
+    use crate::ast::{CommentStyle, DirectiveKind, Line};
 
     let mut out = String::new();
 
     // Emit metadata directives first if populated.
-    if let Some(ref title) = song.metadata.title {
+    let has_directive = |kind: DirectiveKind| {
+        song.lines
+            .iter()
+            .any(|line| matches!(line, Line::Directive(d) if d.kind == kind))
+    };
+    if let Some(ref title) = song.metadata.title
+        && !has_directive(DirectiveKind::Title)
+    {
         out.push_str(&format!("{{title: {}}}\n", sanitize_directive_token(title)));
     }
-    if let Some(artist) = song.metadata.artists.first() {
+    if let Some(artist) = song.metadata.artists.first()
+        && !has_directive(DirectiveKind::Artist)
+    {
         out.push_str(&format!(
             "{{artist: {}}}\n",
             sanitize_directive_token(artist)
@@ -891,6 +979,14 @@ pub fn song_to_chordpro(song: &Song) -> String {
     for line in &song.lines {
         match line {
             Line::Empty => out.push('\n'),
+            Line::SourceComment(text) => {
+                out.push('#');
+                if !text.is_empty() {
+                    out.push(' ');
+                    out.push_str(&text.replace(['\r', '\n'], " "));
+                }
+                out.push('\n');
+            }
             Line::Comment(style, text) => {
                 let t = sanitize_directive_token(text);
                 match style {

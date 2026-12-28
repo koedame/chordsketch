@@ -171,7 +171,7 @@ fn fingers_needed(chosen: &[i32]) -> i64 {
 }
 
 /// Synthesises a fretboard voicing for `chord_name` on `instrument`, or `None`
-/// when the name is not a parseable chord.
+/// when the name is not a chord whose every character is understood.
 ///
 /// The returned diagram sounds only chord tones, contains every essential tone
 /// of the chord, and — wherever a position allows it — puts the chord's bass
@@ -182,6 +182,9 @@ pub(crate) fn synth_fretted_voicing(
     instrument: &str,
     frets_shown: usize,
 ) -> Option<DiagramData> {
+    if !crate::chord_reading::is_fully_read(chord_name) {
+        return None;
+    }
     let tuning = instrument_tuning(instrument);
     let muted_penalty = if instrument.eq_ignore_ascii_case("charango") {
         W_STRUM_MUTED
@@ -439,6 +442,9 @@ fn to_diagram(name: &str, frets_abs: &[i32], frets_shown: usize, strings: usize)
 /// position, with a slash bass dropped below) and marks the root key.
 #[must_use]
 pub(crate) fn synth_keyboard_voicing(chord_name: &str) -> Option<KeyboardVoicing> {
+    if !crate::chord_reading::is_fully_read(chord_name) {
+        return None;
+    }
     let keys = crate::chord::chord_pitches(chord_name)?;
     let tones = chord_tones(chord_name)?;
     // Prefer the lowest key that actually spells the root as the marked root

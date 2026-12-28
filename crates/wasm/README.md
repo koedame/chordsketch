@@ -212,8 +212,10 @@ For the options object and each of its properties, `undefined` and `null` select
 the default.
 
 Parse errors in the ChordPro input are **not** thrown — the renderer is
-lenient and produces a best-effort result. Call `validate()` to surface
-diagnostics without rendering.
+lenient and leaves a line it cannot read out of the output. The
+`*WithWarnings` render functions return each such line as a `parse-error`
+warning with its line and column; the other render functions write it to
+`console.warn`. Call `validate()` to get the errors without rendering.
 
 ## Links
 

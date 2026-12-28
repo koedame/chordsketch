@@ -21,9 +21,9 @@
 //! data is irretrievably lost.
 
 use chordsketch_chordpro::ast::{
-    Chord as ChordProChord, CommentStyle, Directive, Line, LyricsLine, LyricsSegment, Metadata,
-    Song,
+    Chord as ChordProChord, CommentStyle, Directive, Line, LyricsLine, LyricsSegment, Song,
 };
+use chordsketch_chordpro::internal::parser::Parser;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_ireal::{
     Accidental, Bar, BarChordKind, BarLine, Chord as IrealChord, ChordQuality, ChordRoot,
@@ -75,43 +75,38 @@ pub fn convert(source: &IrealSong) -> Result<ConversionOutput<Song>, ConversionE
     })
 }
 
+fn push_directive(song: &mut Song, name: &str, value: impl Into<String>) {
+    let directive = Directive::with_value(name, value);
+    Parser::populate_metadata(&mut song.metadata, &directive);
+    song.lines.push(Line::Directive(directive));
+}
+
 fn push_metadata(song: &mut Song, source: &IrealSong) {
     let title = if source.title.trim().is_empty() {
         "Untitled".to_owned()
     } else {
         source.title.clone()
     };
-    song.metadata = Metadata::new();
-    song.lines
-        .push(Line::Directive(Directive::with_value("title", &title)));
+    push_directive(song, "title", title);
     if let Some(composer) = source.composer.as_deref()
         && !composer.trim().is_empty()
     {
-        song.lines
-            .push(Line::Directive(Directive::with_value("composer", composer)));
+        push_directive(song, "composer", composer);
     }
 }
 
 fn push_directives(song: &mut Song, source: &IrealSong) {
     let key_value = serialize_key_for_chordpro(source.key_signature);
-    song.lines
-        .push(Line::Directive(Directive::with_value("key", &key_value)));
+    push_directive(song, "key", key_value);
 
     let time_value = format_time_signature(source.time_signature);
-    song.lines
-        .push(Line::Directive(Directive::with_value("time", &time_value)));
+    push_directive(song, "time", time_value);
 
     if let Some(tempo) = source.tempo {
-        song.lines.push(Line::Directive(Directive::with_value(
-            "tempo",
-            tempo.to_string(),
-        )));
+        push_directive(song, "tempo", tempo.to_string());
     }
     if source.transpose != 0 {
-        song.lines.push(Line::Directive(Directive::with_value(
-            "transpose",
-            source.transpose.to_string(),
-        )));
+        push_directive(song, "transpose", source.transpose.to_string());
     }
     if let Some(style) = source.style.as_deref()
         && !style.trim().is_empty()
@@ -120,10 +115,7 @@ fn push_directives(song: &mut Song, source: &IrealSong) {
         // route the tag through the `{meta}` extension which
         // every conformant ChordPro reader preserves verbatim
         // (and which renderers display as a metadata line).
-        song.lines.push(Line::Directive(Directive::with_value(
-            "meta",
-            format!("style {style}"),
-        )));
+        push_directive(song, "meta", format!("style {style}"));
     }
 }
 
@@ -207,6 +199,14 @@ fn push_bars(
     // style as needed.
     let mut segments: Vec<LyricsSegment> = Vec::new();
     for bar in bars {
+        if let Some(time) = bar.time_signature {
+            if !segments.is_empty() {
+                song.lines.push(Line::Lyrics(LyricsLine {
+                    segments: std::mem::take(&mut segments),
+                }));
+            }
+            push_directive(song, "time", format_time_signature(time));
+        }
         push_pre_bar_marker(&mut segments, bar);
         if bar.no_chord {
             // `n` token in iReal is "no chord — silence". Surface
@@ -431,9 +431,44 @@ fn push_quality_for_chordpro(out: &mut String, quality: &ChordQuality) {
         ChordQuality::Diminished7 => "dim7",
         ChordQuality::Suspended2 => "sus2",
         ChordQuality::Suspended4 => "sus4",
-        ChordQuality::Custom(s) => s.as_str(),
+        ChordQuality::Custom(s) => {
+            out.push_str(&chordpro_quality_for_ireal_token(s));
+            return;
+        }
     };
     out.push_str(token);
+}
+
+fn chordpro_quality_for_ireal_token(token: &str) -> String {
+    let (prefix, rest) = if let Some(rest) = token.strip_prefix("-^") {
+        let degree = if rest.is_empty() { "7" } else { rest };
+        return format!("m(maj{degree})");
+    } else if let Some(rest) = token.strip_prefix('-') {
+        ("m", rest)
+    } else if let Some(rest) = token.strip_prefix('^') {
+        ("maj", if rest.is_empty() { "7" } else { rest })
+    } else if let Some(rest) = token.strip_prefix('o') {
+        ("dim", rest)
+    } else if let Some(rest) = token.strip_prefix('+') {
+        ("aug", rest)
+    } else if let Some(rest) = token.strip_prefix('h') {
+        return match rest {
+            "" | "7" => "m7b5".to_owned(),
+            degree => format!("m{degree}b5"),
+        };
+    } else {
+        ("", token)
+    };
+    let rest = match rest.strip_suffix("sus") {
+        Some(head) => format!("{head}sus4"),
+        None => rest.to_owned(),
+    };
+    // A leading `b` / `#` would read as part of the root.
+    if prefix.is_empty() && rest.starts_with(['b', '#']) {
+        format!("({rest})")
+    } else {
+        format!("{prefix}{rest}")
+    }
 }
 
 fn serialize_key_for_chordpro(k: KeySignature) -> String {
@@ -487,6 +522,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
         }

@@ -379,6 +379,8 @@ fn serialize_song_body(song: &IrealSong) -> String {
         Some(s) if !s.trim().is_empty() => s,
         _ => STYLE_PLACEHOLDER,
     };
+    let [title, composer, style] =
+        [title, composer, style].map(|field| field.replace('=', "\u{FF1D}"));
     let key = serialize_key(song.key_signature);
     let music = serialize_music(song);
     // iReal stores `0` to mean "no tempo recorded", and
@@ -390,11 +392,11 @@ fn serialize_song_body(song: &IrealSong) -> String {
     // when transpose is zero, mirroring iReal's omission of an
     // empty transpose field. The parser accepts both shapes.
     let mut body = String::new();
-    body.push_str(title);
+    body.push_str(&title);
     body.push('=');
-    body.push_str(composer);
+    body.push_str(&composer);
     body.push_str("==");
-    body.push_str(style);
+    body.push_str(&style);
     body.push('=');
     body.push_str(&key);
     body.push_str("==");
@@ -551,6 +553,9 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
 
         if bar.repeat_previous {
             chart.push_str("Kcl");
+            if let Some(time) = bar.time_signature {
+                serialize_time_signature(&mut chart, time);
+            }
             // Vertical-space hint sits AFTER the `Kcl` token so the
             // parser's `Y`-counting branch stamps `system_break_space`
             // on the bar that `Kcl` just opened, not on the preceding
@@ -581,6 +586,9 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
         }
 
         serialize_bar_open(&mut chart, bar);
+        if let Some(time) = bar.time_signature {
+            serialize_time_signature(&mut chart, time);
+        }
 
         // Vertical-space hint sits AFTER the bar-open glyph (`[`, `{`,
         // or nothing for Single) so the parser's `Y`-counting branch
@@ -1086,6 +1094,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
         };
@@ -1152,6 +1161,7 @@ mod tests {
                 staff_texts: Vec::new(),
                 system_break_space: 0,
                 beat_grouping_override: None,
+                time_signature: None,
             }],
         }];
         let url = irealb_serialize(&song);
@@ -1196,6 +1206,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1237,6 +1248,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1286,6 +1298,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1330,6 +1343,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1368,6 +1382,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1407,6 +1422,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1773,6 +1789,7 @@ mod tests {
                         }],
                         system_break_space: 2,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1825,6 +1842,7 @@ mod tests {
                         }],
                         system_break_space: 2,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1876,6 +1894,7 @@ mod tests {
                         repeat_previous: true,
                         system_break_space: 1,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1919,6 +1938,7 @@ mod tests {
                     }],
                     system_break_space: 1,
                     beat_grouping_override: None,
+                    time_signature: None,
                     ..Default::default()
                 }],
             }],
@@ -2106,6 +2126,7 @@ mod tests {
                         staff_texts: Vec::new(),
                         system_break_space: 0,
                         beat_grouping_override: None,
+                        time_signature: None,
                     },
                     Bar {
                         end: BarLine::Final,

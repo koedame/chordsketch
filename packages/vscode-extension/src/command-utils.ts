@@ -15,6 +15,25 @@ export const FORMAT_PDF = 'PDF' as const;
 /** Union of the three supported export format labels. */
 export type ExportFormat = typeof FORMAT_HTML | typeof FORMAT_TEXT | typeof FORMAT_PDF;
 
+/** The render options the export sets. */
+export interface RenderOptions {
+  transpose: number;
+}
+
+/** What a render function returns. */
+export interface Rendered<T> {
+  output: T;
+  warnings: RenderWarning[];
+}
+
+/** A diagnostic reported by the `@chordsketch/wasm` render functions. */
+export interface RenderWarning {
+  kind: string;
+  message: string;
+  line?: number;
+  column?: number;
+}
+
 /**
  * Minimal type for the exports consumed from the `@chordsketch/wasm` Node.js
  * CJS build that is copied to `dist/node/` at build time.  Only the three
@@ -24,7 +43,7 @@ export type ExportFormat = typeof FORMAT_HTML | typeof FORMAT_TEXT | typeof FORM
  * (the Rust wasm-bindgen glue converts `Err(JsValue)` into a thrown JS
  * value).  Callers must always wrap invocations in a try/catch.
  *
- * **HTML security note**: `render_html` produces a self-contained
+ * **HTML security note**: `renderHtmlWithWarningsAndOptions` produces a self-contained
  * `<!DOCTYPE html>` document.  Delegate-section environments such as
  * `{start_of_textblock}` emit their content verbatim (by spec).  The
  * exported file must therefore NOT be served to untrusted users without
@@ -32,12 +51,9 @@ export type ExportFormat = typeof FORMAT_HTML | typeof FORMAT_TEXT | typeof FORM
  * `.cho` file, which the user is assumed to own.
  */
 export interface WasmRenderModule {
-  render_html(input: string): string;
-  render_text(input: string): string;
-  render_pdf(input: string): Uint8Array;
-  render_html_with_options(input: string, options: { transpose: number }): string;
-  render_text_with_options(input: string, options: { transpose: number }): string;
-  render_pdf_with_options(input: string, options: { transpose: number }): Uint8Array;
+  renderHtmlWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<string>;
+  renderTextWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<string>;
+  renderPdfWithWarningsAndOptions(input: string, options: RenderOptions): Rendered<Uint8Array>;
 }
 
 /**
@@ -48,7 +64,7 @@ export interface WasmRenderModule {
  * permanently cached after it is first loaded.  Without this check a module
  * object that is truthy but whose exports are absent (e.g., an incomplete
  * deployment) would be cached indefinitely, causing every subsequent export
- * attempt in the session to fail with `TypeError: wasm.render_X is not a
+ * attempt in the session to fail with `TypeError: wasm.renderX is not a
  * function`.
  */
 export function isWasmRenderModule(m: unknown): m is WasmRenderModule {
@@ -57,13 +73,28 @@ export function isWasmRenderModule(m: unknown): m is WasmRenderModule {
   }
   const mod = m as Record<string, unknown>;
   return (
-    typeof mod['render_html'] === 'function' &&
-    typeof mod['render_text'] === 'function' &&
-    typeof mod['render_pdf'] === 'function' &&
-    typeof mod['render_html_with_options'] === 'function' &&
-    typeof mod['render_text_with_options'] === 'function' &&
-    typeof mod['render_pdf_with_options'] === 'function'
+    typeof mod['renderHtmlWithWarningsAndOptions'] === 'function' &&
+    typeof mod['renderTextWithWarningsAndOptions'] === 'function' &&
+    typeof mod['renderPdfWithWarningsAndOptions'] === 'function'
   );
+}
+
+/** Formats one render warning as a line for the output channel. */
+export function formatRenderWarning(warning: RenderWarning): string {
+  return `${warning.kind}: ${warning.message}`;
+}
+
+/**
+ * Returns the message to show when lines of the source could not be read and
+ * are therefore missing from the export, or `undefined` when none were.
+ */
+export function skippedLinesMessage(warnings: readonly RenderWarning[]): string | undefined {
+  const count = warnings.filter((warning) => warning.kind === 'parse-error').length;
+  if (count === 0) {
+    return undefined;
+  }
+  const lines = count === 1 ? '1 line' : `${count} lines`;
+  return `ChordSketch: ${lines} could not be read and ${count === 1 ? 'is' : 'are'} missing from the export. See the "ChordSketch" output channel for details.`;
 }
 
 /**

@@ -100,19 +100,13 @@ impl Song {
     pub fn apply_define_displays(&mut self) {
         // First pass: collect chord name -> (display, format) mappings.
         let mut define_map: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && directive.kind == DirectiveKind::Define
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if def.display.is_some() || def.format.is_some() {
-                    if let Some(entry) = define_map.iter_mut().find(|(n, _, _)| *n == def.name) {
-                        entry.1 = def.display;
-                        entry.2 = def.format;
-                    } else {
-                        define_map.push((def.name, def.display, def.format));
-                    }
+        for (kind, def) in self.definitions() {
+            if kind == DirectiveKind::Define && (def.display.is_some() || def.format.is_some()) {
+                if let Some(entry) = define_map.iter_mut().find(|(n, _, _)| *n == def.name) {
+                    entry.1 = def.display;
+                    entry.2 = def.format;
+                } else {
+                    define_map.push((def.name, def.display, def.format));
                 }
             }
         }
@@ -145,29 +139,61 @@ impl Song {
         }
     }
 
+    /// The `{define}` or `{chord}` carrying `value`, with what it copies from
+    /// the definitions before it.
+    pub(crate) fn definition(&self, value: &str) -> ChordDefinition {
+        let mut definitions = ChordDefinitions::default();
+        for line in &self.lines {
+            if let Line::Directive(directive) = line
+                && matches!(
+                    directive.kind,
+                    DirectiveKind::Define | DirectiveKind::ChordDirective
+                )
+                && let Some(earlier) = directive.value.as_deref()
+            {
+                let resolved = definitions.resolve(earlier);
+                if earlier == value {
+                    return resolved;
+                }
+            }
+        }
+        definitions.resolve(value)
+    }
+
+    fn definitions(&self) -> impl Iterator<Item = (DirectiveKind, ChordDefinition)> + '_ {
+        let mut definitions = ChordDefinitions::default();
+        self.lines.iter().filter_map(move |line| match line {
+            Line::Directive(directive)
+                if matches!(
+                    directive.kind,
+                    DirectiveKind::Define | DirectiveKind::ChordDirective
+                ) =>
+            {
+                let value = directive.value.as_deref()?;
+                Some((directive.kind.clone(), definitions.resolve(value)))
+            }
+            _ => None,
+        })
+    }
+
     /// Returns `(name, raw)` pairs for all fretted `{define}` and `{chord}` directives
     /// in the song.
     ///
     /// `{chord}` is a ChordPro alias for `{define}` and is treated identically here.
-    /// Only returns definitions that contain fret data (i.e., `base-fret … frets …`).
-    /// Keyboard (`keys`), copy, and display-only definitions are excluded.
+    /// Only returns definitions that contain fret data (i.e., `base-fret … frets …`)
+    /// or copy it; keyboard (`keys`) and display-only definitions are excluded.
+    /// A copy of an earlier definition carries its properties, and a copy of
+    /// anything else starts with `copy <source>`.
     /// Later definitions override earlier ones for the same chord name.
     #[must_use]
     pub fn fretted_defines(&self) -> Vec<(String, String)> {
         let mut result: Vec<(String, String)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(raw) = def.raw {
-                    if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
-                        result[pos].1 = raw;
-                    } else {
-                        result.push((def.name, raw));
-                    }
+        for (_, def) in self.definitions() {
+            if let Some(raw) = def.raw {
+                if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
+                    result[pos].1 = raw;
+                } else {
+                    result.push((def.name, raw));
                 }
             }
         }
@@ -186,16 +212,9 @@ impl Song {
     #[must_use]
     pub fn define_displays(&self) -> std::collections::HashMap<String, String> {
         let mut result = std::collections::HashMap::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(display) = def.display {
-                    result.insert(def.name, display);
-                }
+        for (_, def) in self.definitions() {
+            if let Some(display) = def.display {
+                result.insert(def.name, display);
             }
         }
         result
@@ -213,19 +232,17 @@ impl Song {
     #[must_use]
     pub fn keyboard_defines(&self) -> Vec<(String, Vec<i32>)> {
         let mut result: Vec<(String, Vec<i32>)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(keys) = def.keys {
-                    if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
-                        result[pos].1 = keys;
-                    } else {
-                        result.push((def.name, keys));
-                    }
+        for (_, def) in self.definitions() {
+            let copied = || {
+                let source = def.copyall.as_ref().or(def.copy.as_ref())?;
+                let voicing = crate::voicings::lookup_keyboard_voicing(source, &[])?;
+                Some(voicing.keys.into_iter().map(i32::from).collect())
+            };
+            if let Some(keys) = def.keys.clone().or_else(copied) {
+                if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
+                    result[pos].1 = keys;
+                } else {
+                    result.push((def.name, keys));
                 }
             }
         }
@@ -428,9 +445,15 @@ pub enum Line {
     Directive(Directive),
 
     /// A comment line from a comment directive (`{comment}`, `{comment_italic}`,
-    /// `{comment_box}`) or a file-level `#` comment. The [`CommentStyle`]
-    /// distinguishes the rendering intent.
+    /// `{comment_box}`, `{highlight}`). The [`CommentStyle`] distinguishes the
+    /// rendering intent.
     Comment(CommentStyle, String),
+
+    /// A `#` comment: a note to the author that is never part of the output.
+    /// Holds the text after `#`. A line joined to the previous one by a
+    /// trailing `\` leaves an empty one behind, so that line numbers still
+    /// match the source.
+    SourceComment(String),
 
     /// An empty line, typically used to separate paragraphs or sections.
     Empty,
@@ -453,7 +476,6 @@ pub enum Line {
 ///   typically emphasise more strongly than `Normal` (yellow background,
 ///   bold weight, etc.).
 ///
-/// File-level `#` comments use [`CommentStyle::Normal`] as a default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommentStyle {
     /// A normal comment, from `{comment}` / `{c}` or file-level `#`.
@@ -945,7 +967,10 @@ pub struct ChordDefinition {
     /// components. Supported placeholders: `%{root}`, `%{quality}`,
     /// `%{ext}`, `%{bass}`.
     pub format: Option<String>,
-    /// The raw definition value (for fretted definitions not yet parsed).
+    /// The raw definition value (for fretted definitions not yet parsed),
+    /// without any `copy` / `copyall` clause. After
+    /// [`ChordDefinitions::resolve`] it starts with `copy <source>` when the
+    /// source is not an earlier definition of the song.
     pub raw: Option<String>,
     /// True when the directive used the `[name]` bracket form introduced
     /// by ChordPro upstream R6.100.0.
@@ -1039,7 +1064,26 @@ impl ChordDefinition {
         let mut remaining = rest.to_string();
         def.display = extract_attribute(&mut remaining, "display");
         def.format = extract_attribute(&mut remaining, "format");
-        let remaining = remaining.trim();
+        let mut tokens: Vec<&str> = remaining.split_whitespace().collect();
+        let mut copies = false;
+        while let Some(at) = tokens.iter().position(|t| matches!(*t, "copy" | "copyall")) {
+            let keyword = tokens.remove(at);
+            copies = true;
+            if at < tokens.len() {
+                let source = Some(tokens.remove(at).to_string());
+                if keyword == "copyall" {
+                    def.copyall = source;
+                } else {
+                    def.copy = source;
+                }
+            }
+        }
+        let without_copy = tokens.join(" ");
+        let remaining = if copies {
+            without_copy.as_str()
+        } else {
+            remaining.trim()
+        };
 
         if remaining.is_empty() {
             return def;
@@ -1063,38 +1107,108 @@ impl ChordDefinition {
             return def;
         }
 
-        // Check for "copy <source>" or "copyall <source>"
-        // Only the first token after the prefix is used as the source name.
-        // Handles arbitrary whitespace (spaces, tabs, multiple) after keyword.
-        if let Some(rest) = remaining
-            .strip_prefix("copyall")
-            .filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_whitespace()))
-        {
-            let name = rest.split_whitespace().next().unwrap_or("").trim();
-            if !name.is_empty() {
-                def.copyall = Some(name.to_string());
-            }
-            return def;
-        }
-        if let Some(rest) = remaining
-            .strip_prefix("copy")
-            .filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_whitespace()))
-        {
-            let name = rest.split_whitespace().next().unwrap_or("").trim();
-            if !name.is_empty() {
-                def.copy = Some(name.to_string());
-            }
-            return def;
-        }
-
-        def.raw = if remaining.is_empty() {
-            None
-        } else {
-            Some(remaining.to_string())
-        };
+        def.raw = Some(remaining.to_string());
 
         def
     }
+}
+
+/// The `{define}` / `{chord}` directives of a song, read in source order so
+/// that `copy` / `copyall` see the definitions written before them.
+///
+/// # Examples
+///
+/// ```
+/// use chordsketch_chordpro::ast::ChordDefinitions;
+///
+/// let mut definitions = ChordDefinitions::default();
+/// definitions.resolve("One base-fret 3 frets x 1 3 3 2 1");
+/// let two = definitions.resolve("Two copy One");
+/// assert_eq!(two.raw.as_deref(), Some("base-fret 3 frets x 1 3 3 2 1"));
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct ChordDefinitions {
+    resolved: Vec<ChordDefinition>,
+}
+
+impl ChordDefinitions {
+    /// Parses the next directive value and applies what it copies.
+    pub fn resolve(&mut self, value: &str) -> ChordDefinition {
+        let mut def = ChordDefinition::parse_value(value);
+        if let Some(source) = def.copyall.clone().or_else(|| def.copy.clone()) {
+            let wanted = canonical_name(&source);
+            let found = self
+                .resolved
+                .iter()
+                .rev()
+                .find(|d| canonical_name(&d.name) == wanted);
+            if def.copyall.is_some()
+                && let Some(found) = found
+            {
+                def.display = def.display.or_else(|| found.display.clone());
+                def.format = def.format.or_else(|| found.format.clone());
+            }
+            match found.filter(|d| d.raw.is_some() || d.keys.is_some()) {
+                Some(found) => {
+                    if def.keys.is_none() {
+                        def.keys.clone_from(&found.keys);
+                    }
+                    if let Some(inherited) = &found.raw {
+                        def.raw = Some(merge_properties(inherited, def.raw.as_deref()));
+                    }
+                }
+                None if def.keys.is_none() => {
+                    let overrides = def.raw.as_deref().unwrap_or("");
+                    let merged = merge_properties(overrides, None);
+                    def.raw = Some(format!("copy {source} {merged}").trim_end().to_string());
+                }
+                None => {}
+            }
+        }
+        self.resolved.push(def.clone());
+        def
+    }
+}
+
+fn canonical_name(name: &str) -> String {
+    crate::voicings::flat_to_sharp(name).unwrap_or_else(|| name.to_string())
+}
+
+/// Joins two property strings, keeping the last value of each property so a
+/// chain of copies does not grow.
+pub(crate) fn merge_properties(inherited: &str, overrides: Option<&str>) -> String {
+    const KEYWORDS: [&str; 4] = ["base-fret", "base_fret", "frets", "fingers"];
+    const LONGEST: usize = crate::chord_diagram_impl::MAX_STRINGS + 2;
+
+    let mut source = None;
+    let mut sections: Vec<Vec<&str>> = Vec::new();
+    for text in [Some(inherited), overrides].into_iter().flatten() {
+        let mut tokens = text.split_whitespace().peekable();
+        if tokens.next_if_eq(&"copy").is_some() {
+            source = tokens.next();
+        }
+        let mut current: Vec<&str> = Vec::new();
+        for token in tokens.map(Some).chain([None]) {
+            let starts_section =
+                token.is_none_or(|t| KEYWORDS.iter().any(|k| t.eq_ignore_ascii_case(k)));
+            if starts_section && !current.is_empty() {
+                sections.retain(|s| !s[0].eq_ignore_ascii_case(current[0]));
+                sections.push(std::mem::take(&mut current));
+            }
+            if let Some(token) = token
+                && current.len() < LONGEST
+            {
+                current.push(token);
+            }
+        }
+    }
+    source
+        .map(|s| vec!["copy", s])
+        .into_iter()
+        .chain(sections)
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ---------------------------------------------------------------------------

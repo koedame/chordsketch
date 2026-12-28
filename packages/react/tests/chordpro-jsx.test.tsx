@@ -4930,3 +4930,18 @@ describe('renderChordproAst formatting directives', () => {
     expect(styleOf(root, '.lyrics')).toEqual(['color: red;']);
   });
 });
+
+describe('renderChordproAst source comments', () => {
+  test('when a line is a source comment, draws nothing and keeps later line numbers', () => {
+    const { container } = render(
+      renderChordproAst({
+        metadata: EMPTY_META,
+        lines: [{ kind: 'sourceComment', text: 'memo' }, { kind: 'empty' }],
+      }),
+    );
+    expect(container.textContent).not.toContain('memo');
+    const lines = container.querySelectorAll('[data-source-line]');
+    expect(lines.length).toBe(1);
+    expect(lines[0]?.getAttribute('data-source-line')).toBe('2');
+  });
+});

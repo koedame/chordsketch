@@ -49,7 +49,12 @@ Song {
                         text: "Hello, world!",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 2,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },

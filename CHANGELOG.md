@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: `#` comments are no longer printed.** A line starting with `#`
+  is a note in the source. It parses to the new `ast::Line::SourceComment`
+  (`{"kind":"sourceComment","text":…}` in the JSON AST) instead of
+  `Line::Comment`, and text, HTML, PDF and the React preview leave it out.
+  Formatting and editing keep it. Use `{comment}` for a line that should
+  appear. See
+  [the v0.12 migration guide](docs/migration/v0.12.md#source-comments).
+- **Breaking: only chord names are read as chords.** `parse_chord` returns
+  `None` when part of the text is not chord notation, so `[Coda]`, `[Fine]`
+  or `[D.C. al Coda]` are no longer transposed to `[Doda]` or `[Gine]`, and
+  get no chord diagram. `C-7` and `Cminor` read as minor, `C^7` as a major
+  seventh, and `ConE` and `C on E` as a chord over a bass note. See
+  [the migration guide](docs/migration/v0.12.md#what-counts-as-a-chord).
+- **Breaking: `format_chordpro` changes less.** It capitalizes only the root
+  and bass letters of a chord (`[cminor]` becomes `[Cminor]`, not `[Cm]`),
+  rewrites only the name of a directive, keeps unknown directive names as
+  written, and leaves the content of tab, grid, textblock and the other
+  verbatim sections untouched.
+- **Breaking: the MusicXML functions report what they drop.**
+  `musicxml::to_musicxml` returns `ConversionOutput<String>` and
+  `musicxml::from_musicxml` returns `ConversionOutput<Song>`. `chordsketch
+  convert` prints the warnings, and `--to musicxml` rejects a file that holds
+  several songs instead of merging them. A MusicXML `composer` creator is now
+  read as `{composer}` instead of the artist, and `{artist}` is written as an
+  `artist` creator. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#musicxml-results-carry-warnings).
+- **Breaking: an iReal bar can change the time signature.**
+  `chordsketch_ireal::Bar` has a `time_signature` field, and `IrealSong`'s
+  `time_signature` is now the one the chart opens with instead of the last one
+  in it. See the [v0.12 migration guide](docs/migration/v0.12.md#time-changes-in-ireal-charts).
+- **Breaking: chord diagram data changed with the diagram fixes below.**
+  `DiagramData::from_raw*` returns `None` for a shape past fret 24 instead of
+  clamping it, `DiagramData::fingers` holds a letter finger as its ASCII code
+  (`chord_diagram::finger_label` gives the text), and the `raw` of a definition
+  that copies a chord it cannot resolve starts with `copy <source>`.
 - **Breaking: warnings have a kind and a position.** Every warning list that
   held plain strings now holds records with a `kind` name, a `message` and,
   when the warning belongs to one place in the source, a `line` and a
@@ -152,6 +187,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Formatting no longer rewrites lines inside verbatim sections, lowercases
+  attribute values such as `label="Intro"`, or lowercases the whole of a
+  directive written without a colon (`{soc}Hello{eoc}`, `{t My Song}`).
+- A directive value may contain braces (`{comment: Key %{key}, done}`,
+  `format="%{root}m7"`); it was cut at the first `}`.
+- A verbatim section closes on an end directive with a selector
+  (`{eot-guitar}`).
+- An indented directive is read as a directive, and whitespace after a
+  directive no longer adds an empty lyrics line.
+- A line ending in `\` continues on the next line, outside verbatim sections.
+- Chords in parentheses or written with `on` are transposed (`[(Am)]`,
+  `[C on E]`).
+- A configuration file that starts with a byte order mark is read.
+- ABC import keeps text annotations such as `^"D.C."` as annotations
+  (`[*D.C.]`) instead of chords.
+- Plain-text import places chords by display column, so they land on the
+  right character over Japanese and other wide text, and with tabs. It no
+  longer drops chord lines spaced with ideographic spaces, keeps `(x2)`, bar
+  lines and other words on a chord line as annotations, and reads `♯`, `♭`,
+  `on` bass notes and `N.C.`.
+- MusicXML export no longer changes chords such as `Cm11`, `Cm7b9`, `CmM7`,
+  `Cmadd9` or `Caug7` into other chords, and writes the time signature, capo,
+  composer and mid-song key and tempo changes. A chord inside a word no longer
+  splits the word.
+- MusicXML import keeps every chord of a measure without lyrics, applies
+  `<degree>` alterations, reads `minor-11th` and double sharps and flats, and
+  reads a `none` kind as `N.C.`. Title, composer, key, time, tempo and capo are
+  kept in the converted ChordPro.
+- Converting ChordPro to iReal Pro no longer turns minor and major-seventh
+  chords such as `Cm9`, `Cm6`, `CmM7` or `Cmaj9` into major triads, and reads
+  `♯`, `♭` and a lowercase bass note. A chord iReal cannot write is dropped with
+  a warning instead of becoming `C`, `N.C.` becomes iReal's no-chord mark, and
+  `{key: F# minor}` stays minor.
+- A `=` in a title, composer or style no longer makes an `irealb://` URL
+  unreadable.
+- A time signature change in the middle of a song stays where it is instead of
+  replacing the opening time signature.
+- Converting iReal Pro to a ChordPro chart as text keeps the title and composer,
+  and a collection of several songs says that only the first one was converted.
+- The built-in guitar diagrams of B♭maj7, Bmaj7, D♭maj7 and E♭maj7 (and
+  their enharmonic spellings) showed a minor third, so they played a minor
+  major seventh.
+- A chord name with a part that chord diagrams cannot read no longer draws the
+  diagram of the rest. It gets no diagram and an `undrawable-diagram` warning.
+  `C-7` and `C^7` draw the minor and major seventh, `C7sus` suspends the third,
+  and `♭` / `♯` inside an extension are read like `b` / `#`.
+- A `{define}` with frets above the diagram grid no longer has them pulled down
+  to the last row, which changed the chord. The diagram starts higher up the
+  neck or gets more rows, and a shape past fret 24 gets no diagram and a
+  warning.
+- `{define}` and `{chord}` now follow `copy` and `copyall`, including copies of
+  built-in chords and of earlier definitions.
+- Official finger spellings in `{define}` (`x`, `-`, `N` and letters) keep the
+  other finger numbers in place, and letters are drawn on the diagram. A `-` in
+  `frets` mutes the string.
+- A `{define}` without a shape, for example one that only sets a display name,
+  no longer removes the chord from the diagrams at the end of the song.
+- **Breaking: the PDF renderer of the CLI reads `{image}` files next to the
+  song** (changes where relative image paths are looked up). They were looked
+  up in the directory the command ran in, so a song rendered from elsewhere
+  lost its pictures. `chordsketch_render_pdf::render_songs_with_image_dirs`
+  takes the directory of each song. See
+  [the migration note](docs/migration/v0.12.md#images-in-pdf-output).
+- **PDF output no longer loses lyrics at the right edge.** Long lyrics, chord
+  lines, comments, titles and section labels wrap between words, inside the
+  column when `{columns}` is set, and each chord stays above the syllable it
+  belongs to.
+- **PDF output keeps images in a file with several songs**, shows
+  `{image: score.png}` written without `src=`, accepts `scale=50%`, and
+  expands tab characters like the text output. An image that cannot be drawn is
+  reported as an `unreadable-image` or `rejected-image` warning.
+- A character that no PDF font can draw is reported as a `missing-glyph`
+  warning instead of disappearing without a word.
+- **A block without its end directive no longer swallows the rest of the
+  song.** A `{start_of_svg}`, `{start_of_abc}`, `{start_of_ly}` or
+  `{start_of_musicxml}` that is never closed is read as ordinary lines, and it
+  is reported as an `unclosed-section` warning, as are unclosed `tab`, `grid`
+  and `textblock` sections.
+- A line with a syntax error no longer disappears from an export without a
+  trace. The `*_with_warnings` / `*WithWarnings` render functions of the npm,
+  Python, Swift, Kotlin and Ruby packages report it as a `parse-error` warning
+  with its line and column, the other render functions print that warning, and
+  **Export As…** in the VS Code extension says how many lines are missing.
 - **`{transpose}` directives stack** (changes the output of songs that use more
   than one). A later value now adds to the one in force instead of replacing it,
   `{transpose}` without a value goes back to the transposition before the latest

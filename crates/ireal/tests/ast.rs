@@ -277,6 +277,7 @@ fn json_round_trip_handles_every_enum_variant() {
             staff_texts,
             system_break_space: 0,
             beat_grouping_override: None,
+            time_signature: None,
         };
         song.sections.push(Section {
             label,
@@ -543,6 +544,7 @@ fn make_sample() -> IrealSong {
         staff_texts: Vec::new(),
         system_break_space: 0,
         beat_grouping_override: None,
+        time_signature: None,
     };
     let section = Section {
         label: SectionLabel::Letter('A'),

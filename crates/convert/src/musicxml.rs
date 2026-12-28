@@ -9,8 +9,8 @@
 //!
 //! # What is preserved across a round-trip
 //!
-//! - Song title and composer/artist metadata
-//! - Key signature and tempo
+//! - Song title, composer, artist, lyricist, arranger and copyright
+//! - Key and time signature, tempo and capo
 //! - Chord symbols (root, accidental, quality, extension, bass note)
 //! - Lyrics text
 //! - Section structure (verse/chorus/bridge)
@@ -18,6 +18,10 @@
 //! # Limitations
 //!
 //! - Only the first `<part>` of a multi-part MusicXML file is imported.
+//! - A MusicXML document holds one song.
+//!
+//! Both directions return a [`ConversionOutput`](crate::ConversionOutput)
+//! whose warnings list what was dropped or approximated.
 //! - Rhythmic values are not preserved: all exported notes are whole notes.
 //! - Staff notation (pitches, durations, articulations) is discarded on import.
 //! - Chord diagrams, PDF layout settings, and inline markup are not exported.
@@ -39,12 +43,12 @@
 //! song.lines.push(Line::Lyrics(ll));
 //!
 //! // Export to MusicXML
-//! let xml = to_musicxml(&song);
+//! let xml = to_musicxml(&song).output;
 //! assert!(xml.contains("<root-step>C</root-step>"));
 //! assert!(xml.contains("<text>Hello</text>"));
 //!
 //! // Import back
-//! let reimported = from_musicxml(&xml).unwrap();
+//! let reimported = from_musicxml(&xml).unwrap().output;
 //! assert_eq!(reimported.metadata.title.as_deref(), Some("My Song"));
 //! ```
 

@@ -141,7 +141,7 @@ ones.
 | `0` | `EX_OK` | Render, format, or conversion completed successfully. Warnings on stderr do not change this. |
 | `1` | | `fmt --check` found a file that needs formatting, and nothing else went wrong. |
 | `2` | | Invalid command line: an unknown option or bad option value (reported by `clap`), no input file, a malformed `--define`, or more than one input for `convert --to musicxml`. |
-| `65` | `EX_DATAERR` | The input was read but is not valid: a ChordPro parse error, an iReal Pro URL or MusicXML document that cannot be parsed, an input over the size limit, bytes that are not UTF-8, or a format `convert` cannot detect. |
+| `65` | `EX_DATAERR` | The input was read but is not valid: a ChordPro parse error, an iReal Pro URL or MusicXML document that cannot be parsed, an input over the size limit, bytes that are not UTF-8, a format `convert` cannot detect, or several songs for one MusicXML file. |
 | `66` | `EX_NOINPUT` | An input file does not exist or cannot be read. |
 | `70` | `EX_SOFTWARE` | `mcp`: the server could not start, or stopped abnormally. |
 | `73` | `EX_CANTCREAT` | The file named by `-o`, or a file `fmt` rewrites in place, could not be written. |

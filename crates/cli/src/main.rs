@@ -430,6 +430,8 @@ fn main() -> ExitCode {
     }
 
     let mut all_songs: Vec<chordsketch_chordpro::ast::Song> = Vec::new();
+    // `image_dirs[i]` is the folder of the file `all_songs[i]` came from.
+    let mut image_dirs: Vec<std::path::PathBuf> = Vec::new();
     // The exit code is that of the first failure reported; later inputs are
     // still processed so every problem is printed in one run.
     let mut first_failure: Option<Failure> = None;
@@ -456,6 +458,11 @@ fn main() -> ExitCode {
                 first_failure.get_or_insert(Failure::Data);
             }
         }
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        image_dirs.extend(std::iter::repeat_n(dir, result.results.len()));
         all_songs.extend(result.results.into_iter().map(|r| r.song));
     }
 
@@ -476,8 +483,9 @@ fn main() -> ExitCode {
 
     let output = match cli.format {
         Format::Pdf => {
-            let result = chordsketch_render_pdf::render_songs_with_warnings(
+            let result = chordsketch_render_pdf::render_songs_with_image_dirs(
                 &all_songs,
+                &image_dirs,
                 cli.transpose,
                 &config,
             );
@@ -840,8 +848,8 @@ fn run_convert(
     warnings_json: bool,
 ) -> ExitCode {
     use chordsketch_chordpro::{
-        InputFormat, convert_abc, convert_plain_text, detect_format, parse_lenient,
-        song_to_chordpro,
+        InputFormat, ast::Line, convert_abc, convert_plain_text, detect_format,
+        parse_multi_lenient, song_to_chordpro,
     };
     use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 
@@ -869,8 +877,25 @@ fn run_convert(
                 }
             }
         };
-        let result = parse_lenient(&input);
-        let xml = to_musicxml(&result.song);
+        let mut songs: Vec<_> = parse_multi_lenient(&input)
+            .results
+            .into_iter()
+            .map(|result| result.song)
+            .filter(|song| song.lines.iter().any(|line| !matches!(line, Line::Empty)))
+            .collect();
+        if songs.len() > 1 {
+            eprintln!(
+                "error: {file}: the input holds {} songs and a MusicXML file holds one; \
+                 convert them one at a time",
+                songs.len()
+            );
+            return Failure::Data.into();
+        }
+        let converted = to_musicxml(&songs.pop().unwrap_or_default());
+        for warning in &converted.warnings {
+            emit_warning(warnings_json, "convert", warning);
+        }
+        let xml = converted.output;
         let output = output_path.map(str::to_string);
         if let Err(e) = write_text(&output, &xml) {
             eprintln!("error: {e}");
@@ -956,7 +981,12 @@ fn run_convert(
                     combined.push_str("{new_song}\n");
                 }
                 match from_musicxml(&input) {
-                    Ok(song) => combined.push_str(&song_to_chordpro(&song)),
+                    Ok(converted) => {
+                        for warning in &converted.warnings {
+                            emit_warning(warnings_json, "convert", warning);
+                        }
+                        combined.push_str(&song_to_chordpro(&converted.output));
+                    }
                     Err(e) => {
                         let label = if file == "-" {
                             "<stdin>"

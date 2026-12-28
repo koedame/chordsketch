@@ -285,6 +285,10 @@ pub struct Bar {
     /// accepted and stored verbatim so the round-trip stays
     /// lossless.
     pub beat_grouping_override: Option<BeatGrouping>,
+    /// Meter that takes effect from this bar on (URL token `T..` inside
+    /// the chart). `None` keeps the meter already in force; the opening
+    /// meter is [`IrealSong::time_signature`].
+    pub time_signature: Option<TimeSignature>,
 }
 
 impl Bar {
@@ -303,6 +307,7 @@ impl Bar {
             staff_texts: Vec::new(),
             system_break_space: 0,
             beat_grouping_override: None,
+            time_signature: None,
         }
     }
 }

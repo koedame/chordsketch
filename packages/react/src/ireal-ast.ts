@@ -130,6 +130,8 @@ export interface IrealBar {
   chords: IrealBarChord[];
   ending: number | null;
   symbol: IrealMusicalSymbol | null;
+  /** Set on the bar where the time signature changes. */
+  time_signature?: IrealTimeSignature;
 }
 
 /** Section label. Named variants carry no payload; `letter` and

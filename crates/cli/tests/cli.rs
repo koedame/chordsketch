@@ -883,6 +883,17 @@ fn test_convert_auto_detect_unknown_format() {
 }
 
 #[test]
+fn test_convert_to_musicxml_reports_what_it_drops() {
+    Command::cargo_bin("chordsketch")
+        .unwrap()
+        .args(["convert", "--to", "musicxml", "-"])
+        .write_stdin("[H7]la\n")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("H7"));
+}
+
+#[test]
 fn test_convert_invalid_xml_with_from_musicxml() {
     // Malformed XML with --from musicxml should produce an error.
     Command::cargo_bin("chordsketch")
@@ -1720,5 +1731,41 @@ fn when_fmt_is_given_a_symlink_the_target_is_formatted_and_the_link_is_kept() {
     assert_eq!(
         std::fs::read_to_string(&real).unwrap(),
         "{start_of_chorus}\n"
+    );
+}
+
+#[test]
+fn pdf_images_are_found_next_to_each_song_file() {
+    let jpeg: &[u8] = &[
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x10, 0x00, 0x10,
+        0x03,
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let mut songs = Vec::new();
+    for name in ["one", "two"] {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.jpg")), jpeg).unwrap();
+        let song = dir.join("song.cho");
+        std::fs::write(
+            &song,
+            format!("{{title: {name}}}\n{{image: src={name}.jpg}}\n"),
+        )
+        .unwrap();
+        songs.push(song);
+    }
+    let output = Command::cargo_bin("chordsketch")
+        .unwrap()
+        .current_dir(root.path())
+        .args(["-f", "pdf"])
+        .args(&songs)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .matches("/Subtype /Image")
+            .count(),
+        2
     );
 }
