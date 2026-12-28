@@ -638,7 +638,8 @@ jobs:
     # build; a maintainer installs it and merges. The repository exists only
     # once the first submission is accepted, so until then the job generates
     # the files and stops, as it does for prerelease tags. `publishable.yml`
-    # runs the `Generate Flathub files` step before every merge.
+    # runs the `Generate Flathub files` step nightly and on pull requests
+    # that touch packaging.
     needs: [release]
     runs-on: ubuntu-24.04
     environment: flathub

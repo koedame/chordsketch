@@ -7,7 +7,8 @@ publishing, and it is imported by both places that check them:
 
   - `scripts/check-publishable.py`, which `.github/workflows/publishable.yml`
     runs in the merge queue, on every push to `main`, nightly, and on the
-    pull requests `packaging_reasons` picks out;
+    pull requests `packaging_reasons` picks out (the Flathub and MacPorts
+    jobs only nightly and on those pull requests);
   - `scripts/publish-registries.py`, which `publish-registries.yml` runs
     before it publishes crates.io and npm — for the release commit in the
     release preflight, and again for the upload itself.
@@ -2468,13 +2469,14 @@ def channel_check(channel_id: str, kind: str, package: str) -> str | None:
 
 # `publishable.yml` runs every job above on a pull request only when the pull
 # request changes one of these paths or adds a file over LARGE_FILE_BYTES.
-# The merge queue, `main` and the nightly run always run every job
-# so a change this list misses is still stopped before it lands;
-# the list only decides whether the author hears about it while the pull
-# request is open. A pattern without a `/` matches a file name anywhere in
-# the tree; a pattern with one matches the whole path. Every pattern has to
-# match a file in the tree (`test_publish_checks.py`), so a rename that
-# orphans one fails rather than silently narrowing the list.
+# The merge queue runs every job but Flathub and MacPorts, so a change this
+# list misses is still stopped there before it lands, and the list only
+# decides whether the author hears about it while the pull request is open.
+# For Flathub and MacPorts the list is the only gate before landing: what it
+# misses is reported by the nightly run. A pattern without a `/` matches a
+# file name anywhere in the tree; a pattern with one matches the whole path.
+# Every pattern has to match a file in the tree (`test_publish_checks.py`),
+# so a rename that orphans one fails rather than silently narrowing the list.
 PACKAGING_PATHS = (
     # What a package declares: its manifest, lockfile, build and the files it
     # ships or leaves out.
