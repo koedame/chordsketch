@@ -24,11 +24,11 @@ import { formatSectionLabelForPrompt } from './ireal-bar-grid-defaults';
 export function parseIrealSectionLabel(s: string): IrealSectionLabel | null {
   const trimmed = s.trim();
   if (trimmed === '') return null;
-  if (trimmed.length === 1) {
-    const upper = trimmed.toUpperCase();
-    if (upper >= 'A' && upper <= 'Z') {
-      return { kind: 'letter', value: upper };
-    }
+  // Test the typed character itself, not its upper-case form: `ß`
+  // upper-cases to two characters (`SS`), and a letter label is always
+  // exactly one A–Z character.
+  if (/^[a-z]$/i.test(trimmed)) {
+    return { kind: 'letter', value: trimmed.toUpperCase() };
   }
   switch (trimmed.toLowerCase()) {
     case 'verse':

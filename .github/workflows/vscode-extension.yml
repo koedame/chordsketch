@@ -98,6 +98,10 @@ jobs:
         run: npm test
         working-directory: packages/vscode-extension
 
+      # The completion integration test starts the real language server.
+      - name: Build chordsketch-lsp
+        run: cargo build --locked -p chordsketch-lsp
+
       # Extension-host integration tests via @vscode/test-cli. Runs after
       # the composite's build so the compiled `dist/extension.js` is available for
       # the extension development host to load; that build is

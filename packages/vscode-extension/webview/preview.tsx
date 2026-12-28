@@ -161,8 +161,10 @@ function App(): JSX.Element {
     };
   }, []);
 
-  // Persist transpose whenever it changes.
+  // Persist transpose whenever it changes, and tell the extension host,
+  // which exports the song in the key shown here.
   useEffect(() => {
+    vscode.postMessage({ type: 'transpose-changed', transpose });
     vscode.setState({
       ...safeGetState(vscode.getState()),
       transpose,

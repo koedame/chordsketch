@@ -48,7 +48,10 @@ EXPECTED_PERMISSIONS: list[object] = [
     "process:allow-restart",
     {
         "identifier": "opener:allow-open-url",
-        "allow": [{"url": "https://github.com/koedame/chordsketch"}],
+        "allow": [
+            {"url": "https://github.com/koedame/chordsketch"},
+            {"url": "https://github.com/koedame/chordsketch/issues/new"},
+        ],
     },
 ]
 
@@ -150,7 +153,7 @@ class CapabilityTests(unittest.TestCase):
                 "boundary",
             )
 
-    def test_opener_is_scoped_to_the_project_homepage_only(self):
+    def test_opener_is_scoped_to_the_homepage_and_the_new_issue_page_only(self):
         capability = load(CAPABILITIES_DIR / "default.json")
         openers = [
             p
@@ -159,7 +162,11 @@ class CapabilityTests(unittest.TestCase):
         ]
         self.assertEqual(len(openers), 1)
         self.assertEqual(
-            openers[0]["allow"], [{"url": "https://github.com/koedame/chordsketch"}]
+            openers[0]["allow"],
+            [
+                {"url": "https://github.com/koedame/chordsketch"},
+                {"url": "https://github.com/koedame/chordsketch/issues/new"},
+            ],
         )
         self.assertNotIn("deny", openers[0])
 

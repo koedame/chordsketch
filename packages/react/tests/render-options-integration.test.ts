@@ -12,7 +12,7 @@ describe('useChordRender given only one render option', () => {
     ['config', { config: 'ukulele' }],
     ['transpose', { transpose: 2 }],
   ])('renders when only %s is set', async (_name, options) => {
-    const { result } = renderHook(() => useChordRender('{title: T}\n[C]Hi', 'text', options));
+    const { result } = renderHook(() => useChordRender('{title: T}\n[C]Hi', { format: 'text', ...options }));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBeNull();

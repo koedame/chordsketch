@@ -29,7 +29,7 @@ allows:
 - **Trailing commas**: in arrays and objects
 - **Unquoted keys**: `settings: {}` instead of `"settings": {}`
 - **Single-quoted strings**: `'value'` in addition to `"value"`
-- **Dot-separated keys**: `pdf.chorus.indent = 20` as a shorthand for nested
+- **Dot-separated keys**: `pdf.margins.top = 36` as a shorthand for nested
   objects
 - **Optional outer braces**: the top-level `{ }` may be omitted
 

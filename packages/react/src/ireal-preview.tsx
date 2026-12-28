@@ -26,7 +26,7 @@ export interface IrealPreviewProps {
    * stub. Production callers should leave the default.
    * @internal
    */
-  loader?: IrealRenderLoader;
+  wasmLoader?: IrealRenderLoader;
 }
 
 /**
@@ -58,9 +58,9 @@ export function IrealPreview({
   className,
   style,
   errorFallback,
-  loader,
+  wasmLoader,
 }: IrealPreviewProps): JSX.Element {
-  const { svg, loading, error } = useIrealRender(source, loader);
+  const { svg, loading, error } = useIrealRender(source, wasmLoader);
 
   const errorNode = useMemo<ReactNode>(() => {
     if (error === null) return null;

@@ -14,7 +14,7 @@ import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import * as path from 'path';
 import { escapeHtmlAttr, parseSerializedState } from './preview-helpers.js';
-import { setCapoInSource } from './capo-edit.js';
+import { changedLines, setCapoInSource } from './capo-edit.js';
 
 /** Message types sent from the extension host to the WebView. */
 type ExtToWebview = { type: 'update'; text: string } | { type: 'transpose'; delta: 1 | -1 };
@@ -24,7 +24,8 @@ type WebviewToExt =
   | { type: 'ready' }
   | { type: 'error'; message: string }
   | { type: 'warning'; message: string }
-  | { type: 'edit-capo'; capo: number };
+  | { type: 'edit-capo'; capo: number }
+  | { type: 'transpose-changed'; transpose: number };
 
 /**
  * Type guard for messages received from the WebView.
@@ -45,6 +46,9 @@ function isWebviewToExt(raw: unknown): raw is WebviewToExt {
   }
   if (r['type'] === 'edit-capo') {
     return typeof r['capo'] === 'number' && Number.isFinite(r['capo']);
+  }
+  if (r['type'] === 'transpose-changed') {
+    return Number.isInteger(r['transpose']);
   }
   return false;
 }
@@ -104,6 +108,14 @@ export function notifyTranspose(documentUri: string, delta: 1 | -1): void {
   if (panel) {
     panel.transpose(delta);
   }
+}
+
+/**
+ * The semitone offset the preview of the given document is showing, or 0
+ * when no preview is open for it.
+ */
+export function previewTranspose(documentUri: string): number {
+  return panels.get(documentUri)?.shownTranspose ?? 0;
 }
 
 /** Disposes all open preview panels. Called on extension deactivation. */
@@ -230,6 +242,8 @@ class PreviewPanel {
   private readonly document: vscode.TextDocument;
   private debounceTimer: NodeJS.Timeout | undefined;
   private pendingText: string | undefined;
+  /** Semitone offset the WebView last reported. */
+  shownTranspose = 0;
   /** Lazily created output channel for surfacing render errors from this panel. */
   private outputChannel: vscode.OutputChannel | undefined;
   /** Set to true once the panel is disposed so stale timer callbacks are no-ops. */
@@ -301,7 +315,9 @@ class PreviewPanel {
       }
       if (raw.type === 'ready') {
         // WebView is ready — send the current document content.
-        this.sendUpdate(this.document.getText());
+        this.sendCurrentText().catch((error: unknown) => {
+          void vscode.window.showErrorMessage(`ChordSketch: could not read the song: ${error}`);
+        });
       } else if (raw.type === 'error') {
         // The WebView surfaces render errors; they are also displayed inline
         // in the panel so we only log here and don't show a notification.
@@ -319,34 +335,51 @@ class PreviewPanel {
           this.outputChannel = vscode.window.createOutputChannel('ChordSketch Preview');
         }
         this.outputChannel.appendLine(`Preview warning: ${raw.message}`);
+      } else if (raw.type === 'transpose-changed') {
+        this.shownTranspose = raw.transpose;
       } else if (raw.type === 'edit-capo') {
-        // Capo +/− was clicked in the WebView toolbar. Recompute the new
-        // document text against the LIVE `TextDocument` (not the snapshot
-        // the WebView held when the user clicked) so concurrent edits in
-        // the editor pane are not clobbered.
-        void this.applyCapoEdit(raw.capo);
+        // Capo +/− was clicked in the WebView toolbar.
+        this.applyCapoEdit(raw.capo).catch((error: unknown) => {
+          void vscode.window.showErrorMessage(`ChordSketch: could not set the capo: ${error}`);
+        });
       }
     });
   }
 
   /**
+   * The document as it is now. The one the panel was opened with stops
+   * being synchronised once VS Code closes it, and reopening the same
+   * file yields a new `TextDocument`.
+   */
+  private currentDocument(): Thenable<vscode.TextDocument> {
+    return vscode.workspace.openTextDocument(this.document.uri);
+  }
+
+  /** Sends the current document content to a WebView that has just loaded. */
+  private async sendCurrentText(): Promise<void> {
+    const document = await this.currentDocument();
+    if (!this.disposed) this.sendUpdate(document.getText());
+  }
+
+  /**
    * Rewrites the source document so its `{capo: N}` directive matches
-   * `nextCapo`. Applied via `WorkspaceEdit` against the live
-   * `TextDocument`; the resulting `onDidChangeTextDocument` echoes a
-   * fresh `update` message back to the WebView through the regular
-   * debounced path.
+   * `nextCapo`, replacing only the lines that change. The resulting
+   * `onDidChangeTextDocument` echoes a fresh `update` message back to
+   * the WebView through the regular debounced path.
    */
   private async applyCapoEdit(nextCapo: number): Promise<void> {
+    const document = await this.currentDocument();
     if (this.disposed) return;
-    const current = this.document.getText();
+    const current = document.getText();
     const updated = setCapoInSource(current, nextCapo);
     if (updated === current) return;
+    const change = changedLines(current, updated);
     const edit = new vscode.WorkspaceEdit();
-    const fullRange = new vscode.Range(
-      this.document.positionAt(0),
-      this.document.positionAt(current.length),
+    const range = new vscode.Range(
+      document.positionAt(change.start),
+      document.positionAt(change.end),
     );
-    edit.replace(this.document.uri, fullRange, updated);
+    edit.replace(document.uri, range, change.text);
     await vscode.workspace.applyEdit(edit);
   }
 
