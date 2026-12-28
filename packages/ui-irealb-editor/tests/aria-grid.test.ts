@@ -9,6 +9,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createIrealbEditor, type IrealbWasm } from '../src/index';
 import type { IrealSong } from '../src/ast';
+import { chartJson, documentJson } from './document.js';
 
 /** Build a song with `barsCount` bars in a single section. Only the
  * barIndex matters for the grid-shape tests, so the chord values are
@@ -57,14 +58,14 @@ function makeStubWasm(song: IrealSong): IrealbWasm & {
   serializeIrealb: ReturnType<typeof vi.fn>;
 } {
   const parseIrealb = vi.fn((input: string): string => {
-    if (input === SAMPLE_URL) return JSON.stringify(song);
+    if (input === SAMPLE_URL) return documentJson(JSON.stringify(song));
     if (input.startsWith('irealb://json:')) {
-      return decodeURIComponent(input.slice('irealb://json:'.length));
+      return documentJson(decodeURIComponent(input.slice('irealb://json:'.length)));
     }
     throw new Error(`stub parseIrealb: unknown URL: ${input}`);
   });
   const serializeIrealb = vi.fn(
-    (input: string): string => `irealb://json:${encodeURIComponent(input)}`,
+    (input: string): string => `irealb://json:${encodeURIComponent(chartJson(input))}`,
   );
   return { parseIrealb, serializeIrealb };
 }

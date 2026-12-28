@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { initWasm } from './wasm-init';
 
-import type { IrealSong } from './ireal-ast';
+import type { IrealDocument } from './ireal-ast';
 
 // Narrow subset of the `@chordsketch/wasm` module surface this hook
 // touches. The actual module is dynamically imported at runtime so
@@ -16,9 +16,9 @@ interface IrealParser {
 
 /** Result returned by {@link useIrealParse}. */
 export interface UseIrealParseResult {
-  /** Parsed song. `null` while wasm initialises, while a parse is in
-   * flight, or after the most recent parse failed. */
-  song: IrealSong | null;
+  /** Parsed document: one song per chart in the URL. `null` while wasm
+   * initialises and until the first parse succeeds. */
+  ast: IrealDocument | null;
   /** `true` while wasm is loading or a parse is in flight. */
   loading: boolean;
   /** Most recent parse / wasm-init error, or `null`. */
@@ -36,13 +36,13 @@ const defaultLoader: IrealWasmLoader = () =>
   import('@chordsketch/wasm') as Promise<IrealParser>;
 
 /**
- * Parse an `irealb://` URL into an {@link IrealSong} via
+ * Parse an `irealb://` URL into an {@link IrealDocument} via
  * `@chordsketch/wasm`'s `parseIrealb`. The wasm module is loaded once
  * per hook instance and reused across re-renders; the parse is
  * memoised against `source` so an unchanged input is not re-parsed.
  *
  * Errors are surfaced via the returned `error` state, not thrown —
- * the hook keeps the previous `song` visible so a transient invalid
+ * the hook keeps the previous `ast` visible so a transient invalid
  * URL does not blank the editor. Consumers decide whether to render
  * the error inline.
  */
@@ -50,7 +50,7 @@ export function useIrealParse(
   source: string,
   loader: IrealWasmLoader = defaultLoader,
 ): UseIrealParseResult {
-  const [song, setSong] = useState<IrealSong | null>(null);
+  const [ast, setAst] = useState<IrealDocument | null>(null);
   // Start `loading: false` for an empty source — no wasm work
   // happens in that path, so consumers see a stable `false` rather
   // than a brief flicker of `true` on first render.
@@ -82,7 +82,7 @@ export function useIrealParse(
         const parser = parserRef.current;
         if (!shouldParse) {
           if (cancelled) return;
-          setSong(null);
+          setAst(null);
           setError(null);
           // Reset loading in case a prior run called setLoading(true)
           // and was then cancelled before it could call setLoading(false)
@@ -101,9 +101,9 @@ export function useIrealParse(
         // contract bug noticeable in the field instead of
         // looking like ordinary user error.
         const json = parser.parseIrealb(source);
-        let parsed: IrealSong;
+        let parsed: IrealDocument;
         try {
-          parsed = JSON.parse(json) as IrealSong;
+          parsed = JSON.parse(json) as IrealDocument;
         } catch (jsonError) {
           throw new Error(
             `Invalid AST JSON from @chordsketch/wasm.parseIrealb: ${
@@ -112,13 +112,13 @@ export function useIrealParse(
           );
         }
         if (cancelled) return;
-        setSong(parsed);
+        setAst(parsed);
         setError(null);
       } catch (e) {
         if (cancelled) return;
         const err = e instanceof Error ? e : new Error(String(e));
         setError(err);
-        // Deliberately keep the previous `song` so a transient
+        // Deliberately keep the previous `ast` so a transient
         // invalid edit does not blank the preview.
       } finally {
         if (!cancelled && shouldParse) {
@@ -134,5 +134,5 @@ export function useIrealParse(
     };
   }, [source]);
 
-  return { song, loading, error };
+  return { ast, loading, error };
 }

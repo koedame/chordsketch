@@ -12,6 +12,7 @@ import {
   type IrealbWasm,
 } from '../src/index';
 import type { IrealSong, SectionLabel } from '../src/ast';
+import { chartJson, documentJson } from './document.js';
 
 const SAMPLE_SONG: IrealSong = {
   title: 'Structural Sample',
@@ -62,14 +63,14 @@ function makeStubWasm(): IrealbWasm & {
   serializeIrealb: ReturnType<typeof vi.fn>;
 } {
   const parseIrealb = vi.fn((input: string): string => {
-    if (input === SAMPLE_URL) return JSON.stringify(SAMPLE_SONG);
+    if (input === SAMPLE_URL) return documentJson(JSON.stringify(SAMPLE_SONG));
     if (input.startsWith('irealb://json:')) {
-      return decodeURIComponent(input.slice('irealb://json:'.length));
+      return documentJson(decodeURIComponent(input.slice('irealb://json:'.length)));
     }
     throw new Error(`stub parseIrealb: unknown URL: ${input}`);
   });
   const serializeIrealb = vi.fn(
-    (input: string): string => `irealb://json:${encodeURIComponent(input)}`,
+    (input: string): string => `irealb://json:${encodeURIComponent(chartJson(input))}`,
   );
   return { parseIrealb, serializeIrealb };
 }

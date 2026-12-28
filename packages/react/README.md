@@ -519,7 +519,9 @@ export function ChartEditor() {
 Edits to title / composer / style / key root + accidental + mode /
 time numerator + denominator / tempo / transpose round-trip through
 `@chordsketch/wasm`'s `parseIrealb` / `serializeIrealb` and fire
-`onSourceChange` with the new URL. The bar grid is fully interactive:
+`onSourceChange` with the new URL. With a playlist URL the grid edits
+the first chart and writes the other charts and the playlist name back
+unchanged. The bar grid is fully interactive:
 
 - **Structural editing.** Per-section rename / move up / move
   down / delete + a `+ Add section` trailer; per-bar move left /
@@ -573,14 +575,14 @@ metadata strings are escaped before being placed inside the SVG.
 ```tsx
 import { useIrealParse, useIrealSerialize, useIrealRender } from '@chordsketch/react';
 
-const { song, loading: parsing, error: parseError } = useIrealParse(url);
-const { url: nextUrl } = useIrealSerialize(song);
+const { ast, loading: parsing, error: parseError } = useIrealParse(url);
+const { url: nextUrl } = useIrealSerialize(ast);
 const { svg } = useIrealRender(url);
 ```
 
-`useIrealParse` returns the typed AST (`IrealSong`).
-`useIrealSerialize` produces a stable `irealb://` URL string from an
-edited AST. `useIrealRender` is a convenience for the SVG render
+`useIrealParse` returns the typed document (`IrealDocument`), with one
+`IrealSong` per chart of the URL.
+`useIrealSerialize` produces a stable URL string from an edited document. `useIrealRender` is a convenience for the SVG render
 path. All three lazy-load `@chordsketch/wasm` and reuse the
 initialised module across re-renders.
 
@@ -591,6 +593,7 @@ is re-exported on the package boundary:
 
 ```ts
 import type {
+  IrealDocument,
   IrealSong,
   IrealSection,
   IrealBar,

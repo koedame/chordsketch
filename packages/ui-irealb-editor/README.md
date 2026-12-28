@@ -108,10 +108,15 @@ interface CreateIrealbEditorOptions {
 }
 
 interface IrealbWasm {
-  parseIrealb(input: string): string;     // URL  -> AST JSON
-  serializeIrealb(input: string): string; // AST JSON -> URL
+  parseIrealb(input: string): string;     // URL  -> document JSON
+  serializeIrealb(input: string): string; // document JSON -> URL
 }
 ```
+
+The document is described in
+[`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+With a playlist URL the form edits the first chart and writes the other
+charts and the playlist name back unchanged.
 
 The `EditorAdapter` returned exposes a small, self-contained
 contract: `getValue` / `setValue` / `onChange` / `destroy`, plus

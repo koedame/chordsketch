@@ -21,7 +21,7 @@
 // musical symbol). Structural section / bar edits arrive in #2365,
 // keyboard navigation + ARIA in #2368.
 
-import type { Bar, IrealSong, Section, SectionLabel } from './ast.js';
+import type { Bar, IrealDocument, IrealSong, Section, SectionLabel } from './ast.js';
 import { clearChildren, el } from './dom.js';
 import { openBarPopover, type BarPopoverHandle } from './popover.js';
 import {
@@ -32,7 +32,7 @@ import {
 } from './render.js';
 import { IrealbEditorState, type IrealbWasm, makeStateFromUrl } from './state.js';
 
-export type { IrealSong, MusicalSymbol, SectionLabel } from './ast.js';
+export type { IrealDocument, IrealSong, MusicalSymbol, SectionLabel } from './ast.js';
 export { canonicalSymbolText } from './ast.js';
 export type { IrealbWasm } from './state.js';
 export { SAMPLE_IREALB } from './sample.js';
@@ -128,7 +128,7 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
 
   const state = initialValue.length > 0
     ? makeStateFromUrl(wasm, initialValue)
-    : new IrealbEditorState(wasm, makeEmptySong());
+    : new IrealbEditorState(wasm, makeEmptyDocument());
 
   const changeHandlers = new Set<(value: string) => void>();
   let renderHandle: RenderHandle | null = null;
@@ -599,7 +599,7 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
         popoverHandle = null;
       }
       if (value.length === 0) {
-        state.song = makeEmptySong();
+        state.load(makeEmptyDocument());
       } else {
         state.loadFromUrl(value);
       }
@@ -626,6 +626,10 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
       clearChildren(element);
     },
   };
+}
+
+function makeEmptyDocument(): IrealDocument {
+  return { formatVersion: 1, name: null, songs: [makeEmptySong()] };
 }
 
 /** Empty-chart factory used for the `initialValue === ''` path and

@@ -225,6 +225,19 @@ export interface TimeSignature {
   denominator: number;
 }
 
+/**
+ * The document `parseIrealb` returns and `serializeIrealb` accepts. A
+ * single chart is a document with one song; a playlist URL yields several.
+ * The format is described in `docs/json-format.md` of the ChordSketch
+ * repository.
+ */
+export interface IrealDocument {
+  formatVersion: 1;
+  /** Name of an `irealbook://` playlist, or `null`. */
+  name: string | null;
+  songs: IrealSong[];
+}
+
 /** A single iReal Pro chart. Mirrors the Rust `IrealSong` struct
  * field-for-field. `key_signature` / `time_signature` are
  * snake_cased to match the wasm JSON output verbatim. */

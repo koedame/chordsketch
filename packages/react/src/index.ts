@@ -289,6 +289,7 @@ export type {
   IrealMusicalSymbol,
   IrealSection,
   IrealSectionLabel,
+  IrealDocument,
   IrealSong,
   IrealTimeSignature,
 } from './ireal-ast';

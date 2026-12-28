@@ -52,14 +52,12 @@ declare module '@chordsketch/wasm' {
   export function serializeIrealb(input: string): string;
   export function chordTypography(chord_json: string): string;
   // ChordPro parse-to-AST binding (#2475). Returns the parsed
-  // `Song` AST as a JSON string — TS shape declared in
-  // `packages/react/src/chordpro-ast.ts` (`ChordproSong`).
+  // document as a JSON string — TS shape declared in
+  // `packages/react/src/chordpro-ast.ts` (`ChordproDocument`).
   export function parseChordpro(input: string, options?: RenderOptions): string;
   // `*WithWarnings` variants surface the lenient parser's recovered
   // `ParseError` messages alongside the AST so the React preview can
-  // render them (round-1 fix for PR #2455). Also carry the
-  // `transposedKey` field — present only when the source's `{key}`
-  // sounds different from what is written. Match the
+  // render them (round-1 fix for PR #2455). Match the
   // `ParseChordproResult` shape defined in
   // `crates/wasm/src/lib.rs`.
   export function parseChordproWithWarnings(
@@ -68,7 +66,6 @@ declare module '@chordsketch/wasm' {
   ): {
     ast: string;
     warnings: ChordSketchWarning[];
-    transposedKey?: string;
   };
   export default function init(): Promise<void>;
 }
