@@ -8,8 +8,7 @@ repository = "https://github.com/koedame/chordsketch"
 
 [grammars.chordpro]
 repository = "https://github.com/koedame/chordsketch"
-# Update this to the commit hash after merging to main
-rev = "REPLACE_WITH_MERGED_COMMIT"
+rev = "89ce596d9467993740ad969c440c6413c4ca8e97"
 path = "packages/tree-sitter-chordpro"
 
 [language_servers.chordsketch-lsp]

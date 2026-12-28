@@ -25,6 +25,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the warnings of the MCP server's `validate_chordpro` are objects. The
   [v0.12 migration guide](docs/migration/v0.12.md#warnings) shows the change
   for each surface.
+- **Breaking: configuration keys that changed nothing are removed.** The
+  built-in defaults and the configuration guide listed keys that no renderer
+  read: `settings.columns`, `settings.suppress_empty_chords`,
+  `settings.lyrics_only`, `keys.force-common`, `keys.flats`, `pdf.papersize`,
+  `pdf.theme`, `pdf.fonts`, `pdf.spacing`, `pdf.chorus`, `pdf.columns.gap`,
+  `html.styles`, `chords.show`, `chords.capo.show`, `metadata.separator`,
+  `instrument.description`, `tuning` and `diagrams.strings`. Setting one still
+  does nothing, so output does not change. A song that overrides an `html.`,
+  `chords.`, `metadata.` or `tuning` key with `{+config.…}` now gets a warning.
+- **Breaking: `diagrams.instrument` is now `instrument.type`.** One key sets
+  the instrument, for chord diagrams as well as for selectors. The old name is
+  no longer read. See
+  [the v0.12 migration guide](docs/migration/v0.12.md#configuration).
+- **Breaking: `--instrument` and the instrument presets change the chord
+  diagrams.** `{diagrams}` without an instrument now draws `instrument.type`,
+  so `--instrument ukulele` and `-c ukulele` draw ukulele diagrams (they drew
+  guitar diagrams before). `{diagrams: guitar}` and other named instruments
+  are unaffected.
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
@@ -52,6 +70,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied anywhere;
   [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
   has the full table.
+- **Breaking: the MusicXML converter moved into `chordsketch-convert`.** The
+  `chordsketch-convert-musicxml` crate is no longer published; use
+  `chordsketch_convert::musicxml` for `from_musicxml`, `to_musicxml`,
+  `ImportError` and `MAX_INPUT_BYTES`. The functions behave as before, and the
+  `chordsketch` command is unchanged. See
+  [the migration guide](docs/migration/v0.12.md).
+- **Breaking: `ConversionError::NotImplemented` is removed.** No conversion
+  ever returned it.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
@@ -59,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`settings.transpose` works in the bindings.** Only the CLI applied it. A
+  configuration passed to the npm, WebAssembly, Python, Swift, Kotlin or Ruby
+  packages, or to a Rust renderer, now transposes the chords too, on top of the
+  `transpose` argument. Code that read the value itself and also passed it as
+  `transpose` now transposes twice.
+- **A comment with a selector is drawn when the selector matches.**
+  `{comment-piano: …}` and the other comment directives with an instrument or
+  user suffix never appeared in the CLI output, whatever was selected.
+- **`diagrams.frets` applies to the built-in chord shapes.** It changed only
+  diagrams of chords the song `{define}`s; `Am`, `C` and the other built-in
+  shapes always showed five frets. A value smaller than a shape needs shows as
+  many frets as the shape needs.
 - **PDF: enlarged text no longer overlaps.** Text made larger with a size
   directive was drawn over the line above it, and over its own chords. A
   `{chorus}` recall now also keeps the directives set inside the chorus.
@@ -79,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title, and the text after `{columns: 1}` was drawn over the first column.
   Every column now starts where `{columns}` appears, and the text after a
   column layout continues below its longest column.
+- **The Zed extension can be installed as a dev extension.** Building it from
+  a checkout failed because Cargo took it for a member of the repository's
+  workspace, and `extension.toml` named a placeholder where the grammar's
+  commit belongs.
 
 ## [0.11.0] - 2026-12-23
 

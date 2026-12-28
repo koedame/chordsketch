@@ -22,20 +22,26 @@ first to notice:
   7. The napi tarballs are traced to napi.yml's build provenance before
      anything installs or runs them, and again before they are published.
   8. The job that holds the OIDC token runs none of the packages' code: the
-     checks that install and run it are in a job with no `id-token`.
+     checks that build, install and run it are in a job with no `id-token`.
+  9. What npm would upload from a staged tarball is the package it is staged
+     as: one manifest, with its name, version and `publishConfig`.
 
-Stdlib `unittest` only. Nothing here touches the network.
+Stdlib `unittest` only, and the `npm` the manifests are read with. Nothing
+here touches the network.
 """
 
 from __future__ import annotations
 
 import contextlib
+import gzip
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -132,6 +138,31 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(os.access(script, os.X_OK), f"{script} is not executable")
 
 
+def tar_entry(path: str, manifest: dict) -> bytes:
+    data = json.dumps(manifest).encode()
+    info = tarfile.TarInfo(path)
+    info.size = len(data)
+    return info.tobuf() + data + b"\0" * (-len(data) % tarfile.BLOCKSIZE)
+
+
+def tar_gz(*blocks: bytes) -> bytes:
+    return gzip.compress(b"".join(blocks) + b"\0" * 2 * tarfile.BLOCKSIZE)
+
+
+def repo_manifest(package: str, **changes: object) -> dict:
+    repo = publish.npm_manifest_in_repo(REPO_ROOT, package)
+    return {key: repo[key] for key in ("name", "version", "publishConfig") if key in repo} | changes
+
+
+def stage(out: Path, package: str, tarball: bytes | None = None) -> None:
+    """Leave `package`'s tarball in `out` the way `npm-check` does."""
+    name = publish.checks.npm_tarball_name(package, publish.npm_version(REPO_ROOT, package))
+    if tarball is None:
+        tarball = tar_gz(tar_entry("package/package.json", repo_manifest(package)))
+    (out / name).write_bytes(tarball)
+    (out / publish.STAGED_LIST).write_text(f"{name}\n")
+
+
 def job_block(job: str) -> str:
     """The text of one top-level job of publish-registries.yml."""
     match = re.search(rf"^  {re.escape(job)}:\n((?:    .*\n|\n)+)", WORKFLOW.read_text(), re.MULTILINE)
@@ -140,11 +171,29 @@ def job_block(job: str) -> str:
 
 
 class CredentialSeparationTest(unittest.TestCase):
-    def test_the_job_that_runs_the_packages_code_has_no_id_token_and_no_environment(self) -> None:
-        block = job_block("npm-check")
-        self.assertNotIn("id-token", block)
-        self.assertNotIn("environment:", block)
-        self.assertIn("publish-registries.py npm-check", block)
+    def test_the_jobs_that_run_the_packages_code_have_no_id_token_and_no_environment(self) -> None:
+        for job, command in (("crates-check", "crates"), ("npm-check", "npm-check")):
+            with self.subTest(job=job):
+                block = job_block(job)
+                self.assertNotIn("id-token", block)
+                self.assertNotIn("environment:", block)
+                self.assertIn(f"publish-registries.py {command}", block)
+
+    def test_the_job_that_holds_the_crates_id_token_compiles_nothing(self) -> None:
+        block = job_block("crates-io")
+        self.assertIn("id-token: write", block)
+        commands = [line.strip() for line in block.splitlines() if not line.strip().startswith("#")]
+        cargo = [line for line in commands if re.search(r"\bcargo \w", line)]
+        self.assertTrue(cargo)
+        for line in cargo:
+            self.assertRegex(line, r"^cargo publish (--dry-run )?--no-verify --locked ")
+        self.assertFalse([line for line in commands if "publish-registries.py" in line or "cache" in line])
+
+    def test_the_crates_publish_job_waits_for_the_checks(self) -> None:
+        self.assertIn("needs: [plan, crates-check]", job_block("crates-io"))
+
+    def test_older_versions_are_not_marked_when_a_job_of_the_publish_failed(self) -> None:
+        self.assertIn("needs: [plan, crates-check, crates-io, npm-check, npm]", job_block("yank-old-versions"))
 
     def test_the_job_that_holds_the_id_token_runs_only_the_exchange_and_the_publish(self) -> None:
         block = job_block("npm")
@@ -222,12 +271,11 @@ class PublishFromStagedTest(unittest.TestCase):
         published.assert_not_called()
         self.assertIn("was not checked and staged by npm-check", printed.getvalue())
 
+    @unittest.skipUnless(shutil.which("npm"), "npm is not on PATH")
     def test_a_staged_non_napi_package_is_published_without_running_any_check(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch)
-            name = publish.checks.npm_tarball_name("@chordsketch/wasm", publish.npm_version(REPO_ROOT, "@chordsketch/wasm"))
-            (out / name).write_text("tarball")
-            (out / publish.STAGED_LIST).write_text(f"{name}\n")
+            stage(out, "@chordsketch/wasm")
             with (
                 mock.patch.object(publish, "publish_npm_packages", return_value=[]) as published,
                 mock.patch.object(publish.checks, "npm_problems") as built,
@@ -239,13 +287,12 @@ class PublishFromStagedTest(unittest.TestCase):
         built.assert_not_called()
         ran.assert_not_called()
 
+    @unittest.skipUnless(shutil.which("npm"), "npm is not on PATH")
     def test_a_staged_napi_tarball_is_verified_again_before_it_is_published(self) -> None:
         package = next(p for p in publish.checks.NPM_PACKAGES if publish.checks.is_napi(p))
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch)
-            name = publish.checks.npm_tarball_name(package, publish.npm_version(REPO_ROOT, package))
-            (out / name).write_text("tarball")
-            (out / publish.STAGED_LIST).write_text(f"{name}\n")
+            stage(out, package)
             printed = io.StringIO()
             with (
                 mock.patch.object(publish, "run", return_value=mock.Mock(returncode=1)),
@@ -256,6 +303,74 @@ class PublishFromStagedTest(unittest.TestCase):
         self.assertEqual(code, 1)
         published.assert_not_called()
         self.assertIn("has no build provenance from napi.yml", printed.getvalue())
+
+
+@unittest.skipUnless(shutil.which("npm"), "npm is not on PATH")
+class StagedManifestTest(unittest.TestCase):
+    PACKAGE = "@chordsketch/wasm"
+
+    def run_npm(self, tarball: bytes, mode: str = "publish") -> tuple[int, str, mock.Mock]:
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            stage(out, self.PACKAGE, tarball)
+            with (
+                mock.patch.object(publish, "publish_npm_packages", return_value=[]) as published,
+                mock.patch.object(publish, "github_id_token", return_value="id-token"),
+                mock.patch.object(publish, "npm_exchange_problem", return_value=""),
+                contextlib.redirect_stdout(printed),
+            ):
+                code = publish.main(["npm", "--packages", json.dumps([self.PACKAGE]), "--mode", mode, "--out", str(out)])
+        return code, printed.getvalue(), published
+
+    def assert_refused(self, tarball: bytes, reason: str) -> None:
+        for mode in ("publish", "check"):
+            with self.subTest(mode=mode):
+                code, printed, published = self.run_npm(tarball, mode)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, printed)
+                published.assert_not_called()
+
+    def manifest_entry(self, path: str = "package/package.json", **changes: object) -> bytes:
+        return tar_entry(path, repo_manifest(self.PACKAGE, **changes))
+
+    def test_a_tarball_naming_another_package_is_refused(self) -> None:
+        self.assert_refused(tar_gz(self.manifest_entry(name="@chordsketch/other")), "name in its package.json")
+
+    def test_a_tarball_of_another_version_is_refused(self) -> None:
+        self.assert_refused(tar_gz(self.manifest_entry(version="999.0.0")), "version in its package.json")
+
+    def test_a_tarball_whose_publish_config_is_not_the_repositorys_is_refused(self) -> None:
+        changed = {"access": "public", "registry": "https://registry.invalid/"}
+        self.assert_refused(tar_gz(self.manifest_entry(publishConfig=changed)), "publishConfig in its package.json")
+
+    def test_a_tarball_with_more_than_one_manifest_is_refused(self) -> None:
+        first = self.manifest_entry()
+        other = self.manifest_entry(name="@chordsketch/other")
+        end = b"\0" * tarfile.BLOCKSIZE
+        for label, tarball in (
+            ("the same path twice", tar_gz(first, other)),
+            ("a dot segment", tar_gz(first, self.manifest_entry("package/./package.json"))),
+            ("an empty segment", tar_gz(first, self.manifest_entry("package//package.json"))),
+            ("a second top directory", tar_gz(first, self.manifest_entry("other/package.json"))),
+            ("another case", tar_gz(first, self.manifest_entry("package/Package.json"))),
+            ("after one null block", tar_gz(first, end, other)),
+            ("after the end of the archive", tar_gz(first, end, end, other)),
+            ("in a second gzip member", gzip.compress(first) + tar_gz(other)),
+        ):
+            with self.subTest(label):
+                code, printed, published = self.run_npm(tarball)
+                self.assertEqual(code, 1, printed)
+                published.assert_not_called()
+
+    def test_a_file_that_is_not_a_gzipped_tar_is_refused(self) -> None:
+        self.assert_refused(b"not a tarball", "cannot be read as a gzipped tar")
+
+    def test_a_manifest_below_the_package_root_is_published(self) -> None:
+        nested = self.manifest_entry("package/node/package.json", name="nested")
+        code, printed, published = self.run_npm(tar_gz(self.manifest_entry(), nested))
+        self.assertEqual(code, 0, printed)
+        published.assert_called_once()
 
 
 class NpmPublishOrderTest(unittest.TestCase):

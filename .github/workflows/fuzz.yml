@@ -100,7 +100,7 @@ jobs:
             seeds: "*/fixtures/*"
           - target: musicxml
             surface: MusicXML importer
-            crate: convert-musicxml
+            crate: convert
             dict: musicxml.dict
             seeds: "*.xml"
     outputs:

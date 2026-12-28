@@ -15,7 +15,10 @@ Neither breaks an existing lockfile; a yanked or deprecated version just
 stops being chosen for a new install.
 
 Which packages: those `ci/release-channels.toml` versions with the release
-tag, the same set `publish-registries.py` publishes.
+tag, the same set `publish-registries.py` publishes, plus the retired crates
+in `RETIRED_CRATES`. A retired crate has no release of its own, so every
+version of it older than `V` is marked once the registry serves `V` of the
+crate that took over its code.
 
 Which versions of a package are marked, given the release version `V`:
 
@@ -65,6 +68,8 @@ USER_AGENT = "chordsketch-yank-old-versions (+https://github.com/koedame/chordsk
 HTTP_TIMEOUT = 30
 NPM_REGISTRY = "https://registry.npmjs.org"
 CRATES_API = "https://crates.io/api/v1/crates"
+
+RETIRED_CRATES = {"chordsketch-convert-musicxml": "chordsketch-convert"}
 
 DEPRECATION_MESSAGE = (
     "ChordSketch is in beta: only the newest version is supported, and older versions may contain "
@@ -258,13 +263,18 @@ class Package:
         self.dependencies = dependencies
 
 
-def crates_info(name: str, current: str, siblings: set[str], fetch: Fetch = http) -> Optional[Package]:
-    """crates.io's view of `name`; None when it does not serve `current`."""
+def crates_versions(name: str, fetch: Fetch = http) -> Optional[dict[str, bool]]:
+    """Every version of `name` on crates.io, mapped to whether it is yanked."""
     data = get_json(f"{CRATES_API}/{name}", f"crates.io {name}", fetch)
     if data is None:
         return None
-    versions = {v["num"]: bool(v["yanked"]) for v in data["versions"]}
-    if current not in versions or versions[current]:
+    return {v["num"]: bool(v["yanked"]) for v in data["versions"]}
+
+
+def crates_info(name: str, current: str, siblings: set[str], fetch: Fetch = http) -> Optional[Package]:
+    """crates.io's view of `name`; None when it does not serve `current`."""
+    versions = crates_versions(name, fetch)
+    if versions is None or current not in versions or versions[current]:
         return None
     deps = get_json(f"{CRATES_API}/{name}/{current}/dependencies", f"crates.io {name} {current} dependencies", fetch)
     requirements: dict[str, list[str]] = {}
@@ -333,6 +343,24 @@ def build_plan(
                 continue
             plan.append((name, version))
     return plan, notes, skipped
+
+
+def build_retired_plan(
+    retired: dict[str, str],
+    current: str,
+    info: Callable[[str, str, set[str]], Optional[Package]],
+    versions_of: Callable[[str], Optional[dict[str, bool]]],
+) -> tuple[Plan, list[str]]:
+    """What to mark among the retired crates: `(plan, notes)`."""
+    plan: Plan = []
+    notes: list[str] = []
+    for name, successor in retired.items():
+        if info(successor, current, set()) is None:
+            notes.append(f"{name}: the registry does not serve {successor} {current}; leaving every version of it as it is")
+            continue
+        versions = versions_of(name) or {}
+        plan.extend((name, version) for version in older_versions(list(versions), current) if not versions[version])
+    return plan, notes
 
 
 # ---------------------------------------------------------------- marking
@@ -429,6 +457,9 @@ def report_plan(label: str, plan: Plan, notes: list[str], dry_run: bool) -> None
 def cmd_crates(args: argparse.Namespace) -> int:
     names = release_packages("crates-io")
     plan, notes, _ = build_plan(names, args.version, crates_info)
+    retired_plan, retired_notes = build_retired_plan(RETIRED_CRATES, args.version, crates_info, crates_versions)
+    plan += retired_plan
+    notes += retired_notes
     report_plan("crates.io", plan, notes, args.dry_run)
     if not plan or not check_token("CARGO_REGISTRY_TOKEN", "CARGO_YANK_TOKEN", "crates.io", args.dry_run):
         return 0 if not plan else 1

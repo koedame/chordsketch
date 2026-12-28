@@ -13,8 +13,13 @@ Part of the [ChordSketch](https://github.com/koedame/chordsketch) project.
 
 ## Installation
 
+This crate is not published to crates.io. Download the archive for your platform
+from [GitHub Releases](https://github.com/koedame/chordsketch/releases/latest)
+and put the `chordsketch-lsp` binary inside it on your `PATH`, or build it from
+source with Cargo (Rust 1.89 or later):
+
 ```bash
-cargo install chordsketch-lsp
+cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp
 ```
 
 ## Features

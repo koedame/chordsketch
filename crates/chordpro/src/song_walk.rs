@@ -21,14 +21,47 @@ use crate::config::Config;
 use crate::notation::NotationKind;
 use crate::render_result::push_warning;
 use crate::token::Position;
-use crate::transpose::effective_transpose;
 use crate::warning::{Warning, WarningKind};
+use crate::transpose::{combine_transpose, effective_transpose};
 
 /// Maximum number of `{chorus}` recall directives rendered per song.
 ///
 /// Prevents output amplification from inputs with a very large number of
 /// `{chorus}` lines.
 pub const MAX_CHORUS_RECALLS: usize = 1000;
+
+/// `cli_transpose` plus the configured `settings.transpose`.
+fn add_config_transpose(config: &Config, cli_transpose: i8, warnings: &mut Vec<Warning>) -> i8 {
+    let raw = config
+        .get_path("settings.transpose")
+        .as_f64()
+        .unwrap_or(0.0);
+    let clamped = raw.clamp(f64::from(i8::MIN), f64::from(i8::MAX));
+    let configured = clamped as i8;
+    if clamped != raw {
+        push_warning(
+            warnings,
+            Warning::new(
+                WarningKind::TransposeClamped,
+                format!("settings.transpose value {raw} is out of i8 range, clamped to {configured}"),
+            ),
+        );
+    }
+    let combined = combine_transpose(configured, cli_transpose);
+    if combined.saturated {
+        push_warning(
+            warnings,
+            Warning::new(
+                WarningKind::TransposeClamped,
+                format!(
+                    "transpose offset {configured} + {cli_transpose} exceeds i8 range, clamped to {}",
+                    combined.offset
+                ),
+            ),
+        );
+    }
+    combined.offset
+}
 
 /// The displayed transpose offset of a song, tracked as the walk meets
 /// `{transpose}` directives.
@@ -46,9 +79,20 @@ pub struct SongTranspose {
 impl SongTranspose {
     /// Compute the offset in force at the top of `song`.
     ///
+    /// `config` is the configuration the caller passed in, before the song's
+    /// `{+config.*}` overrides: its `settings.transpose` is added to
+    /// `cli_transpose`, and both stay in force across `{transpose}`
+    /// directives.
+    ///
     /// An offset that does not fit in `i8` is clamped and reported through
     /// `warnings`.
-    pub fn new(song: &Song, cli_transpose: i8, warnings: &mut Vec<Warning>) -> Self {
+    pub fn new(
+        song: &Song,
+        config: &Config,
+        cli_transpose: i8,
+        warnings: &mut Vec<Warning>,
+    ) -> Self {
+        let cli_transpose = add_config_transpose(config, cli_transpose, warnings);
         let song_transpose_delta = Config::song_transpose_delta(&song.config_overrides());
         let song_capo = match song.metadata.capo_validated() {
             CapoValidation::Valid(n) => n,
@@ -296,7 +340,7 @@ mod tests {
     fn song_transpose_new_composes_cli_offset_and_capo_when_capo_is_set() {
         let s = song("{capo: 2}\n[C]La");
         let mut warnings = Vec::new();
-        let t = SongTranspose::new(&s, 5, &mut warnings);
+        let t = SongTranspose::new(&s, &Config::empty(), 5, &mut warnings);
         assert_eq!(t.offset(), 3, "5 - capo 2");
         assert!(warnings.is_empty());
     }
@@ -305,7 +349,7 @@ mod tests {
     fn song_transpose_new_warns_and_clamps_when_the_sum_overflows_i8() {
         let s = song("{+config.settings.transpose: 100}\n[C]La");
         let mut warnings = Vec::new();
-        let t = SongTranspose::new(&s, 100, &mut warnings);
+        let t = SongTranspose::new(&s, &Config::empty(), 100, &mut warnings);
         assert_eq!(t.offset(), i8::MAX);
         assert_eq!(warnings.len(), 1);
         assert!(
@@ -318,7 +362,7 @@ mod tests {
     fn apply_directive_replaces_the_file_offset_and_keeps_cli_and_capo() {
         let s = song("{capo: 1}\n[C]La");
         let mut warnings = Vec::new();
-        let mut t = SongTranspose::new(&s, 2, &mut warnings);
+        let mut t = SongTranspose::new(&s, &Config::empty(), 2, &mut warnings);
         t.apply_directive(&transpose_to(Some("4")), &mut warnings);
         assert_eq!(t.offset(), 5, "4 + cli 2 - capo 1");
         t.apply_directive(&transpose_to(None), &mut warnings);
@@ -332,7 +376,7 @@ mod tests {
     fn apply_directive_warns_and_uses_zero_when_the_value_is_not_an_i8() {
         let s = song("[C]La");
         let mut warnings = Vec::new();
-        let mut t = SongTranspose::new(&s, 3, &mut warnings);
+        let mut t = SongTranspose::new(&s, &Config::empty(), 3, &mut warnings);
         t.apply_directive(&transpose_to(Some("up")), &mut warnings);
         assert_eq!(t.offset(), 3);
         assert_eq!(warnings.len(), 1);
@@ -346,7 +390,7 @@ mod tests {
     fn apply_directive_warns_and_clamps_when_the_sum_overflows_i8() {
         let s = song("[C]La");
         let mut warnings = Vec::new();
-        let mut t = SongTranspose::new(&s, 100, &mut warnings);
+        let mut t = SongTranspose::new(&s, &Config::empty(), 100, &mut warnings);
         t.apply_directive(&transpose_to(Some("100")), &mut warnings);
         assert_eq!(t.offset(), i8::MAX);
         assert_eq!(warnings.len(), 1);
@@ -468,7 +512,7 @@ mod tests {
     fn apply_directive_replaces_the_config_delta_instead_of_adding_to_it() {
         let s = song("{+config.settings.transpose: 5}\n[C]La");
         let mut warnings = Vec::new();
-        let mut t = SongTranspose::new(&s, 1, &mut warnings);
+        let mut t = SongTranspose::new(&s, &Config::empty(), 1, &mut warnings);
         assert_eq!(t.offset(), 6, "cli 1 + config delta 5");
         t.apply_directive(&transpose_to(Some("2")), &mut warnings);
         assert_eq!(

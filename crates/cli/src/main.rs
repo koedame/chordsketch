@@ -21,7 +21,7 @@ use exit::{Failure, exit_code};
 /// Input limit of the `convert` subcommand: the MusicXML converter's own
 /// ceiling, since a converted file may be MusicXML (its documents are far
 /// larger than a ChordPro source).
-const CONVERT_MAX_INPUT_BYTES: usize = chordsketch_convert_musicxml::MAX_INPUT_BYTES;
+const CONVERT_MAX_INPUT_BYTES: usize = chordsketch_convert::musicxml::MAX_INPUT_BYTES;
 
 /// An input that could not be read: the message to print and the kind of
 /// failure it is.
@@ -166,9 +166,10 @@ struct Cli {
     #[arg(long = "no-default-configs")]
     no_default_configs: bool,
 
-    /// Set the active instrument for selector filtering.
+    /// Set the active instrument.
     ///
-    /// Directives with a selector suffix (e.g., `{textfont-piano: Courier}`)
+    /// `{diagrams}` draws it when the directive names no instrument, and
+    /// directives with a selector suffix (e.g., `{textfont-piano: Courier}`)
     /// are kept only when the selector matches the active instrument or user.
     /// Equivalent to `--define instrument.type=<INSTRUMENT>`.
     #[arg(long)]
@@ -428,47 +429,6 @@ fn main() -> ExitCode {
         }
     }
 
-    // Combine CLI --transpose with settings.transpose from config.
-    // CLI flag takes additive precedence: final = config + CLI.
-    let config_transpose_f64 = config
-        .get_path("settings.transpose")
-        .as_f64()
-        .unwrap_or(0.0);
-    let config_transpose =
-        if config_transpose_f64 < f64::from(i8::MIN) || config_transpose_f64 > f64::from(i8::MAX) {
-            let clamped = config_transpose_f64.clamp(f64::from(i8::MIN), f64::from(i8::MAX)) as i8;
-            emit_warning(
-                cli.warnings_json,
-                "transpose",
-                &Warning::new(
-                    WarningKind::TransposeClamped,
-                    format!(
-                        "settings.transpose value {} is out of i8 range, clamped to {}",
-                        config_transpose_f64, clamped
-                    ),
-                ),
-            );
-            clamped
-        } else {
-            config_transpose_f64 as i8
-        };
-    let combined =
-        chordsketch_chordpro::transpose::combine_transpose(config_transpose, cli.transpose);
-    if combined.saturated {
-        emit_warning(
-            cli.warnings_json,
-            "transpose",
-            &Warning::new(
-                WarningKind::TransposeClamped,
-                format!(
-                    "transpose offset {} + {} exceeds i8 range, clamped to {}",
-                    config_transpose, cli.transpose, combined.offset
-                ),
-            ),
-        );
-    }
-    let effective_transpose = combined.offset;
-
     let mut all_songs: Vec<chordsketch_chordpro::ast::Song> = Vec::new();
     // The exit code is that of the first failure reported; later inputs are
     // still processed so every problem is printed in one run.
@@ -518,7 +478,7 @@ fn main() -> ExitCode {
         Format::Pdf => {
             let result = chordsketch_render_pdf::render_songs_with_warnings(
                 &all_songs,
-                effective_transpose,
+                cli.transpose,
                 &config,
             );
             for w in &result.warnings {
@@ -529,7 +489,7 @@ fn main() -> ExitCode {
         Format::Text => {
             let result = chordsketch_render_text::render_songs_with_warnings(
                 &all_songs,
-                effective_transpose,
+                cli.transpose,
                 &config,
             );
             for w in &result.warnings {
@@ -540,7 +500,7 @@ fn main() -> ExitCode {
         Format::Html => {
             let result = chordsketch_render_html::render_songs_with_warnings(
                 &all_songs,
-                effective_transpose,
+                cli.transpose,
                 &config,
             );
             for w in &result.warnings {
@@ -883,7 +843,7 @@ fn run_convert(
         InputFormat, convert_abc, convert_plain_text, detect_format, parse_lenient,
         song_to_chordpro,
     };
-    use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+    use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 
     // --- Export path: ChordPro → MusicXML -----------------------------------
     if let Some(ConvertTo::Musicxml) = to {
