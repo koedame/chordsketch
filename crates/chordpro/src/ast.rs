@@ -68,7 +68,7 @@ impl Song {
     /// Extracts `{+config.KEY: VALUE}` overrides from this song's directives.
     ///
     /// Returns a list of `(key, value)` pairs in directive order. The key is
-    /// the dot-separated config path (e.g., `"pdf.chorus.indent"`), and the
+    /// the dot-separated config path (e.g., `"pdf.margins.top"`), and the
     /// value is the raw string from the directive.
     ///
     /// These overrides are scoped to this song and should not leak to other
@@ -1328,7 +1328,7 @@ pub enum DirectiveKind {
     /// `{+config.KEY: VALUE}` — overrides a configuration value for this song.
     ///
     /// The contained `String` is the dot-separated config key path
-    /// (e.g., `"pdf.chorus.indent"`). The directive value holds the new
+    /// (e.g., `"pdf.margins.top"`). The directive value holds the new
     /// setting (e.g., `"20"`).
     ConfigOverride(String),
 
@@ -1690,10 +1690,17 @@ impl DirectiveKind {
     /// `{comment_italic}` / `{comment_box}` and is parsed the same way.
     #[must_use]
     pub fn is_comment(&self) -> bool {
-        matches!(
-            self,
-            Self::Comment | Self::CommentItalic | Self::CommentBox | Self::Highlight
-        )
+        self.comment_style().is_some()
+    }
+
+    pub(crate) fn comment_style(&self) -> Option<CommentStyle> {
+        match self {
+            Self::Comment => Some(CommentStyle::Normal),
+            Self::CommentItalic => Some(CommentStyle::Italic),
+            Self::CommentBox => Some(CommentStyle::Boxed),
+            Self::Highlight => Some(CommentStyle::Highlight),
+            _ => None,
+        }
     }
 
     /// Returns `true` if this is a font, size, or color formatting directive.

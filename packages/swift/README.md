@@ -167,7 +167,7 @@ let html = try parseAndRenderHtml(input: source, configJson: "ukulele", transpos
 // Inline RRJSON configuration
 let html = try parseAndRenderHtml(
     input: source,
-    configJson: #"{"settings": {"notation": "solfege"}}"#,
+    configJson: #"{"settings": {"transpose": 2}}"#,
     transpose: nil
 )
 ```
