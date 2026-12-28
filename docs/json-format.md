@@ -100,7 +100,7 @@ field of its own.
 | `lyrics` | `value`: `{ "segments": [Segment] }` |
 | `directive` | `value`: [Directive](#directive) |
 | `comment` | `style`: `normal`, `italic`, `boxed` or `highlight`; `text`: string |
-| `sourceComment` | `text`: string (a `#` line) |
+| `sourceComment` | `text`: string (a `#` line, or an empty string for a line that a [selector](configuration.md#selector-filtering) leaves out) |
 | `empty` | none |
 
 ### Segment
@@ -146,7 +146,7 @@ A chord and the lyric text that starts under it.
 | `name` | string | The canonical directive name, for example `start_of_chorus`. |
 | `value` | string or null | The text after the colon. |
 | `kind` | object | `{ "tag": ... }`, with a `value` member for some tags. |
-| `selector` | string or null | The selector suffix, for example `piano` in `{textfont-piano: Courier}`. |
+| `selector` | null | Always null: only the directives that apply are in the document, and their selector is removed. |
 | `soundingKey` | string, optional | On `{key}`: the key as it sounds, when that differs from `value`. |
 | `recall` | object, optional | On `{chorus}`: the chorus as this recall sounds, when that differs from the chorus as defined. `{ "startLine": integer, "lines": [Line] }`, where `startLine` is the source line of `lines[0]`. |
 

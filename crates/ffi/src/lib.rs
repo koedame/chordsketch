@@ -1735,16 +1735,19 @@ mod tests {
     #[test]
     fn a_song_with_selectors_renders_what_applies() {
         for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
-            let config = config.map(str::to_string);
-            for render in [parse_and_render_text, parse_and_render_html] {
+            let options = Some(RenderOptions {
+                config: config.map(str::to_string),
+                transpose: None,
+            });
+            for render in [render_text, render_html, parse_chordpro] {
                 assert_eq!(
-                    render(WITH_SELECTORS.to_string(), config.clone(), None).unwrap(),
-                    render(expected.to_string(), config.clone(), None).unwrap()
+                    render(WITH_SELECTORS.to_string(), options.clone()).unwrap(),
+                    render(expected.to_string(), options.clone()).unwrap()
                 );
             }
             assert!(
-                parse_and_render_pdf(WITH_SELECTORS.to_string(), config.clone(), None).unwrap()
-                    == parse_and_render_pdf(expected.to_string(), config, None).unwrap()
+                render_pdf(WITH_SELECTORS.to_string(), options.clone()).unwrap()
+                    == render_pdf(expected.to_string(), options).unwrap()
             );
         }
     }

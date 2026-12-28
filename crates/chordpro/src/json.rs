@@ -760,7 +760,9 @@ pub struct ParsedJson {
 /// renderers split the source. Each song is transposed on its own:
 /// `transpose` and the transposition of `config`, `{transpose}` and `{capo}`
 /// reach the AST as they reach the renderers. `{key}` values that can be read
-/// as a key are written in their canonical spelling.
+/// as a key are written in their canonical spelling. Directives and sections
+/// with a selector that `config` does not select are left out, as
+/// [`apply_selectors`](crate::selector::apply_selectors) does.
 ///
 /// Every line of a song keeps its place: `lines[i]` of a song is line
 /// `firstLine + i` of `input`, and a line that cannot be parsed is written as
@@ -797,6 +799,7 @@ fn write_document_song(
     for (inserted, index) in result.skipped_lines.into_iter().enumerate() {
         song.lines.insert(index + inserted, Line::Empty);
     }
+    let mut song = crate::selector::apply_selectors(&song, config).into_owned();
     canonicalize_key_directives(&mut song);
     render_result::validate_capo(&song, warnings);
     render_result::validate_keys(&song, warnings);
