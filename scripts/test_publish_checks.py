@@ -678,6 +678,25 @@ class PythonDistributionTest(unittest.TestCase):
         self.assertIn(f"chordsketch-1.2.0/{self.NOTICE}", problems[0])
 
 
+class PythonCheckToolsTest(unittest.TestCase):
+    def test_when_the_distributions_are_checked_twine_is_installed_from_the_hashed_requirements(self) -> None:
+        commands = []
+
+        def runner(cmd, cwd, env=None):
+            commands.append(cmd)
+            return checks.subprocess.CompletedProcess(cmd, 0, "")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            checks.python_dist_problems(Path(scratch), runner=runner)
+        installs = [cmd for cmd in commands if "install" in cmd and "--no-index" not in cmd]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0][installs[0].index("install") + 1 :], [
+            "--quiet", "--require-hashes", "--only-binary", ":all:", "-r", str(checks.REPO_ROOT / checks.PYTHON_CHECK_REQUIREMENTS),
+        ])
+        requirements = (checks.REPO_ROOT / checks.PYTHON_CHECK_REQUIREMENTS).read_text()
+        self.assertRegex(requirements, r"(?m)^twine==\d+\.\d+\.\d+ \\\n    --hash=sha256:")
+
+
 class PythonLicenseTest(unittest.TestCase):
     """The sdist and the wheel each have to carry the license where installers look for it."""
 

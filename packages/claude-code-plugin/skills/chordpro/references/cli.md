@@ -19,7 +19,7 @@ chordsketch convert [--from FMT] [--to musicxml] [-o FILE] <FILES>...
 | `-c, --config <FILE\|PRESET>` | Load a config file, or the preset `guitar` / `ukulele` / `charango`. Repeatable; merged in order. |
 | `-D, --define <key=value>` | Set one config value. Highest precedence below the song's own `{+config.…}` directives. |
 | `--no-default-configs` | Ignore the system / user / project config files. `-c` and `-D` still apply. |
-| `--instrument <NAME>` | Set the instrument used to resolve selector suffixes such as `{textfont-piano: Courier}`. Same as `-D instrument.type=<NAME>`. |
+| `--instrument <NAME>` | Set the instrument: what `{diagrams}` draws when it names none, and which selector suffixes such as `{textfont-piano: Courier}` apply. Same as `-D instrument.type=<NAME>`. |
 | `--warnings-json` | Emit warnings to stderr as one JSON object per line instead of `warning: …` text. |
 | `--from <auto\|chordpro\|ireal>` | Force input detection instead of sniffing. |
 | `--completions <SHELL>` | Print a shell completion script (`bash`, `zsh`, `fish`, `elvish`, `powershell`). |
@@ -103,7 +103,7 @@ keys and dot-separated key paths.
 ```bash
 chordsketch -c charango song.cho -f pdf -o song.pdf   # charango-specific chord diagrams
 chordsketch -c guitar song.cho
-chordsketch -D settings.columns=2 -f pdf song.cho -o song.pdf
+chordsketch -D pdf.margins.left=72 -f pdf song.cho -o song.pdf
 chordsketch --no-default-configs song.cho          # reproducible output, ignoring the machine
 ```
 

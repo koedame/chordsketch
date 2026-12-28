@@ -395,6 +395,7 @@ jobs:
             scripts/test_prune_old_releases.py \
             scripts/test_swift_package.py \
             scripts/test_check_msrv_consistency.py \
+            scripts/test_zed_extension.py \
             scripts/test_check_fixture_counts.py \
             scripts/test_check_eval_assets.py \
             scripts/test_check_design_system_tertiary.py \
@@ -422,6 +423,7 @@ jobs:
             scripts/test_appimage_bundled_libraries.py \
             scripts/test_desktop_bundle_licenses.py \
             scripts/test_tap_push_retry.py \
+            scripts/test_release_asset_order.py \
             2>&1 | tee "$RUNNER_TEMP/guard-unit-tests.log"
           if grep -F -- '... skipped ' "$RUNNER_TEMP/guard-unit-tests.log"; then
             echo "::error::a guard unit test was skipped (listed above); install what it needs in this job"

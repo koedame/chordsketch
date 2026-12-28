@@ -33,7 +33,7 @@ covered here:
 
 | Area | What is settled today | What is open |
 |---|---|---|
-| [Public API](#1-public-api) | Ten crates are published; CI compares the API of each library crate with its last release | Which crates the promise covers |
+| [Public API](#1-public-api) | Nine crates are published; CI compares the API of each library crate with its last release | Which crates the promise covers |
 | [Rendered output](#2-rendered-output) | Output is tested byte for byte (PDF with CJK text by extracted text); it is not meant to match Perl ChordPro | Whether a change to output is breaking |
 | [CLI](#3-cli) | Each kind of failure has a documented, tested exit code | Whether options, exit codes and configuration keys are covered |
 | [Language bindings](#4-language-bindings) | One version across packages; one package is private | Which packages are covered, and what about them |
@@ -45,22 +45,21 @@ Every open point is collected in the [list at the end](#undecided-points).
 
 The Rust API of the published crates.
 
-**Today.** Ten crates are published on crates.io:
+**Today.** Nine crates are published on crates.io:
 `chordsketch-chordpro` (parser and AST), `chordsketch-ireal`,
 `chordsketch-render-text`, `chordsketch-render-html`, `chordsketch-render-pdf`,
-`chordsketch-render-ireal`, `chordsketch-convert`,
-`chordsketch-convert-musicxml`, `chordsketch-mcp` and the CLI crate
+`chordsketch-render-ireal`, `chordsketch-convert`, `chordsketch-mcp` and the CLI crate
 `chordsketch`. [CONTRIBUTING](../CONTRIBUTING.md) requires a doc comment on
 every public item. Some public types are marked `#[non_exhaustive]`; a variant
 or field added to one of those does not break code outside the crate, because
 that code cannot match the type exhaustively. Many public enums and structs are
-not marked. CI compares the public API of the nine library crates with their last
+not marked. CI compares the public API of the eight library crates with their last
 release on crates.io, using `cargo semver-checks`: a breaking change is reported
 while the version is `0.x`, and from `1.0.0` it fails the check unless the
 version is a new major one. The comparison does not see every kind of break; a
 change in behaviour behind an unchanged signature is one it misses.
 
-**Covered.** Which of the ten crates the promise covers is **Undecided**.
+**Covered.** Which of the nine crates the promise covers is **Undecided**.
 Whether public types that are not marked `#[non_exhaustive]` may gain variants
 and fields only in a major version is **Undecided**.
 
@@ -161,6 +160,12 @@ Ruby, Swift and Kotlin bindings. The package `@chordsketch/ui-irealb-editor` is
 private and not published; its README says it stays private so that its design
 is not fixed by SemVer.
 
+The WebAssembly, Node.js and UniFFI bindings report a rejected call with the
+same codes: `InvalidArgument`, `InvalidConfig`, `UnknownInstrument` and
+`ConversionFailed`. One table of inputs,
+`crates/chordpro/tests/binding-error-cases.json`, is run against all three. The
+wording of an error message is not part of any promise.
+
 **Covered.** Which packages the promise covers is **Undecided**, and so is what
 it covers about them: the function and type signatures, the shape of the data
 that crosses the language boundary, or both. The editor extensions, the GitHub
@@ -181,7 +186,9 @@ package, changes of those kinds need a major version from `1.0.0`.
 The oldest Rust that can build the workspace.
 
 **Today.** The minimum is Rust 1.89, declared once as `rust-version` in the
-workspace `Cargo.toml` and inherited by every crate. CI builds and tests with
+workspace `Cargo.toml` and inherited by every crate except the desktop app
+(`apps/desktop/src-tauri`), which declares 1.90 and is not one of the
+workspace's default members. CI builds and tests with
 1.89.0 and with the current stable on Linux, macOS and Windows, and
 `scripts/check-msrv-consistency.py` fails when the Dockerfiles or the README
 name a different number. It was raised from 1.88 in 0.11.0, in a `0.x` release,

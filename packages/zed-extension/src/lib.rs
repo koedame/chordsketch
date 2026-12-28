@@ -15,7 +15,7 @@ impl zed::Extension for ChordProExtension {
         // Look for chordsketch-lsp in the PATH or worktree
         let path = worktree
             .which("chordsketch-lsp")
-            .ok_or_else(|| "chordsketch-lsp not found in PATH. Install it with: cargo install chordsketch-lsp".to_string())?;
+            .ok_or_else(|| "chordsketch-lsp not found in PATH. Install it with: cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp".to_string())?;
 
         Ok(zed::Command {
             command: path,

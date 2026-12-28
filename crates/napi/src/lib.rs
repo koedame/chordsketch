@@ -14,8 +14,7 @@
 //!   binary. `codecov.yml` excludes `bindings.rs` from coverage
 //!   measurement for exactly this reason (issue #2352).
 //! - **`lib`** (this file) — pure-Rust helpers (`do_*`, `*_inner`
-//!   for the parse + render + validate pipeline; `flush_warnings`,
-//!   `try_parse_transpose`
+//!   for the parse + render + validate pipeline; `flush_warnings`
 //!   for the support utilities) plus the unit-test suite that drives
 //!   them. Every `#[napi]` function in `bindings.rs` is a 1–3 line
 //!   wrapper around one of these helpers, so the tests here cover the
@@ -27,24 +26,9 @@
 //! `crates/ffi/src/lib.rs`.
 
 use chordsketch_chordpro::RenderResult;
+use chordsketch_chordpro::binding_error::{self, BindingError};
 
 pub mod bindings;
-
-/// Resolve a config from an optional preset name or RRJSON string.
-///
-/// Returns `Result<_, String>` (not `napi::Result`) so unit tests can
-/// exercise this helper without pulling in `napi::Error`'s `Drop` impl,
-/// which references `napi_reference_unref` / `napi_delete_reference` —
-/// symbols the Node.js host resolves at runtime, so a native test
-/// binary that links them fails with `undefined symbol`. The `#[napi]`
-/// wrappers in [`bindings`] convert the `String` error into
-/// `napi::Error` at the binding boundary.
-fn resolve_config_inner(
-    config: Option<&str>,
-) -> std::result::Result<chordsketch_chordpro::config::Config, String> {
-    chordsketch_chordpro::config::Config::preset_or_inline(config)
-        .map_err(|e| format!("invalid config: {e}"))
-}
 
 /// Forward each warning in a [`RenderResult`] to `eprintln!` and unwrap the
 /// output.
@@ -64,7 +48,7 @@ fn flush_warnings<T>(result: RenderResult<T>) -> T {
 /// `render_fn` so it can be shared by text and HTML renderers. Pure
 /// Rust — no `napi::Result` — so unit tests can exercise the full
 /// parse → render → flush_warnings path natively. See
-/// [`resolve_config_inner`] for the `napi::Error::Drop` linkage
+/// [`resolve_options_inner`] for the `napi::Error::Drop` linkage
 /// rationale.
 pub(crate) fn do_render_string(
     input: &str,
@@ -139,58 +123,32 @@ pub(crate) fn do_render_pdf_with_warnings(
     (result.output, result.warnings)
 }
 
-/// Coerce a JS-supplied transposition value to `i8`, rejecting
-/// out-of-range integers.
-///
-/// Every other binding (CLI via clap, UniFFI at the boundary, WASM via
-/// `serde_wasm_bindgen`) rejects integers that do not fit in `i8`.
-/// napi-rs has no built-in `i8` unmarshaling — the wire type is `i32` —
-/// so the check has to run here at the first opportunity. Mapped to an
-/// `InvalidArg` error at the `#[napi]` boundary by
-/// [`bindings::render_text_with_options`] and its siblings, giving the
-/// same failure shape across all four bindings for the same input
-/// (issue #1826). `render_html_css_with_options` does not appear here
-/// because it has no `transpose` argument — the CSS renderer is
-/// transpose-invariant.
-///
-/// The previous implementation clamped instead of rejecting, which
-/// silently produced a different musical result for inputs outside
-/// `-128..=127` compared with the other three bindings. See #1065 for
-/// the earlier iteration of this divergence.
-///
-/// Pure Rust — see [`resolve_config_inner`] for the `napi::Error::Drop`
-/// linkage rationale.
-fn try_parse_transpose(raw: i32) -> std::result::Result<i8, String> {
-    i8::try_from(raw).map_err(|_| {
-        format!(
-            "transpose value {raw} is out of range; expected an integer \
-             in -128..=127 (matches CLI / UniFFI / WASM binding semantics)"
-        )
-    })
-}
-
 /// Pure-Rust resolution of the `(config, transpose)` pair that every
-/// `*_with_options` entry point needs. Returns a `String` error so
-/// unit tests can drive every options-validation branch without
-/// constructing `napi::Error`. The `#[napi]` wrappers in [`bindings`]
-/// convert at the boundary via `bindings::resolve_options`.
+/// `*_with_options` entry point needs. `transpose` is the JS number as
+/// passed, so a fraction or an out-of-range value is rejected rather than
+/// converted.
+///
+/// Returns [`BindingError`] rather than `napi::Error` because the latter's
+/// `Drop` impl references `napi_reference_unref` / `napi_delete_reference`,
+/// symbols the Node.js host resolves at runtime, so a native test binary
+/// that links them fails with `undefined symbol`. The `#[napi]` wrappers in
+/// [`bindings`] convert at the boundary.
 pub(crate) fn resolve_options_inner(
     config: Option<&str>,
-    transpose: i32,
-) -> std::result::Result<(chordsketch_chordpro::config::Config, i8), String> {
-    let config = resolve_config_inner(config)?;
-    let transpose = try_parse_transpose(transpose)?;
-    Ok((config, transpose))
+    transpose: Option<f64>,
+) -> std::result::Result<(chordsketch_chordpro::config::Config, i8), BindingError> {
+    let transpose = transpose
+        .map(binding_error::transpose_from_number)
+        .transpose()?
+        .unwrap_or(0);
+    Ok((binding_error::resolve_config(config)?, transpose))
 }
 
 /// Pure-Rust implementation of [`bindings::render_html_css_with_options`].
 pub(crate) fn render_html_css_with_options_inner(
-    config: Option<&str>,
-) -> std::result::Result<String, String> {
-    let config = resolve_config_inner(config)?;
-    Ok(chordsketch_render_html::render_html_css_with_config(
-        &config,
-    ))
+    config: &chordsketch_chordpro::config::Config,
+) -> String {
+    chordsketch_render_html::render_html_css_with_config(config)
 }
 
 /// Pure-Rust implementation of [`bindings::chord_diagram_svg`] /
@@ -203,7 +161,7 @@ pub(crate) fn chord_diagram_svg_inner(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
-) -> std::result::Result<Option<String>, String> {
+) -> std::result::Result<Option<String>, BindingError> {
     chord_diagram_svg_inner_with_orientation(chord, instrument, defines, None)
 }
 
@@ -232,13 +190,14 @@ pub(crate) fn chord_pitches_inner(chord: &str) -> Option<Vec<u8>> {
 /// [`chordsketch_chordpro::diagram_instrument`], the same one the SVG surface
 /// uses, so the audio surface never sounds an instrument that has no drawable
 /// diagram on the same binding.
-#[must_use]
 pub(crate) fn diagram_pitches_inner(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
-) -> Option<Vec<u8>> {
-    chordsketch_chordpro::diagram_instrument::pitches(chord, instrument, defines)
+) -> std::result::Result<Option<Vec<u8>>, BindingError> {
+    Ok(chordsketch_chordpro::diagram_instrument::pitches(
+        chord, instrument, defines,
+    )?)
 }
 
 /// Pure-Rust core of [`bindings::chord_staff_notes`]. Returns the chord's
@@ -280,30 +239,29 @@ pub(crate) fn key_tonic_triad_inner(key: &str) -> Option<Vec<u8>> {
 ///
 /// `orientation` is passed as `Option<&str>` so the JS surface can
 /// transmit `null` / `undefined` and the resolver picks the project
-/// default (vertical layout). Unrecognised strings are silently
-/// treated as the default to match the behaviour of
-/// [`chordsketch_chordpro::internal::chord_diagram::resolve_orientation`].
+/// default (vertical layout). Any string other than `"vertical"` /
+/// `"horizontal"` is an error.
 pub(crate) fn chord_diagram_svg_inner_with_orientation(
     chord: &str,
     instrument: &str,
     defines: &[(String, String)],
     orientation: Option<&str>,
-) -> std::result::Result<Option<String>, String> {
+) -> std::result::Result<Option<String>, BindingError> {
     use chordsketch_chordpro::chord_diagram::DiagramSize;
 
     chordsketch_chordpro::diagram_instrument::render_svg(
         chord,
         instrument,
         defines,
-        orientation,
+        binding_error::check_orientation(orientation)?,
         DiagramSize::Regular,
     )
-    .map_err(|e| e.to_string())
+    .map_err(BindingError::from)
 }
 
 /// Run the ChordPro → iReal pipeline and return `(url, warnings)`.
 ///
-/// Returns `Result<_, String>` (not `napi::Result`) so the Rust unit
+/// Returns [`BindingError`] (not `napi::Error`) so the Rust unit
 /// tests in this file can exercise the conversion logic without
 /// pulling in `napi::Error`'s `Drop` impl, which references
 /// `napi_reference_unref` / `napi_delete_reference`. Those symbols are
@@ -311,34 +269,34 @@ pub(crate) fn chord_diagram_svg_inner_with_orientation(
 /// that links them fails with `undefined symbol` (this NAPI crate's
 /// existing test pattern is to call the underlying chordpro logic
 /// directly for the same reason). The `#[napi]` wrapper in [`bindings`]
-/// maps the `String` error into `napi::Error` at the binding boundary.
+/// maps it into `napi::Error` at the binding boundary.
 pub(crate) fn do_convert_chordpro_to_irealb(
     input: &str,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<String>), BindingError> {
     chordsketch_convert::strings::chordpro_text_to_irealb(input)
         .map(|c| (c.output, c.warnings))
-        .map_err(|e| format!("conversion failed: {e}"))
+        .map_err(BindingError::conversion_failed)
 }
 
 /// Run the iReal → ChordPro pipeline and return `(rendered_text, warnings)`.
 ///
-/// Same `Result<_, String>` contract as
+/// Same error contract as
 /// [`do_convert_chordpro_to_irealb`] — see that function's note for
 /// why the helper does not return `napi::Result`.
 pub(crate) fn do_convert_irealb_to_chordpro_text(
     input: &str,
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<String>), BindingError> {
     chordsketch_convert::strings::irealb_to_chordpro_text(input)
         .map(|c| (c.output, c.warnings))
-        .map_err(|e| format!("conversion failed: {e}"))
+        .map_err(BindingError::conversion_failed)
 }
 
 /// Run the iReal SVG-render pipeline; native helper so the Rust
 /// unit tests can exercise the path without linking against
 /// `napi::Error`'s `Drop` impl. See `do_convert_chordpro_to_irealb`
 /// for the full rationale.
-pub(crate) fn do_render_ireal_svg(input: &str) -> std::result::Result<String, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_svg(input: &str) -> std::result::Result<String, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     Ok(chordsketch_render_ireal::render_svg(
         &ireal,
         &chordsketch_render_ireal::RenderOptions::default(),
@@ -346,19 +304,19 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> std::result::Result<String, St
 }
 
 /// Run the iReal URL → AST JSON pipeline; native helper. See
-/// [`do_convert_chordpro_to_irealb`] for the `Result<_, String>`
+/// [`do_convert_chordpro_to_irealb`] for the error type
 /// rationale.
-pub(crate) fn do_parse_irealb(input: &str) -> std::result::Result<String, String> {
+pub(crate) fn do_parse_irealb(input: &str) -> std::result::Result<String, BindingError> {
     use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(input).map_err(|e| format!("parse failed: {e}"))?;
+    let song = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     Ok(song.to_json_string())
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper.
-pub(crate) fn do_serialize_irealb(input: &str) -> std::result::Result<String, String> {
+pub(crate) fn do_serialize_irealb(input: &str) -> std::result::Result<String, BindingError> {
     use chordsketch_ireal::json::FromJson;
     let song = chordsketch_ireal::IrealSong::from_json_str(input)
-        .map_err(|e| format!("invalid AST JSON: {e}"))?;
+        .map_err(BindingError::invalid_ast_json)?;
     Ok(chordsketch_ireal::irealb_serialize(&song))
 }
 
@@ -366,13 +324,13 @@ pub(crate) fn do_serialize_irealb(input: &str) -> std::result::Result<String, St
 /// unit tests can exercise the path without linking against
 /// `napi::Error`'s `Drop` impl. See `do_render_ireal_svg` for the
 /// full rationale.
-pub(crate) fn do_render_ireal_png(input: &str) -> std::result::Result<Vec<u8>, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_png(input: &str) -> std::result::Result<Vec<u8>, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     chordsketch_render_ireal::png::render_png(
         &ireal,
         &chordsketch_render_ireal::png::PngOptions::default(),
     )
-    .map_err(|e| format!("PNG render failed: {e}"))
+    .map_err(|e| BindingError::render_failed("PNG", e))
 }
 
 /// A single validation issue reported by [`bindings::validate`].
@@ -398,7 +356,7 @@ pub(crate) struct ValidationErrorPayload {
 /// Returns `Vec<ValidationErrorPayload>` (not `Vec<ValidationError>`)
 /// so the unit-test suite below can drive every assertion path
 /// without linking `napi::Error`'s `Drop` impl. See
-/// [`resolve_config_inner`] for the linkage rationale.
+/// [`resolve_options_inner`] for the linkage rationale.
 pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
     let result = chordsketch_chordpro::parse_multi_lenient(input);
     result
@@ -416,51 +374,18 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
         .collect()
 }
 
-/// Validate the JS-supplied `defines: Array<[name, raw]>` argument
-/// shape used by [`bindings::chord_diagram_svg_with_defines`]. Each
-/// inner array MUST have exactly two elements; anything else is a
-/// caller error and surfaces as a `String` here, mapped to
-/// `Status::InvalidArg` by the wrapper.
-///
-/// napi-rs's `tuple` support is limited, so the binding accepts
-/// `Array<[name, raw]>` as `Vec<Vec<String>>` and rejects malformed
-/// inner arrays at the boundary. The helper returns the canonical
-/// `Vec<(String, String)>` shape that
-/// `chordsketch_chordpro::lookup_diagram` consumes.
-///
-/// Pure-Rust — see [`resolve_config_inner`] for the
-/// `napi::Error::Drop` linkage rationale.
-pub(crate) fn validate_defines_pairs(
-    defines: Vec<Vec<String>>,
-) -> std::result::Result<Vec<(String, String)>, String> {
-    let mut pairs: Vec<(String, String)> = Vec::with_capacity(defines.len());
-    for (i, entry) in defines.into_iter().enumerate() {
-        if entry.len() != 2 {
-            return Err(format!(
-                "defines[{i}] must be [name, raw] (length 2); got length {}",
-                entry.len()
-            ));
-        }
-        let mut it = entry.into_iter();
-        let name = it.next().expect("length checked above");
-        let raw = it.next().expect("length checked above");
-        pairs.push((name, raw));
-    }
-    Ok(pairs)
-}
-
 /// Run the iReal PDF-render pipeline; native helper.
-pub(crate) fn do_render_ireal_pdf(input: &str) -> std::result::Result<Vec<u8>, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| format!("conversion failed: {e}"))?;
+pub(crate) fn do_render_ireal_pdf(input: &str) -> std::result::Result<Vec<u8>, BindingError> {
+    let ireal = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
     chordsketch_render_ireal::pdf::render_pdf(
         &ireal,
         &chordsketch_render_ireal::pdf::PdfOptions::default(),
     )
-    .map_err(|e| format!("PDF render failed: {e}"))
+    .map_err(|e| BindingError::render_failed("PDF", e))
 }
 
 // Unit tests exercise the pure-Rust helpers (`do_render_*`,
-// `resolve_*_inner`, `try_parse_transpose`, `chord_diagram_svg_inner`,
+// `resolve_*_inner`, `chord_diagram_svg_inner`,
 // `do_convert_*`, `do_render_ireal_*`, `do_parse_irealb`,
 // `do_serialize_irealb`, …) that every `#[napi] pub fn` in
 // [`bindings`] wraps. The `#[napi]` wrappers themselves cannot be
@@ -473,6 +398,7 @@ pub(crate) fn do_render_ireal_pdf(input: &str) -> std::result::Result<Vec<u8>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chordsketch_chordpro::binding_error::ErrorCode;
 
     const MINIMAL_INPUT: &str = "{title: Test}\n[C]Hello";
 
@@ -631,41 +557,31 @@ mod tests {
     }
 
     #[test]
-    fn test_try_parse_transpose_in_range_passes_through() {
-        // After #1826, parse_transpose rejects out-of-range i32 values
-        // so the NAPI binding matches the CLI / UniFFI / WASM "reject"
-        // contract rather than silently clamping. Tests use the pure-
-        // Rust helper `try_parse_transpose` (see its doc comment) so
-        // that `cargo test --lib` does not have to link Node-API.
-        use super::try_parse_transpose;
-        assert_eq!(try_parse_transpose(0).unwrap(), 0);
-        assert_eq!(try_parse_transpose(7).unwrap(), 7);
-        assert_eq!(try_parse_transpose(-7).unwrap(), -7);
-        assert_eq!(try_parse_transpose(12).unwrap(), 12);
-        assert_eq!(try_parse_transpose(-12).unwrap(), -12);
-        // Boundary values pass through.
-        assert_eq!(try_parse_transpose(127).unwrap(), 127);
-        assert_eq!(try_parse_transpose(-128).unwrap(), -128);
+    fn test_resolve_options_inner_transpose_in_range_passes_through() {
+        for value in [0_i8, 7, -7, 12, -12, 127, -128] {
+            let (_, transpose) = resolve_options_inner(None, Some(f64::from(value))).unwrap();
+            assert_eq!(transpose, value);
+        }
     }
 
     #[test]
-    fn test_try_parse_transpose_out_of_range_rejected() {
+    fn test_resolve_options_inner_transpose_out_of_range_rejected() {
         // Every value one step past the i8 boundary must error with a
-        // message that carries the offending value.
-        use super::try_parse_transpose;
-        for bad in [128_i32, 129, 200, 1_000_000, i32::MAX] {
-            let msg = try_parse_transpose(bad).unwrap_err();
-            assert!(
-                msg.contains("out of range") && msg.contains(&bad.to_string()),
-                "positive out-of-range {bad} must report its value; got {msg:?}"
-            );
-        }
-        for bad in [-129_i32, -200, -1_000_000, i32::MIN] {
-            let msg = try_parse_transpose(bad).unwrap_err();
-            assert!(
-                msg.contains("out of range") && msg.contains(&bad.to_string()),
-                "negative out-of-range {bad} must report its value; got {msg:?}"
-            );
+        // message that carries the offending value, as must a fraction.
+        let bad = [
+            128.0,
+            200.0,
+            1_000_000.0,
+            f64::from(i32::MAX),
+            -129.0,
+            -200.0,
+            f64::from(i32::MIN),
+            2.7,
+        ];
+        for value in bad {
+            let err = resolve_options_inner(None, Some(value)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidArgument, "{value}");
+            assert!(err.message.contains(&value.to_string()), "{err}");
         }
     }
 
@@ -1047,7 +963,7 @@ mod tests {
 
     #[test]
     fn test_resolve_config_inner_default_when_none() {
-        let cfg = resolve_config_inner(None).unwrap();
+        let cfg = binding_error::resolve_config(None).unwrap();
         // Default config equals the workspace default; assert against
         // the public constructor to pin the equality contract.
         let expected = chordsketch_chordpro::config::Config::defaults();
@@ -1059,7 +975,7 @@ mod tests {
         // Every supported preset must round-trip through the helper.
         for preset in ["guitar", "ukulele"] {
             assert!(
-                resolve_config_inner(Some(preset)).is_ok(),
+                binding_error::resolve_config(Some(preset)).is_ok(),
                 "preset {preset:?} must resolve"
             );
         }
@@ -1067,15 +983,16 @@ mod tests {
 
     #[test]
     fn test_resolve_config_inner_inline_rrjson_parses() {
-        let cfg = resolve_config_inner(Some(r#"{ "settings": { "transpose": 2 } }"#));
+        let cfg = binding_error::resolve_config(Some(r#"{ "settings": { "transpose": 2 } }"#));
         assert!(cfg.is_ok(), "valid inline RRJSON must parse, got {cfg:?}");
     }
 
     #[test]
     fn test_resolve_config_inner_invalid_rrjson_errors() {
-        let err = resolve_config_inner(Some("{ invalid rrjson !!!")).unwrap_err();
+        let err = binding_error::resolve_config(Some("{ invalid rrjson !!!")).unwrap_err();
         assert!(
-            err.contains("not a known preset and not valid RRJSON"),
+            err.message
+                .contains("not a known preset and not valid RRJSON"),
             "error must point at both failure modes; got {err:?}"
         );
     }
@@ -1084,7 +1001,7 @@ mod tests {
     fn test_resolve_options_inner_pairs_config_and_transpose() {
         // Config came from the preset path; transpose is forwarded
         // unchanged because 5 fits in i8.
-        let (cfg, transpose) = resolve_options_inner(Some("guitar"), 5).unwrap();
+        let (cfg, transpose) = resolve_options_inner(Some("guitar"), Some(5.0)).unwrap();
         let preset = chordsketch_chordpro::config::Config::preset("guitar")
             .expect("guitar preset must exist");
         assert_eq!(format!("{cfg:?}"), format!("{preset:?}"));
@@ -1093,34 +1010,31 @@ mod tests {
 
     #[test]
     fn test_resolve_options_inner_propagates_transpose_overflow() {
-        let err = resolve_options_inner(None, 200).unwrap_err();
+        let err = resolve_options_inner(None, Some(200.0)).unwrap_err();
         assert!(
-            err.contains("out of range"),
+            err.code == ErrorCode::InvalidArgument,
             "out-of-range transpose (200) must propagate as a validation error; got {err:?}"
         );
     }
 
     #[test]
     fn test_resolve_options_inner_propagates_config_error() {
-        let err = resolve_options_inner(Some("not a preset and not valid"), 0).unwrap_err();
+        let err = resolve_options_inner(Some("not a preset and not valid"), None).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidConfig);
         assert!(
-            err.contains("not a known preset and not valid RRJSON"),
+            err.message
+                .contains("not a known preset and not valid RRJSON"),
             "config error must propagate; got {err:?}"
         );
     }
 
     #[test]
     fn test_render_html_css_with_options_inner_default() {
-        let css = render_html_css_with_options_inner(None).unwrap();
+        let (config, _) = resolve_options_inner(None, None).unwrap();
+        let css = render_html_css_with_options_inner(&config);
         // Same canonical chord-block CSS as `render_html_css()`.
         assert!(css.contains(".chord-block"));
         assert!(css.contains(".lyrics"));
-    }
-
-    #[test]
-    fn test_render_html_css_with_options_inner_invalid_config_errors() {
-        let err = render_html_css_with_options_inner(Some("{ invalid rrjson !!!")).unwrap_err();
-        assert!(err.contains("not a known preset and not valid RRJSON"));
     }
 
     #[test]
@@ -1147,20 +1061,28 @@ mod tests {
         // Guitar open C (x32010): the per-string voicing, not the block voicing.
         assert_eq!(
             diagram_pitches_inner("C", "guitar", &[]),
-            Some(vec![48, 52, 55, 60, 64]),
+            Ok(Some(vec![48, 52, 55, 60, 64])),
         );
         assert_eq!(
             diagram_pitches_inner("C", "piano", &[]),
-            Some(vec![60, 64, 67])
+            Ok(Some(vec![60, 64, 67]))
         );
         assert_eq!(
             diagram_pitches_inner("XYZ-not-a-chord", "guitar", &[]),
-            None
+            Ok(None)
         );
         // The audio surface accepts exactly the instruments the SVG surface
         // draws: a charango chord sounds, a typo yields no pitches.
-        assert!(diagram_pitches_inner("C", "charango", &[]).is_some());
-        assert_eq!(diagram_pitches_inner("C", "theremin", &[]), None);
+        assert!(matches!(
+            diagram_pitches_inner("C", "charango", &[]),
+            Ok(Some(_))
+        ));
+        assert_eq!(
+            diagram_pitches_inner("C", "theremin", &[])
+                .unwrap_err()
+                .code,
+            ErrorCode::UnknownInstrument
+        );
     }
 
     #[test]
@@ -1238,7 +1160,7 @@ mod tests {
     fn test_chord_diagram_svg_inner_unknown_instrument_errors() {
         let err = chord_diagram_svg_inner("C", "harmonica", &[]).unwrap_err();
         assert!(
-            err.contains("unknown instrument") && err.contains("harmonica"),
+            err.message.contains("unknown instrument") && err.message.contains("harmonica"),
             "error must name the offending instrument; got {err:?}"
         );
     }
@@ -1263,15 +1185,11 @@ mod tests {
     }
 
     #[test]
-    fn chord_diagram_svg_inner_with_orientation_unknown_orientation_falls_back() {
-        // Sister to the wasm + ffi test of the same name: unrecognised
-        // orientation strings degrade to vertical (lenient resolver
-        // contract).
-        let oriented =
-            chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("nonsense"))
-                .unwrap()
-                .unwrap();
-        assert!(!oriented.contains("chord-diagram-horizontal"));
+    fn chord_diagram_svg_inner_with_orientation_unknown_orientation_errors() {
+        // Sister to the wasm + ffi tests of the same contract.
+        let err = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("nonsense"))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
     }
     // Note: the `#[napi]`-decorated public thunks
     // (`chord_diagram_svg_with_orientation`,
@@ -1364,8 +1282,8 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_defines_pairs_well_formed_succeeds() {
-        let pairs = validate_defines_pairs(vec![
+    fn test_define_pairs_well_formed_succeeds() {
+        let pairs = binding_error::define_pairs(vec![
             vec![
                 "Gsus4".to_string(),
                 "base-fret 1 frets 3 3 0 0 1 3".to_string(),
@@ -1380,50 +1298,52 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_defines_pairs_empty_succeeds() {
-        let pairs = validate_defines_pairs(vec![]).unwrap();
+    fn test_define_pairs_empty_succeeds() {
+        let pairs = binding_error::define_pairs(vec![]).unwrap();
         assert!(pairs.is_empty());
     }
 
     #[test]
-    fn test_validate_defines_pairs_rejects_length_one_entry() {
+    fn test_define_pairs_rejects_length_one_entry() {
         // The `Vec<Vec<String>>` shape comes from napi-rs marshalling
         // `Array<[name, raw]>`; bad inner-array length is a caller error
-        // that the wrapper maps to `Status::InvalidArg`.
-        let err = validate_defines_pairs(vec![vec!["Gsus4".to_string()]]).unwrap_err();
+        // that the wrapper reports as `InvalidArgument`.
+        let err = binding_error::define_pairs(vec![vec!["Gsus4".to_string()]]).unwrap_err();
         assert!(
-            err.contains("defines[0]") && err.contains("length 2") && err.contains("got length 1"),
+            err.message.contains("defines[0]")
+                && err.message.contains("length 2")
+                && err.message.contains("got length 1"),
             "error must identify the offending index and length; got: {err}"
         );
     }
 
     #[test]
-    fn test_validate_defines_pairs_rejects_length_three_entry() {
-        let err = validate_defines_pairs(vec![vec![
+    fn test_define_pairs_rejects_length_three_entry() {
+        let err = binding_error::define_pairs(vec![vec![
             "Gsus4".to_string(),
             "raw1".to_string(),
             "extra".to_string(),
         ]])
         .unwrap_err();
         assert!(
-            err.contains("got length 3"),
+            err.message.contains("got length 3"),
             "error must identify the actual length; got: {err}"
         );
     }
 
     #[test]
-    fn test_validate_defines_pairs_reports_offending_index() {
+    fn test_define_pairs_reports_offending_index() {
         // The error message identifies which entry in the array failed
         // validation, which is the difference between a usable JS error
         // and a generic "something is wrong".
-        let err = validate_defines_pairs(vec![
+        let err = binding_error::define_pairs(vec![
             vec!["Gsus4".to_string(), "ok".to_string()],
             vec!["Cmaj7".to_string(), "ok".to_string()],
             vec!["bad".to_string()],
         ])
         .unwrap_err();
         assert!(
-            err.contains("defines[2]"),
+            err.message.contains("defines[2]"),
             "error must point at the offending entry (index 2); got: {err}"
         );
     }

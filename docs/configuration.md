@@ -39,13 +39,12 @@ Example:
 // My custom config
 {
   settings: {
-    columns: 2,
-    transpose: 0,
+    transpose: 2,
+    strict: true,
   },
   pdf: {
-    papersize: "a4",
-    chorus: {
-      indent: 20,
+    margins: {
+      top: 36,
     },
   },
 }
@@ -54,8 +53,8 @@ Example:
 Or using the flat dot-key shorthand:
 
 ```
-pdf.chorus.indent = 20
-settings.columns = 2
+pdf.margins.top = 36
+settings.transpose = 2
 ```
 
 ## CLI Flags
@@ -86,8 +85,8 @@ Set a configuration value at runtime. Takes the highest precedence among CLI
 options. Format: `key=value`.
 
 ```bash
-chordsketch -D settings.columns=2 song.cho
-chordsketch -D pdf.chorus.indent=30 song.cho
+chordsketch -D settings.transpose=2 song.cho
+chordsketch -D pdf.margins.left=72 -f pdf song.cho -o song.pdf
 ```
 
 ### `--no-default-configs`
@@ -101,14 +100,18 @@ chordsketch --no-default-configs -c myconfig.json song.cho
 
 ### `--instrument`
 
-Set the active instrument for selector filtering. Equivalent to
-`--define instrument.type=<INSTRUMENT>`.
+Set the active instrument. It decides which directives with an instrument
+selector apply, and which instrument `{diagrams}` draws when the directive
+names none. Equivalent to `--define instrument.type=<INSTRUMENT>`.
 
 ```bash
-chordsketch --instrument piano song.cho
+chordsketch --instrument ukulele -f html song.cho -o song.html
 ```
 
 ## Configuration Sections
+
+These are all the keys ChordSketch reads. A key that is not listed here
+changes nothing.
 
 ### `settings`
 
@@ -116,10 +119,9 @@ General rendering settings.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `settings.columns` | integer | `1` | Number of columns for layout |
-| `settings.suppress_empty_chords` | boolean | `true` | Hide empty chord lines |
-| `settings.lyrics_only` | boolean | `false` | Suppress all chords |
-| `settings.transpose` | integer | `0` | Transpose all chords by N semitones |
+| `settings.transpose` | integer | `0` | Transpose all chords by N semitones. Added to `--transpose` (or the `transpose` argument of a library call) and to `{transpose}`. A value outside -128 to 127 is clamped with a warning |
+| `settings.strict` | boolean | `false` | Warn about a song that has no `{key}` directive |
+| `settings.wraplines` | boolean | `true` | HTML output: wrap a long line. `false` keeps each line on one line |
 
 ### `pdf`
 
@@ -127,45 +129,34 @@ PDF renderer settings.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `pdf.papersize` | string | `"a4"` | Paper size |
-| `pdf.theme` | object | | Theme settings (colors, etc.) |
-| `pdf.fonts` | object | | Font configuration |
-| `pdf.spacing` | object | | Line and section spacing |
-| `pdf.chorus` | object | | Chorus indentation and styling |
-| `pdf.margins` | object | | Page margins |
-| `pdf.columns.gap` | number | `20` | Gap between columns in points |
+| `pdf.margins.top` | number | `56` | Top page margin in points (0 to 297) |
+| `pdf.margins.bottom` | number | `56` | Bottom page margin in points (0 to 297) |
+| `pdf.margins.left` | number | `56` | Left page margin in points (0 to 297) |
+| `pdf.margins.right` | number | `56` | Right page margin in points (0 to 297) |
 
-### `html`
+### `diagrams`
 
-HTML renderer settings.
+Chord diagrams, drawn for songs that use `{diagrams}`.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `html.styles.body` | string | | CSS for the body element |
-| `html.styles.chord` | string | | CSS for chord elements |
-| `html.styles.comment` | string | | CSS for comment elements |
-
-### `chords`
-
-Chord display settings.
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `chords.show` | string | `"all"` | Which chords to display |
-| `chords.capo.show` | boolean | `true` | Show capo indicator in chord names |
-
-### `metadata`
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `metadata.separator` | string | `"; "` | Separator for multi-value metadata |
+| `diagrams.frets` | integer | `5` | Number of frets a fretted diagram shows (HTML and PDF) |
+| `diagrams.orientation` | string | `"vertical"` | `"vertical"` or `"horizontal"` (HTML and PDF) |
 
 ### `instrument`
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `instrument.type` | string | `"guitar"` | Active instrument |
-| `instrument.description` | string | | Instrument description |
+| `instrument.type` | string | unset | The active instrument. `{diagrams}` draws it unless the directive names one: `guitar`, `ukulele` (`uke`), `charango` or `piano` (`keyboard`, `keys`). Unset or any other value draws guitar. The CLI also matches it against [selectors](#selector-filtering) |
+
+The `guitar`, `ukulele` and `charango` presets set `instrument.type` and
+`diagrams.frets`.
+
+### `user`
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `user.name` | string | unset | The active user, matched by the CLI against [selectors](#selector-filtering) such as `{comment-john: ...}` |
 
 ### `delegates`
 
@@ -194,12 +185,13 @@ directive syntax:
 
 ```
 {title: My Song}
-{+config.settings.columns: 2}
-{+config.pdf.chorus.indent: 30}
+{+config.settings.transpose: 2}
+{+config.pdf.margins.top: 36}
 ```
 
-Allowed key prefixes: `settings.`, `pdf.`, `html.`, `chords.`, `metadata.`,
-`instrument.`, `diagrams.`. The exact key `tuning` is also allowed.
+Allowed key prefixes: `settings.`, `pdf.`, `instrument.`, `diagrams.`.
+`instrument.type` set this way changes what `{diagrams}` draws, not which
+selectors apply.
 
 Keys outside the allowlist are silently ignored (a warning is emitted). A
 maximum of 1000 overrides per song is enforced.
@@ -215,5 +207,7 @@ Directives can target specific instruments or users with a selector suffix:
 ```
 
 The selector is the portion after the last hyphen in the directive name. When
-the `--instrument` flag is set, only directives matching that instrument (or
-directives with no selector) are applied.
+`instrument.type` (set by `--instrument` or a preset) or `user.name` is set, the
+CLI keeps a directive with a selector only when the selector equals one of
+them; directives with no selector always apply. With neither set, nothing is
+filtered out, and comment directives with a selector are not drawn.

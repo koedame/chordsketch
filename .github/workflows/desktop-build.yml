@@ -42,7 +42,7 @@ on:
       # uses all three; `chordsketch-preview-handler`, which the
       # Windows bundle also builds, uses the first two.) Changes to
       # sibling crates (`lsp`, `ffi`, `napi`, `wasm`, `cli`,
-      # `convert-musicxml`) never affect the desktop bundle, so they
+      # `convert`) never affect the desktop bundle, so they
       # MUST not trigger the 4-cell macOS/Windows/Linux matrix.
       # Extending this list requires a matching edit to
       # `apps/desktop/src-tauri/Cargo.toml`'s or

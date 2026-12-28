@@ -762,7 +762,7 @@ version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "chordsketch-chordpro",
- "chordsketch-convert-musicxml",
+ "chordsketch-convert",
  "chordsketch-ireal",
  "chordsketch-mcp",
  "chordsketch-render-html",
@@ -787,13 +787,6 @@ dependencies = [
  "chordsketch-chordpro",
  "chordsketch-ireal",
  "chordsketch-render-text",
-]
-
-[[package]]
-name = "chordsketch-convert-musicxml"
-version = "0.11.0"
-dependencies = [
- "chordsketch-chordpro",
 ]
 
 [[package]]
@@ -823,6 +816,7 @@ dependencies = [
  "chordsketch-render-ireal",
  "chordsketch-render-pdf",
  "chordsketch-render-text",
+ "serde_json",
  "thiserror 2.0.21",
  "uniffi",
 ]
@@ -4136,7 +4130,6 @@ version = "0.0.0"
 dependencies = [
  "chordsketch-chordpro",
  "chordsketch-convert",
- "chordsketch-convert-musicxml",
  "chordsketch-ireal",
  "chordsketch-render-html",
  "chordsketch-render-pdf",
