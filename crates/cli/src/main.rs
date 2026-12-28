@@ -20,7 +20,7 @@ use exit::{Failure, exit_code};
 /// Input limit of the `convert` subcommand: the MusicXML converter's own
 /// ceiling, since a converted file may be MusicXML (its documents are far
 /// larger than a ChordPro source).
-const CONVERT_MAX_INPUT_BYTES: usize = chordsketch_convert_musicxml::MAX_INPUT_BYTES;
+const CONVERT_MAX_INPUT_BYTES: usize = chordsketch_convert::musicxml::MAX_INPUT_BYTES;
 
 /// An input that could not be read: the message to print and the kind of
 /// failure it is.
@@ -870,7 +870,7 @@ fn run_convert(
         InputFormat, convert_abc, convert_plain_text, detect_format, parse_lenient,
         song_to_chordpro,
     };
-    use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+    use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 
     // --- Export path: ChordPro → MusicXML -----------------------------------
     if let Some(ConvertTo::Musicxml) = to {

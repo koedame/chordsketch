@@ -20,7 +20,6 @@ description = "Property-based tests for bugs fixed in the ChordSketch crates"
 [dev-dependencies]
 chordsketch-chordpro = { path = "../../crates/chordpro" }
 chordsketch-convert = { path = "../../crates/convert" }
-chordsketch-convert-musicxml = { path = "../../crates/convert-musicxml" }
 chordsketch-ireal = { path = "../../crates/ireal" }
 chordsketch-render-html = { path = "../../crates/render-html" }
 chordsketch-render-pdf = { path = "../../crates/render-pdf" }

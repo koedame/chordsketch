@@ -3,7 +3,7 @@
 //! Tests cover three fixture files plus a round-trip (ChordPro → MusicXML → ChordPro).
 
 use chordsketch_chordpro::ast::Line;
-use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 
 // ---------------------------------------------------------------------------
 // Helper
