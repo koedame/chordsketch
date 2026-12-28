@@ -108,10 +108,7 @@ describe('parseSectionLabel', () => {
 
   test('named variants are case-insensitive', () => {
     expect(parseSectionLabel('Verse')).toEqual({ kind: 'verse' });
-    expect(parseSectionLabel('chorus')).toEqual({ kind: 'chorus' });
     expect(parseSectionLabel('INTRO')).toEqual({ kind: 'intro' });
-    expect(parseSectionLabel('Outro')).toEqual({ kind: 'outro' });
-    expect(parseSectionLabel('bridge')).toEqual({ kind: 'bridge' });
   });
 
   test('arbitrary text -> Custom variant', () => {
@@ -119,6 +116,9 @@ describe('parseSectionLabel', () => {
       kind: 'custom',
       value: 'Pre-Chorus',
     });
+    expect(parseSectionLabel('chorus')).toEqual({ kind: 'custom', value: 'chorus' });
+    expect(parseSectionLabel('Outro')).toEqual({ kind: 'custom', value: 'Outro' });
+    expect(parseSectionLabel('Bridge')).toEqual({ kind: 'custom', value: 'Bridge' });
   });
 
   test('empty / whitespace -> null (cancellation)', () => {

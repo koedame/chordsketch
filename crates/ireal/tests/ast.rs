@@ -435,12 +435,24 @@ fn json_rejects_leading_zeros_and_negative_zero() {
 }
 
 #[test]
-fn json_rejects_surrogate_pair_escapes() {
-    // The serializer never emits surrogate pairs (only C0-control
-    // escapes). Rejecting them makes the round-trip-only contract
-    // explicit.
-    assert!(chordsketch_ireal::json::parse_json("\"\\uD800\"").is_err());
-    assert!(chordsketch_ireal::json::parse_json("\"\\uDFFF\"").is_err());
+fn json_reads_surrogate_pair_escapes_and_rejects_unpaired_ones() {
+    use chordsketch_ireal::json::{JsonValue, parse_json};
+    assert_eq!(
+        parse_json("\"a\\ud83c\\udfb8b\"").unwrap(),
+        JsonValue::String("a\u{1F3B8}b".to_string())
+    );
+    for unpaired in [
+        "\\uD800",
+        "\\uDFFF",
+        "\\uD83Cx",
+        "\\uD83C\\u0041",
+        "\\uD83C\\uD83C",
+    ] {
+        assert!(
+            parse_json(&format!("\"{unpaired}\"")).is_err(),
+            "{unpaired}"
+        );
+    }
 }
 
 #[test]

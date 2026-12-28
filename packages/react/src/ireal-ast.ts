@@ -139,10 +139,7 @@ export interface IrealBar {
 export type IrealSectionLabel =
   | { kind: 'letter'; value: string }
   | { kind: 'verse' }
-  | { kind: 'chorus' }
   | { kind: 'intro' }
-  | { kind: 'outro' }
-  | { kind: 'bridge' }
   | { kind: 'custom'; value: string };
 
 /** A labelled block of bars. */
@@ -201,14 +198,8 @@ export function irealSectionLabelToString(label: IrealSectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
   }
 }
 

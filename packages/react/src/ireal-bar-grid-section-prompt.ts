@@ -14,8 +14,7 @@ import { formatSectionLabelForPrompt } from './ireal-bar-grid-defaults';
  * `IrealSectionLabel` variant. Empty input is treated as
  * cancellation (returns `null`). Single A–Z letter
  * (case-insensitive, normalised to uppercase) → `letter`; named
- * variants (`verse` / `chorus` / `intro` / `outro` / `bridge`,
- * case-insensitive) map to their dedicated variant; anything else
+ * variants (`verse` / `intro`, case-insensitive) map to their dedicated variant; anything else
  * falls into `custom` so unusual labels survive the round trip.
  *
  * Sister-site: `packages/ui-irealb-editor/src/index.ts`
@@ -33,14 +32,8 @@ export function parseIrealSectionLabel(s: string): IrealSectionLabel | null {
   switch (trimmed.toLowerCase()) {
     case 'verse':
       return { kind: 'verse' };
-    case 'chorus':
-      return { kind: 'chorus' };
     case 'intro':
       return { kind: 'intro' };
-    case 'outro':
-      return { kind: 'outro' };
-    case 'bridge':
-      return { kind: 'bridge' };
     default:
       return { kind: 'custom', value: trimmed };
   }

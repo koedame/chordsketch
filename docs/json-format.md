@@ -258,9 +258,7 @@ URL otherwise.
   at least one song.
 - Members the format does not define are ignored, and they do not survive
   the round trip.
-- The parser accepts integers only, and no `\u` surrogate pairs: write
-  characters outside the Basic Multilingual Plane as UTF-8. `JSON.stringify`
-  does that already; in Python pass `ensure_ascii=False` to `json.dumps`.
+- The parser accepts integers only.
 - The document is limited to 64 MiB and 128 levels of nesting.
 
 ## Chord typography document

@@ -10,7 +10,10 @@ describe('parseIrealSectionLabel', () => {
 
   test('maps the named variants case-insensitively and keeps other text custom', () => {
     expect(parseIrealSectionLabel('VERSE')).toEqual({ kind: 'verse' });
-    expect(parseIrealSectionLabel('Bridge')).toEqual({ kind: 'bridge' });
+    expect(parseIrealSectionLabel('Intro')).toEqual({ kind: 'intro' });
+    for (const value of ['Chorus', 'Outro', 'Bridge']) {
+      expect(parseIrealSectionLabel(value)).toEqual({ kind: 'custom', value });
+    }
     expect(parseIrealSectionLabel('Head arrangement')).toEqual({
       kind: 'custom',
       value: 'Head arrangement',

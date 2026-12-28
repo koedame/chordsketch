@@ -1099,6 +1099,41 @@ impl<'a> Parser<'a> {
             .map_err(|e| JsonError::new(start, format!("integer parse: {e}")))
     }
 
+    fn parse_hex4(&mut self) -> Result<u32, JsonError> {
+        let start = self.pos;
+        let hex = self
+            .bytes
+            .get(start..start + 4)
+            .ok_or_else(|| JsonError::new(start, "incomplete \\u escape".to_string()))?;
+        let mut code = 0;
+        for &byte in hex {
+            let digit = char::from(byte)
+                .to_digit(16)
+                .ok_or_else(|| JsonError::new(start, "invalid \\u hex digits".to_string()))?;
+            code = code * 16 + digit;
+        }
+        self.pos += 4;
+        Ok(code)
+    }
+
+    fn parse_unicode_escape(&mut self) -> Result<char, JsonError> {
+        let start = self.pos;
+        let first = self.parse_hex4()?;
+        let code =
+            if (0xD800..=0xDBFF).contains(&first) && self.bytes[self.pos..].starts_with(b"\\u") {
+                self.pos += 2;
+                let second = self.parse_hex4()?;
+                if !(0xDC00..=0xDFFF).contains(&second) {
+                    return Err(JsonError::new(start, "unpaired \\u surrogate".to_string()));
+                }
+                0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
+            } else {
+                first
+            };
+        char::from_u32(code)
+            .ok_or_else(|| JsonError::new(start, "unpaired \\u surrogate".to_string()))
+    }
+
     fn parse_string(&mut self) -> Result<String, JsonError> {
         self.expect_byte(b'"')?;
         let mut out = String::new();
@@ -1139,38 +1174,7 @@ impl<'a> Parser<'a> {
                             chars_decoded += 1;
                         }
                         b'u' => {
-                            let hex_start = self.pos;
-                            let hex =
-                                self.bytes.get(hex_start..hex_start + 4).ok_or_else(|| {
-                                    JsonError::new(hex_start, "incomplete \\u escape".to_string())
-                                })?;
-                            let hex_str = core::str::from_utf8(hex).map_err(|_| {
-                                JsonError::new(hex_start, "non-ASCII in \\u escape".to_string())
-                            })?;
-                            let code = u32::from_str_radix(hex_str, 16).map_err(|_| {
-                                JsonError::new(hex_start, "invalid \\u hex digits".to_string())
-                            })?;
-                            // The serializer only emits `\uXXXX` for C0
-                            // controls (U+0000..U+001F), which are all
-                            // single-unit BMP scalars. UTF-16 surrogate
-                            // pairs (`U+D800..=U+DFFF`) and any out-of-
-                            // range code unit are rejected here so a
-                            // hand-written snapshot cannot synthesise an
-                            // input the serializer would never emit.
-                            if (0xD800..=0xDFFF).contains(&code) {
-                                return Err(JsonError::new(
-                                    hex_start,
-                                    "surrogate-pair \\u escapes are not supported".to_string(),
-                                ));
-                            }
-                            let ch = char::from_u32(code).ok_or_else(|| {
-                                JsonError::new(
-                                    hex_start,
-                                    "\\u escape is not a valid scalar".to_string(),
-                                )
-                            })?;
-                            out.push(ch);
-                            self.pos += 4;
+                            out.push(self.parse_unicode_escape()?);
                             chars_decoded += 1;
                         }
                         other => {

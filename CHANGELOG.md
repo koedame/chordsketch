@@ -274,10 +274,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `parseChordproWithWarnings` is gone. `parseIrealb` returns every chart of a
   playlist in `songs` with its `name` (only the first chart was returned), and
   `serializeIrealb` takes that document and rejects a missing or unknown
-  `formatVersion` with `InvalidArgument`. The
-  [JSON document format](docs/json-format.md) describes every member, and the
-  [v0.12 migration guide](docs/migration/v0.12.md#json-documents) lists what
-  to change.
+  `formatVersion` with `InvalidArgument`. The section label kinds `chorus`,
+  `outro` and `bridge` are gone from the TypeScript types: no document had
+  them. The [JSON document format](docs/json-format.md) describes every
+  member, and the [v0.12 migration guide](docs/migration/v0.12.md#json-documents)
+  lists what to change.
 - **Breaking: `@chordsketch/react` renders every song.** `<ChordSheet>`,
   `<ChordProPreview>` and the editors show all `{new_song}` sections,
   separated as the HTML renderer separates them. `useChordproAst` returns the
@@ -299,6 +300,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Naming a section Chorus, Outro or Bridge in the iReal Pro editors keeps the
+  chart valid; `serializeIrealb` rejected it.
+- `serializeIrealb` reads `\u` surrogate pairs, which Python's `json.dumps`
+  writes for emoji and other characters outside the Basic Multilingual Plane.
 - Formatting no longer rewrites lines inside verbatim sections, lowercases
   attribute values such as `label="Intro"`, or lowercases the whole of a
   directive written without a colon (`{soc}Hello{eoc}`, `{t My Song}`).

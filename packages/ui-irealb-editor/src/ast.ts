@@ -194,16 +194,13 @@ export interface Bar {
   symbol: MusicalSymbol | null;
 }
 
-/** Section label. The named variants (`verse`, `chorus`, …) carry no
+/** Section label. The named variants (`verse`, `intro`) carry no
  * payload; `letter` carries the single-letter label and `custom`
  * carries an arbitrary string. */
 export type SectionLabel =
   | { kind: 'letter'; value: string }
   | { kind: 'verse' }
-  | { kind: 'chorus' }
   | { kind: 'intro' }
-  | { kind: 'outro' }
-  | { kind: 'bridge' }
   | { kind: 'custom'; value: string };
 
 /** A labelled block of bars. */

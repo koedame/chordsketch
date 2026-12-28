@@ -682,8 +682,8 @@ function sectionLabelEquals(a: SectionLabel | null, b: SectionLabel | null): boo
   if (a.kind !== b.kind) return false;
   if (a.kind === 'letter' && b.kind === 'letter') return a.value === b.value;
   if (a.kind === 'custom' && b.kind === 'custom') return a.value === b.value;
-  // The remaining kinds (`verse` / `chorus` / `intro` / `outro` /
-  // `bridge`) carry no payload, so kind equality is sufficient.
+  // The remaining kinds (`verse` / `intro`) carry no payload, so kind
+  // equality is sufficient.
   return true;
 }
 
@@ -695,7 +695,7 @@ function sectionLabelEquals(a: SectionLabel | null, b: SectionLabel | null): boo
 function defaultPromptSectionLabel(current: SectionLabel | null): SectionLabel | null {
   const seed = current !== null ? formatSectionLabelForPrompt(current) : 'A';
   const reply = window.prompt(
-    'Section label (A–Z, Verse, Chorus, Intro, Outro, Bridge, or any text):',
+    'Section label (A–Z, Verse, Intro, or any text):',
     seed,
   );
   if (reply === null) return null;
@@ -715,14 +715,8 @@ function formatSectionLabelForPrompt(label: SectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
     case 'custom':
       return label.value;
   }
@@ -731,8 +725,7 @@ function formatSectionLabelForPrompt(label: SectionLabel): string {
 /** Parse a free-text section label into the closest `SectionLabel`
  * variant. Empty input is treated as cancellation (returns `null`).
  * Single A–Z letter (case-insensitive, normalised to uppercase) ->
- * `Letter`; named variants (`verse`/`chorus`/`intro`/`outro`/`bridge`,
- * case-insensitive) map to their dedicated variant; anything else
+ * `Letter`; named variants (`verse`/`intro`, case-insensitive) map to their dedicated variant; anything else
  * falls into `Custom` so unusual labels survive the round trip. */
 export function parseSectionLabel(s: string): SectionLabel | null {
   const trimmed = s.trim();
@@ -746,14 +739,8 @@ export function parseSectionLabel(s: string): SectionLabel | null {
   switch (trimmed.toLowerCase()) {
     case 'verse':
       return { kind: 'verse' };
-    case 'chorus':
-      return { kind: 'chorus' };
     case 'intro':
       return { kind: 'intro' };
-    case 'outro':
-      return { kind: 'outro' };
-    case 'bridge':
-      return { kind: 'bridge' };
   }
   return { kind: 'custom', value: trimmed };
 }
