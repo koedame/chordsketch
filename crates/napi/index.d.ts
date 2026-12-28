@@ -80,12 +80,10 @@ export interface DiagramPitchesOptions {
 
 /** Result of {@link parseChordproWithWarnings}. */
 export interface ParseChordproResult {
-  /** The song AST as a JSON string. */
+  /** The AST document as a JSON string. */
   ast: string;
   /** Warnings of the parse. */
   warnings: ChordSketchWarning[];
-  /** The song's `{key}` after transposition; absent when unchanged. */
-  transposedKey?: string;
 }
 
 /** A directive-catalog entry returned by {@link listDirectives}. */
@@ -254,13 +252,13 @@ export function renderHtmlBodyWithWarnings(
 export function renderHtmlCss(options?: RenderOptions | null): string;
 
 /**
- * Parses ChordPro source into an AST JSON document.
+ * Parses ChordPro source into the AST document, as a JSON string:
+ * `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}` section.
  */
 export function parseChordpro(input: string, options?: RenderOptions | null): string;
 
 /**
- * {@link parseChordpro} together with the warnings of the parse and the
- * sounding key.
+ * {@link parseChordpro} together with the warnings of the parse.
  */
 export function parseChordproWithWarnings(
   input: string,
@@ -445,28 +443,22 @@ export function convertIrealbToChordproText(input: string): ConversionWithWarnin
 export function renderIrealSvg(input: string): string;
 
 /**
- * Parse an `irealb://` URL into an AST-shaped JSON string
- * (#2067 Phase 2b).
+ * Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+ * JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+ * a collection is kept, and `name` is the playlist name or `null`.
  *
- * The returned JSON object mirrors the `IrealSong` AST in
- * `chordsketch-ireal`. Pair with {@link serializeIrealb} for the
- * inverse direction. Field additions are non-breaking; field
- * removals or renames require a major version bump.
- *
- * @throws `ConversionFailed` when the input is not a valid `irealb://` payload.
+ * @throws `ConversionFailed` when the input is not a valid URL of either kind.
  */
 export function parseIrealb(input: string): string;
 
 /**
- * Serialize an AST-shaped JSON string into an `irealb://` URL
- * (#2067 Phase 2b).
+ * Serialize a document of the shape {@link parseIrealb} returns into a URL:
+ * `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+ * format does not define are ignored.
  *
- * The input must match the JSON shape produced by
- * {@link parseIrealb}. Round-trip identity is guaranteed for any
- * JSON `parseIrealb` produced on the same library version.
- *
- * @throws `ConversionFailed` when the input is not valid JSON or does not
- *         match the AST shape (missing required fields, out-of-range values).
+ * @throws `InvalidArgument` when `formatVersion` is missing or unsupported,
+ *         and `ConversionFailed` when the input is otherwise not such a
+ *         document.
  */
 export function serializeIrealb(input: string): string;
 

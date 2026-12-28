@@ -117,6 +117,11 @@ pub struct ParseResult {
     pub song: Song,
     /// All errors encountered during parsing.
     pub errors: Vec<ParseError>,
+    /// The 1-based line of the input on which the song starts.
+    pub(crate) first_line: usize,
+    /// For each line that was left out of the AST, the index into
+    /// `song.lines` where it stood, in ascending order.
+    pub(crate) skipped_lines: Vec<usize>,
 }
 
 impl ParseResult {
@@ -254,6 +259,7 @@ impl Parser {
     pub fn parse_lenient_limited(mut self, max_errors: usize) -> ParseResult {
         let mut song = Song::new();
         let mut errors = Vec::new();
+        let mut skipped_lines = Vec::new();
 
         while !self.is_at_end() {
             match self.parse_line() {
@@ -271,6 +277,7 @@ impl Parser {
                         errors.push(e);
                     }
                     // Skip to the next line to recover.
+                    skipped_lines.push(song.lines.len());
                     self.skip_to_next_line();
                     self.push_joined_placeholders(&mut song);
                 }
@@ -278,7 +285,12 @@ impl Parser {
         }
 
         song.apply_define_displays();
-        ParseResult { song, errors }
+        ParseResult {
+            song,
+            errors,
+            first_line: 1,
+            skipped_lines,
+        }
     }
 
     /// Advances past all tokens until the next Newline or Eof,
@@ -1311,6 +1323,8 @@ pub fn parse_lenient_with_options(input: &str, options: &ParseOptions) -> ParseR
                     crate::token::Position::new(1, 1),
                 ),
             )],
+            first_line: 1,
+            skipped_lines: Vec::new(),
         };
     }
     let tokens = Lexer::new(input).tokenize();
@@ -1571,6 +1585,8 @@ pub fn parse_multi_lenient_with_options(input: &str, options: &ParseOptions) -> 
                         crate::token::Position::new(1, 1),
                     ),
                 )],
+                first_line: 1,
+                skipped_lines: Vec::new(),
             }],
         };
     }
@@ -1578,7 +1594,12 @@ pub fn parse_multi_lenient_with_options(input: &str, options: &ParseOptions) -> 
     let segments = split_at_new_song(input);
     let results: Vec<ParseResult> = segments
         .into_iter()
-        .map(|segment| Parser::new(segment.tokenize()).parse_lenient_limited(options.max_errors))
+        .map(|segment| {
+            let mut result =
+                Parser::new(segment.tokenize()).parse_lenient_limited(options.max_errors);
+            result.first_line = segment.first_line;
+            result
+        })
         .collect();
 
     MultiParseResult { results }

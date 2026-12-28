@@ -371,15 +371,15 @@ pub fn render_html_css(options: Option<RenderOptions>) -> Result<String, ChordSk
 /// Result of [`parse_chordpro_with_warnings`].
 #[derive(Debug)]
 pub struct ParseChordproResult {
-    /// The song AST as a JSON string.
+    /// The AST document as a JSON string.
     pub ast: String,
     /// Warnings of the parse.
     pub warnings: Vec<ChordSketchWarning>,
-    /// The song's `{key}` after transposition; absent when unchanged.
-    pub transposed_key: Option<String>,
 }
 
-/// Parse ChordPro input into an AST JSON document.
+/// Parse ChordPro input into the AST document, as a JSON string:
+/// `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}`
+/// section.
 ///
 /// # Errors
 ///
@@ -394,8 +394,7 @@ pub fn parse_chordpro(
     Ok(chordsketch_chordpro::json::parse_to_json(&input, &config, transpose).json)
 }
 
-/// [`parse_chordpro`] together with the warnings of the parse and the sounding
-/// key.
+/// [`parse_chordpro`] together with the warnings of the parse.
 ///
 /// # Errors
 ///
@@ -411,7 +410,6 @@ pub fn parse_chordpro_with_warnings(
     Ok(ParseChordproResult {
         ast: parsed.json,
         warnings: binding_warnings(parsed.warnings),
-        transposed_key: parsed.transposed_key,
     })
 }
 
@@ -734,44 +732,46 @@ pub fn render_ireal_svg(input: String) -> Result<String, ChordSketchError> {
     ))
 }
 
-/// Parse an `irealb://` URL into an AST-shaped JSON string
-/// (#2067 Phase 2b).
-///
-/// The returned JSON object mirrors the
-/// [`chordsketch_ireal::IrealSong`] AST. Pair with
-/// [`serialize_irealb`] for the inverse direction. Field
-/// additions are non-breaking; field removals or renames require
-/// a major version bump.
+/// Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+/// JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+/// a collection is kept, and `name` is the playlist name or `null`.
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::ConversionFailed`] when the URL is
-/// not a valid `irealb://` payload.
+/// Returns [`ChordSketchError::ConversionFailed`] when the input is not a
+/// valid URL of either kind.
 #[must_use = "callers must handle parse errors"]
 pub fn parse_irealb(input: String) -> Result<String, ChordSketchError> {
-    use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(&input).map_err(BindingError::conversion_failed)?;
-    Ok(song.to_json_string())
+    let (songs, name) =
+        chordsketch_ireal::parse_collection(&input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_ireal::json::collection_to_json(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
-/// Serialize an AST-shaped JSON string into an `irealb://` URL
-/// (#2067 Phase 2b).
-///
-/// The input must match the JSON shape produced by
-/// [`parse_irealb`]. Round-trip identity is guaranteed for any
-/// JSON `parse_irealb` produced on the same library version.
+/// Serialize a document of the shape [`parse_irealb`] returns into a URL:
+/// `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+/// format does not define are ignored.
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::ConversionFailed`] when the input
-/// is not valid JSON or does not match the AST shape (missing
-/// required fields, out-of-range values).
+/// Returns [`ChordSketchError::InvalidArgument`] when `formatVersion` is
+/// missing or unsupported, and [`ChordSketchError::ConversionFailed`] when
+/// the input is otherwise not such a document.
 #[must_use = "callers must handle serialization errors"]
 pub fn serialize_irealb(input: String) -> Result<String, ChordSketchError> {
-    use chordsketch_ireal::json::FromJson;
-    let song = chordsketch_ireal::IrealSong::from_json_str(&input)
-        .map_err(BindingError::invalid_ast_json)?;
-    Ok(chordsketch_ireal::irealb_serialize(&song))
+    use chordsketch_ireal::json::{DocumentError, collection_from_json};
+    let (songs, name) = collection_from_json(&input).map_err(|error| match error {
+        DocumentError::UnsupportedVersion { .. } => {
+            BindingError::invalid_argument(error.to_string())
+        }
+        _ => BindingError::invalid_ast_json(error),
+    })?;
+    Ok(chordsketch_ireal::serialize_collection(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style PNG image
@@ -1106,7 +1106,7 @@ mod tests {
             Some(options.clone()),
         )
         .unwrap();
-        assert_eq!(result.transposed_key.as_deref(), Some("D major"));
+        assert!(result.ast.contains("\"transposedKey\":\"D major\""));
         assert!(result.warnings.iter().any(|w| w.kind == "invalid-capo"));
         assert_eq!(
             parse_chordpro("{key: C}\n{capo: 99}\n[C]Hi".to_string(), Some(options)).unwrap(),
@@ -1120,7 +1120,7 @@ mod tests {
         assert!(
             chord_typography(chord.to_string())
                 .unwrap()
-                .starts_with("{\"spans\":[")
+                .starts_with("{\"formatVersion\":1,\"spans\":[")
         );
         assert!(matches!(
             chord_typography("not json".to_string()),
@@ -1503,10 +1503,9 @@ mod tests {
 
     #[test]
     fn test_serialize_irealb_missing_required_field_errors() {
-        // `IrealSong::from_json_value` requires every documented field.
-        // An empty object should be rejected, not silently filled with
-        // defaults.
-        let result = serialize_irealb("{}".to_string());
+        // Every documented member is required. A document without its songs
+        // should be rejected, not silently filled with defaults.
+        let result = serialize_irealb("{\"formatVersion\":1}".to_string());
         assert!(
             matches!(result, Err(ChordSketchError::ConversionFailed { .. })),
             "expected ConversionFailed; got {result:?}"
@@ -1748,5 +1747,42 @@ mod tests {
                     == parse_and_render_pdf(expected.to_string(), config, None).unwrap()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+
+    #[test]
+    fn every_song_of_a_chordpro_source_is_in_the_document() {
+        let json =
+            parse_chordpro("{title: One}\n{new_song}\n{title: Two}".to_string(), None).unwrap();
+        assert!(
+            json.starts_with("{\"formatVersion\":1,\"songs\":[{\"firstLine\":1,"),
+            "{json}"
+        );
+        assert!(json.contains("\"title\":\"One\""), "{json}");
+        assert!(json.contains("{\"firstLine\":3,"), "{json}");
+        assert!(json.contains("\"title\":\"Two\""), "{json}");
+    }
+
+    #[test]
+    fn every_song_of_an_ireal_collection_survives_a_round_trip() {
+        let mut one = chordsketch_ireal::IrealSong::new();
+        one.title = "One".to_string();
+        let mut two = chordsketch_ireal::IrealSong::new();
+        two.title = "Two".to_string();
+        let url = chordsketch_ireal::irealbook_serialize(&[one, two], Some("Set"));
+        let json = parse_irealb(url.clone()).unwrap();
+        assert!(
+            json.starts_with(
+                "{\"formatVersion\":1,\"name\":\"Set\",\"songs\":[{\"title\":\"One\","
+            ),
+            "{json}"
+        );
+        assert!(json.contains("{\"title\":\"Two\","), "{json}");
+        let url = serialize_irealb(json.clone()).unwrap();
+        assert_eq!(parse_irealb(url.clone()).unwrap(), json);
     }
 }

@@ -124,7 +124,8 @@ mod svg;
 use chordsketch_ireal::{BarChord, BarChordKind, ChordSize, IrealSong};
 
 pub use chord_typography::{
-    ChordTypography, SpanKind, TypographySpan, chord_to_typography, chord_typography_json,
+    CHORD_TYPOGRAPHY_FORMAT_VERSION, ChordTypography, SpanKind, TypographySpan,
+    chord_to_typography, chord_typography_json,
 };
 use layout::{BarCoord, Layout, compute_layout};
 use page::{MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};

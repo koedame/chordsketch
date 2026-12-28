@@ -316,17 +316,27 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> std::result::Result<String, Bi
 /// [`do_convert_chordpro_to_irealb`] for the error type
 /// rationale.
 pub(crate) fn do_parse_irealb(input: &str) -> std::result::Result<String, BindingError> {
-    use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
-    Ok(song.to_json_string())
+    let (songs, name) =
+        chordsketch_ireal::parse_collection(input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_ireal::json::collection_to_json(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper.
 pub(crate) fn do_serialize_irealb(input: &str) -> std::result::Result<String, BindingError> {
-    use chordsketch_ireal::json::FromJson;
-    let song = chordsketch_ireal::IrealSong::from_json_str(input)
-        .map_err(BindingError::invalid_ast_json)?;
-    Ok(chordsketch_ireal::irealb_serialize(&song))
+    use chordsketch_ireal::json::{DocumentError, collection_from_json};
+    let (songs, name) = collection_from_json(input).map_err(|error| match error {
+        DocumentError::UnsupportedVersion { .. } => {
+            BindingError::invalid_argument(error.to_string())
+        }
+        _ => BindingError::invalid_ast_json(error),
+    })?;
+    Ok(chordsketch_ireal::serialize_collection(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Run the iReal PNG-rasterise pipeline; native helper so the Rust
@@ -1336,7 +1346,7 @@ mod tests {
         assert!(
             do_chord_typography(chord)
                 .unwrap()
-                .starts_with("{\"spans\":[")
+                .starts_with("{\"formatVersion\":1,\"spans\":[")
         );
         let error = do_chord_typography("not json").unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidArgument);
@@ -1415,5 +1425,46 @@ mod tests {
                 )
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+
+    #[test]
+    fn every_song_of_a_chordpro_source_is_in_the_document() {
+        let json = do_parse_chordpro(
+            "{title: One}\n{new_song}\n{title: Two}",
+            &chordsketch_chordpro::config::Config::defaults(),
+            0,
+        )
+        .json;
+        assert!(
+            json.starts_with("{\"formatVersion\":1,\"songs\":[{\"firstLine\":1,"),
+            "{json}"
+        );
+        assert!(json.contains("\"title\":\"One\""), "{json}");
+        assert!(json.contains("{\"firstLine\":3,"), "{json}");
+        assert!(json.contains("\"title\":\"Two\""), "{json}");
+    }
+
+    #[test]
+    fn every_song_of_an_ireal_collection_survives_a_round_trip() {
+        let mut one = chordsketch_ireal::IrealSong::new();
+        one.title = "One".to_string();
+        let mut two = chordsketch_ireal::IrealSong::new();
+        two.title = "Two".to_string();
+        let url = chordsketch_ireal::irealbook_serialize(&[one, two], Some("Set"));
+        let json = do_parse_irealb(&url).unwrap();
+        assert!(
+            json.starts_with(
+                "{\"formatVersion\":1,\"name\":\"Set\",\"songs\":[{\"title\":\"One\","
+            ),
+            "{json}"
+        );
+        assert!(json.contains("{\"title\":\"Two\","), "{json}");
+        let url = do_serialize_irealb(&json).unwrap();
+        assert_eq!(do_parse_irealb(&url).unwrap(), json);
     }
 }

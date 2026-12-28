@@ -432,15 +432,15 @@ pub fn render_html_css(
 /// Result of `parseChordproWithWarnings`.
 #[napi(object)]
 pub struct ParseChordproResult {
-    /// The song AST as a JSON string.
+    /// The AST document as a JSON string.
     pub ast: String,
     /// Warnings of the parse.
     pub warnings: Vec<ChordSketchWarning>,
-    /// The song's `{key}` after transposition; absent when unchanged.
-    pub transposed_key: Option<String>,
 }
 
-/// Parse ChordPro input into an AST JSON document.
+/// Parse ChordPro input into the AST document, as a JSON string:
+/// `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}`
+/// section.
 #[must_use = "callers must handle parse errors"]
 #[napi]
 pub fn parse_chordpro(
@@ -451,8 +451,7 @@ pub fn parse_chordpro(
     Ok(do_parse_chordpro(&input, &config, transpose).json)
 }
 
-/// [`parse_chordpro`] together with the warnings of the parse and the
-/// sounding key.
+/// [`parse_chordpro`] together with the warnings of the parse.
 #[must_use = "callers must handle parse errors"]
 #[napi]
 pub fn parse_chordpro_with_warnings(
@@ -464,7 +463,6 @@ pub fn parse_chordpro_with_warnings(
     Ok(ParseChordproResult {
         ast: parsed.json,
         warnings: binding_warnings(parsed.warnings),
-        transposed_key: parsed.transposed_key,
     })
 }
 
@@ -740,36 +738,27 @@ pub fn render_ireal_svg(input: String) -> Result<String, ErrorCode> {
     do_render_ireal_svg(&input).map_err(js_error)
 }
 
-/// Parse an `irealb://` URL into an AST-shaped JSON string
-/// (#2067 Phase 2b).
-///
-/// The returned JSON object mirrors the `IrealSong` AST in
-/// `chordsketch-ireal`. Pair with [`serialize_irealb`] for the
-/// inverse direction. Field additions are non-breaking; field
-/// removals or renames require a major version bump.
+/// Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+/// JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+/// a collection is kept, and `name` is the playlist name or `null`.
 ///
 /// # Errors
 ///
-/// Throws `ConversionFailed` when the URL is not a
-/// valid `irealb://` payload.
+/// Throws `ConversionFailed` when the input is not a valid URL of either kind.
 #[must_use = "callers must handle parse errors"]
 #[napi]
 pub fn parse_irealb(input: String) -> Result<String, ErrorCode> {
     do_parse_irealb(&input).map_err(js_error)
 }
 
-/// Serialize an AST-shaped JSON string into an `irealb://` URL
-/// (#2067 Phase 2b).
-///
-/// The input must match the JSON shape produced by
-/// [`parse_irealb`]. Round-trip identity is guaranteed for any
-/// JSON `parse_irealb` produced on the same library version.
+/// Serialize a document of the shape [`parse_irealb`] returns into a URL:
+/// `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+/// format does not define are ignored.
 ///
 /// # Errors
 ///
-/// Throws `ConversionFailed` when the input is not
-/// valid JSON or does not match the AST shape (missing required
-/// fields, out-of-range values).
+/// Throws `InvalidArgument` when `formatVersion` is missing or unsupported,
+/// and `ConversionFailed` when the input is otherwise not such a document.
 #[must_use = "callers must handle serialization errors"]
 #[napi]
 pub fn serialize_irealb(input: String) -> Result<String, ErrorCode> {

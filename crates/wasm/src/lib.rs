@@ -370,9 +370,8 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 
 // ---- ChordPro parse-to-AST binding -----------------------------
 
-/// The AST JSON, the warnings, and the song-primary `{key}` as it sounds
-/// (`None` when that is the authored key), in that order.
-pub(crate) type ParseChordproPayload = (String, Vec<Warning>, Option<String>);
+/// The AST JSON document and the warnings, in that order.
+pub(crate) type ParseChordproPayload = (String, Vec<Warning>);
 
 /// Pure-Rust core of [`bindings::parse_chordpro`] and
 /// [`bindings::parse_chordpro_with_warnings`].
@@ -387,7 +386,7 @@ pub(crate) fn do_parse_chordpro(
         &resolve_config_inner(options)?,
         options.transpose,
     );
-    Ok((parsed.json, parsed.warnings, parsed.transposed_key))
+    Ok((parsed.json, parsed.warnings))
 }
 
 // ---- iReal Pro conversion bindings (#2067 Phase 1) ----
@@ -480,26 +479,36 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, BindingError> {
 /// Run the iReal URL → AST JSON pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_parse_irealb(input: &str) -> Result<String, BindingError> {
-    use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
-    Ok(song.to_json_string())
+    let (songs, name) =
+        chordsketch_ireal::parse_collection(input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_ireal::json::collection_to_json(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, BindingError> {
-    use chordsketch_ireal::json::FromJson;
-    let song = chordsketch_ireal::IrealSong::from_json_str(input)
-        .map_err(BindingError::invalid_ast_json)?;
-    Ok(chordsketch_ireal::irealb_serialize(&song))
+    use chordsketch_ireal::json::{DocumentError, collection_from_json};
+    let (songs, name) = collection_from_json(input).map_err(|error| match error {
+        DocumentError::UnsupportedVersion { .. } => {
+            BindingError::invalid_argument(error.to_string())
+        }
+        _ => BindingError::invalid_ast_json(error),
+    })?;
+    Ok(chordsketch_ireal::serialize_collection(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Decompose an iReal Pro chord (passed as the JSON shape that
 /// [`bindings::parse_irealb`] emits inside `BarChord.chord`) into
 /// the engraved typography spans the chart should render.
 ///
-/// Output JSON shape — `{ "spans": [{ "kind": "Root" | "Accidental"
-/// | "Extension" | "Slash" | "Bass", "text": "<glyph>" }, …] }`.
+/// Output JSON shape — `{ "formatVersion": 1, "spans": [{ "kind": "Root"
+/// | "Accidental" | "Extension" | "Slash" | "Bass", "text": "<glyph>" }, …] }`.
 ///
 /// The shorthand-to-glyph translation (`^→Δ`, `h→ø`, `o→°`, `-→−`,
 /// `b→♭`, `#→♯`) lives inside
@@ -553,6 +562,14 @@ pub(crate) fn do_render_ireal_pdf(input: &str) -> Result<Vec<u8>, BindingError> 
 mod tests {
     use super::*;
 
+    fn first_transposed_key(json: &str) -> Option<String> {
+        let (_, rest) = json
+            .split_once("\"transposedKey\":")
+            .expect("every song carries transposedKey");
+        rest.strip_prefix('"')
+            .map(|key| key[..key.find('"').expect("closing quote")].to_string())
+    }
+
     #[test]
     fn the_type_declarations_list_every_warning_kind() {
         let declarations = include_str!("bindings.rs");
@@ -588,7 +605,7 @@ mod tests {
 
     #[test]
     fn an_unclosed_block_is_reported_to_the_ast_consumer() {
-        let (_, warnings, _) = do_parse_chordpro("{start_of_svg}\n[C]kept", None).unwrap();
+        let (_, warnings) = do_parse_chordpro("{start_of_svg}\n[C]kept", None).unwrap();
         let payload = warning_payloads(warnings);
         assert_eq!(payload[0].kind, "unclosed-section");
         assert_eq!(payload[0].line, Some(1));
@@ -596,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_parse_warning_reaches_the_payload_with_its_kind_and_position() {
-        let (_, warnings, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
+        let (_, warnings) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
         let payload = warning_payloads(warnings);
         assert_eq!(payload[0].kind, "parse-error");
         assert_eq!(payload[0].line, Some(2));
@@ -996,7 +1013,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_emits_ast_json() {
-        let (json, warnings, _transposed_key) =
+        let (json, warnings) =
             do_parse_chordpro("{title: My Song}\n[Am]Hello [G]world", None).unwrap();
         assert!(json.starts_with('{'), "expected JSON object, got: {json}");
         assert!(
@@ -1019,7 +1036,7 @@ mod tests {
         // The AST JSON carries each chord's real source column (#2634) so the
         // React chord editor does not re-derive it from escape-stripped text.
         // `[Am]` after the escaped `\[` sits at the true column 6, not 5.
-        let (json, _, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
+        let (json, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
         assert!(
             json.contains("\"sourceColumn\":6"),
             "escape-safe chord column must reach the wasm payload, got: {json}"
@@ -1032,7 +1049,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         // C transposed up 2 semitones lands on D.
         assert!(
             json.contains("\"name\":\"D\""),
@@ -1046,7 +1063,7 @@ mod tests {
             transpose: 1,
             config: Some(r#"{"settings": {"transpose": 2}}"#.to_string()),
         };
-        let (json, _, _) = do_parse_chordpro("{transpose: 2f}\n[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("{transpose: 2f}\n[C]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"F\""),
             "config 2 + argument 1 + directive 2 must move C to F, got: {json}"
@@ -1059,7 +1076,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "transpose=0 must not alter chord names, got: {json}"
@@ -1068,7 +1085,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_empty_input_returns_empty_song() {
-        let (json, warnings, _transposed_key) = do_parse_chordpro("", None).unwrap();
+        let (json, warnings) = do_parse_chordpro("", None).unwrap();
         assert!(
             json.contains("\"lines\":[]"),
             "empty input must yield an empty lines array, got: {json}"
@@ -1086,8 +1103,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             json.contains("\"key\":\"G major\""),
             "original key stays on the AST, canonicalised, got: {json}"
@@ -1112,8 +1129,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key) =
-            do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             warnings
                 .iter()
@@ -1138,8 +1155,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key) =
-            do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             !warnings
                 .iter()
@@ -1159,7 +1176,7 @@ mod tests {
         // The `{meta: key …}` long form is canonicalised
         // for the React AST too, while a non-key directive (`{title}`) is left
         // alone.
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{title: T}\n{meta: key G minor}\n[Gm]Hi", None).unwrap();
         assert!(
             json.contains("\"key\":\"G minor\""),
@@ -1177,7 +1194,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{key: G}\n[G]Hello\n{key: D}\n[D]world", Some(&opts)).unwrap();
         assert!(json.contains("\"soundingKey\":\"A major\""), "got: {json}");
         assert!(json.contains("\"soundingKey\":\"E major\""), "got: {json}");
@@ -1187,7 +1204,8 @@ mod tests {
     fn test_parse_chordpro_applies_the_in_file_transpose_with_its_spelling() {
         for (suffix, names) in [("f", ["Eb", "Ab", "Bb"]), ("s", ["D#", "G#", "A#"])] {
             let source = format!("{{key: C}}\n{{transpose: 3{suffix}}}\n[C]one [F]two [G]three");
-            let (json, warnings, transposed_key) = do_parse_chordpro(&source, None).unwrap();
+            let (json, warnings) = do_parse_chordpro(&source, None).unwrap();
+            let transposed_key = first_transposed_key(&json);
             for name in names {
                 assert!(
                     json.contains(&format!("\"name\":\"{name}\"")),
@@ -1204,22 +1222,23 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_reports_the_key_declared_after_a_transpose_as_it_sounds() {
-        let (json, _warnings, transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{transpose: 3f}\n{key: C}\n[C]one", None).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert_eq!(transposed_key.as_deref(), Some("Eb major"));
         assert!(json.contains("\"soundingKey\":\"Eb major\""), "got: {json}");
     }
 
     #[test]
     fn test_parse_chordpro_applies_the_config_transpose_override() {
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{+config.settings.transpose: 2}\n[C]one", None).unwrap();
         assert!(json.contains("\"name\":\"D\""), "got: {json}");
     }
 
     #[test]
     fn test_parse_chordpro_carries_the_recalled_chorus_when_it_sounds_different() {
-        let (json, _warnings, _transposed_key) = do_parse_chordpro(
+        let (json, _warnings) = do_parse_chordpro(
             "{start_of_chorus}\n[C]La\n{end_of_chorus}\n{transpose: 2}\n{chorus}",
             None,
         )
@@ -1246,7 +1265,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _) =
+        let (json, warnings) =
             do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"Bb\""),
@@ -1273,8 +1292,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, transposed_key) =
-            do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             json.contains("\"name\":\"C\""),
             "cli=+2 - capo=2 must net 0 so [C] stays [C], got: {json}"
@@ -1298,7 +1317,7 @@ mod tests {
             transpose: i8::MIN,
             config: None,
         };
-        let (_, warnings, _) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
+        let (_, warnings) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             warnings
                 .iter()
@@ -1319,7 +1338,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "out-of-range capo must fall back to a no-op offset, got: {json}"
@@ -1339,8 +1358,8 @@ mod tests {
                 transpose,
                 config: None,
             };
-            let (json, _warnings, transposed_key) =
-                do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
+            let (json, _warnings) = do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
+            let transposed_key = first_transposed_key(&json);
             assert!(!json.contains("soundingKey"), "got: {json}");
             assert_eq!(transposed_key, None);
         }
@@ -1352,8 +1371,8 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (_json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             transposed_key.is_none(),
             "transpose=0 must not emit a transposed_key (avoids a redundant duplicate)"
@@ -1373,8 +1392,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: ???}", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: ???}", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             transposed_key.is_none(),
             "unparseable key must surface as `None` so the React surface can fall back, got: {transposed_key:?}"
@@ -2845,5 +2864,43 @@ mod wasm_tests {
         assert!(svg.contains("chord-diagram-horizontal"));
         assert!(svg.contains("chord-diagram-compact"));
         assert!(svg.contains(">2</text>"));
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+
+    #[test]
+    fn every_song_of_a_chordpro_source_is_in_the_document() {
+        let json = do_parse_chordpro("{title: One}\n{new_song}\n{title: Two}", None)
+            .unwrap()
+            .0;
+        assert!(
+            json.starts_with("{\"formatVersion\":1,\"songs\":[{\"firstLine\":1,"),
+            "{json}"
+        );
+        assert!(json.contains("\"title\":\"One\""), "{json}");
+        assert!(json.contains("{\"firstLine\":3,"), "{json}");
+        assert!(json.contains("\"title\":\"Two\""), "{json}");
+    }
+
+    #[test]
+    fn every_song_of_an_ireal_collection_survives_a_round_trip() {
+        let mut one = chordsketch_ireal::IrealSong::new();
+        one.title = "One".to_string();
+        let mut two = chordsketch_ireal::IrealSong::new();
+        two.title = "Two".to_string();
+        let url = chordsketch_ireal::irealbook_serialize(&[one, two], Some("Set"));
+        let json = do_parse_irealb(&url).unwrap();
+        assert!(
+            json.starts_with(
+                "{\"formatVersion\":1,\"name\":\"Set\",\"songs\":[{\"title\":\"One\","
+            ),
+            "{json}"
+        );
+        assert!(json.contains("{\"title\":\"Two\","), "{json}");
+        let url = do_serialize_irealb(&json).unwrap();
+        assert_eq!(do_parse_irealb(&url).unwrap(), json);
     }
 }

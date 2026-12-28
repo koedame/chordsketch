@@ -122,10 +122,15 @@ pub fn chord_to_typography(chord: &Chord) -> ChordTypography {
     ChordTypography { spans }
 }
 
+/// The `formatVersion` of the documents [`chord_typography_json`] writes.
+pub const CHORD_TYPOGRAPHY_FORMAT_VERSION: u32 = 1;
+
 /// Lay out the chord described by `chord_json` and return the spans as JSON.
 ///
 /// `chord_json` is a chord as the iReal AST JSON writes it
-/// (`BarChord.chord`). The result is `{"spans":[{"kind":..,"text":..}]}`.
+/// (`BarChord.chord`). The result is
+/// `{"formatVersion":1,"spans":[{"kind":..,"text":..}]}`, described in
+/// <https://github.com/koedame/chordsketch/blob/main/docs/json-format.md>.
 ///
 /// # Errors
 ///
@@ -134,7 +139,7 @@ pub fn chord_to_typography(chord: &Chord) -> ChordTypography {
 pub fn chord_typography_json(chord_json: &str) -> Result<String, JsonError> {
     let value = chordsketch_ireal::json::parse_json(chord_json)?;
     let typography = chord_to_typography(&Chord::from_json_value(&value)?);
-    let mut out = String::from("{\"spans\":[");
+    let mut out = format!("{{\"formatVersion\":{CHORD_TYPOGRAPHY_FORMAT_VERSION},\"spans\":[");
     for (i, span) in typography.spans.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -542,9 +547,9 @@ mod tests {
     fn chord_typography_json_lists_each_span_with_its_kind() {
         let chord = r#"{"root":{"note":"C","accidental":"natural"},"quality":{"kind":"minor7"},"bass":null}"#;
         let json = super::chord_typography_json(chord).unwrap();
-        assert!(
-            json.starts_with("{\"spans\":[{\"kind\":\"Root\",\"text\":\"C\"}"),
-            "{json}"
+        assert_eq!(
+            json,
+            r#"{"formatVersion":1,"spans":[{"kind":"Root","text":"C"},{"kind":"Extension","text":"−7"}]}"#
         );
         assert!(super::chord_typography_json("not json").is_err());
     }

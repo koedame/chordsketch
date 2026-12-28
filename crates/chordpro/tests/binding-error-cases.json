@@ -28,5 +28,8 @@
   { "name": "iRealb conversion of a non-iRealb URL", "call": "convertIrealbToChordproText", "args": ["nope"], "code": "ConversionFailed" },
   { "name": "iReal SVG render of a non-iRealb URL", "call": "renderIrealSvg", "args": ["nope"], "code": "ConversionFailed" },
   { "name": "parse of a non-iRealb URL", "call": "parseIrealb", "args": ["nope"], "code": "ConversionFailed" },
-  { "name": "serialization of malformed JSON", "call": "serializeIrealb", "args": ["{"], "code": "ConversionFailed" }
+  { "name": "serialization of malformed JSON", "call": "serializeIrealb", "args": ["{"], "code": "ConversionFailed" },
+  { "name": "serialization of a document without a formatVersion", "call": "serializeIrealb", "args": ["{\"name\":null,\"songs\":[]}"], "code": "InvalidArgument" },
+  { "name": "serialization of a document of an unknown formatVersion", "call": "serializeIrealb", "args": ["{\"formatVersion\":2,\"name\":null,\"songs\":[]}"], "code": "InvalidArgument" },
+  { "name": "serialization of a document without a song", "call": "serializeIrealb", "args": ["{\"formatVersion\":1,\"name\":null,\"songs\":[]}"], "code": "ConversionFailed" }
 ]

@@ -50,8 +50,10 @@ pub fn irealb_serialize(song: &IrealSong) -> String {
 /// name to an `irealbook://` URL.
 ///
 /// Mirrors the iReal app's collection format: songs separated by
-/// `===`, with the playlist name as the trailing segment when
-/// `name` is `Some`.
+/// `===`, with the playlist name as the trailing segment. The segment is
+/// empty when several songs have no name, because the last segment of a
+/// collection is always read as its name. `=` in the name is written as
+/// the full-width `\u{FF1D}`, as in song fields.
 #[must_use]
 pub fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String {
     let mut body = String::new();
@@ -61,15 +63,27 @@ pub fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String {
         }
         body.push_str(&serialize_song_body(song));
     }
-    if let Some(n) = name {
+    if name.is_some() || songs.len() > 1 {
         body.push_str("===");
-        body.push_str(n);
+    }
+    if let Some(name) = name {
+        body.push_str(&name.replace('=', "\u{FF1D}"));
     }
     let encoded = percent_encode(&body);
     let mut url = String::with_capacity(encoded.len() + 12);
     url.push_str("irealbook://");
     url.push_str(&encoded);
     url
+}
+
+/// Serializes `songs` and the playlist `name` to a URL: `irealb://` for one
+/// unnamed song, and an `irealbook://` collection otherwise.
+#[must_use]
+pub fn serialize_collection(songs: &[IrealSong], name: Option<&str>) -> String {
+    match (songs, name) {
+        ([song], None) => irealb_serialize(song),
+        _ => irealbook_serialize(songs, name),
+    }
 }
 
 /// Serializes a single song to the **open-protocol** `irealbook://`
