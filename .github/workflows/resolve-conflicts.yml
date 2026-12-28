@@ -128,7 +128,7 @@ jobs:
           cp .github/scripts/conflict_resolution.py "$RUNNER_TEMP/"
           git fetch "$RUNNER_TEMP/resolution/resolution.bundle" refs/heads/conflict-resolution
           sha=$(git rev-parse FETCH_HEAD)
-          python3 -I "$RUNNER_TEMP/conflict_resolution.py" check "$HEAD_SHA" "$sha" origin/main
+          python3 -I "$RUNNER_TEMP/conflict_resolution.py" check "$HEAD_SHA" "$sha" refs/remotes/origin/main
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           git checkout --detach "$sha"
 

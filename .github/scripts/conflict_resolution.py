@@ -43,7 +43,7 @@ def export(original: str, bundle: str) -> str:
     if git("rev-parse", "HEAD") == original:
         return "unchanged"
     git("update-ref", BUNDLE_REF, "HEAD")
-    git("bundle", "create", bundle, BUNDLE_REF, "^origin/main")
+    git("bundle", "create", bundle, BUNDLE_REF, "^refs/remotes/origin/main")
     return "resolved"
 
 
