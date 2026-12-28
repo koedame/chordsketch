@@ -1,4 +1,5 @@
-import { defaultWasmExportLoader, loadWasm } from './wasm-loader';
+import { defaultWasmExportLoader } from './wasm-export-loader';
+import { loadWasm } from './wasm-loader';
 
 // The PDF / PNG renderer surface lives in the SEPARATE
 // `@chordsketch/wasm-export` package (~10 MB raw / ~6.4 MB

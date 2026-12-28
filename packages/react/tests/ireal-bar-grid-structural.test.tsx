@@ -70,8 +70,8 @@ async function renderEditor(opts?: {
   const result = render(
     <IrealBarGrid
       source="irealb://x"
-      loader={makeLoader(stub)}
-      onChange={onChange}
+      wasmLoader={makeLoader(stub)}
+      onSourceChange={onChange}
       promptSectionLabel={opts?.promptSectionLabel}
       confirmDeleteSection={opts?.confirmDeleteSection}
     />,

@@ -35,10 +35,13 @@ export interface WasmRenderModule {
   render_html(input: string): string;
   render_text(input: string): string;
   render_pdf(input: string): Uint8Array;
+  render_html_with_options(input: string, options: { transpose: number }): string;
+  render_text_with_options(input: string, options: { transpose: number }): string;
+  render_pdf_with_options(input: string, options: { transpose: number }): Uint8Array;
 }
 
 /**
- * Type guard that verifies a `require()` result exposes the three render
+ * Type guard that verifies a `require()` result exposes the render
  * functions expected from `@chordsketch/wasm`.
  *
  * Prevents a silently broken or zero-byte copy of the WASM module from being
@@ -56,7 +59,10 @@ export function isWasmRenderModule(m: unknown): m is WasmRenderModule {
   return (
     typeof mod['render_html'] === 'function' &&
     typeof mod['render_text'] === 'function' &&
-    typeof mod['render_pdf'] === 'function'
+    typeof mod['render_pdf'] === 'function' &&
+    typeof mod['render_html_with_options'] === 'function' &&
+    typeof mod['render_text_with_options'] === 'function' &&
+    typeof mod['render_pdf_with_options'] === 'function'
   );
 }
 

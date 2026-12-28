@@ -129,6 +129,39 @@ For `render_pdf` (ChordPro → PDF) use `@chordsketch/wasm-export`.
 
 For `render_pdf_with_options` use `@chordsketch/wasm-export`.
 
+### Body-only HTML and stylesheet
+
+| Function | Input | Output |
+|----------|-------|--------|
+| `render_html_body(input)` | ChordPro string | `<article class="song">…</article>` fragment, without a document or a stylesheet |
+| `render_html_body_with_options(input, options)` | ChordPro string + options | Same fragment |
+| `render_html_css()` | — | The stylesheet `render_html` embeds |
+| `render_html_css_with_options(options)` | Options | Same stylesheet, following `settings.wraplines` |
+
+### Captured warnings
+
+`render_*` forwards warnings to `console.warn`. These return them instead.
+
+| Function | Input | Output |
+|----------|-------|--------|
+| `renderHtmlWithWarnings(input)` | ChordPro string | `{ output, warnings }` |
+| `renderHtmlBodyWithWarnings(input)` | ChordPro string | `{ output, warnings }` |
+| `renderTextWithWarnings(input)` | ChordPro string | `{ output, warnings }` |
+| `renderHtmlWithWarningsAndOptions(input, options)` | ChordPro string + options | `{ output, warnings }` |
+| `renderHtmlBodyWithWarningsAndOptions(input, options)` | ChordPro string + options | `{ output, warnings }` |
+| `renderTextWithWarningsAndOptions(input, options)` | ChordPro string + options | `{ output, warnings }` |
+
+For the PDF counterparts use `@chordsketch/wasm-export`.
+
+### Parsing
+
+| Function | Input | Output |
+|----------|-------|--------|
+| `parseChordpro(input)` | ChordPro string | `string` — the song AST as JSON |
+| `parseChordproWithOptions(input, options)` | ChordPro string + options | `string` — the song AST as JSON |
+| `parseChordproWithWarnings(input)` | ChordPro string | `{ ast, warnings, … }` |
+| `parseChordproWithWarningsAndOptions(input, options)` | ChordPro string + options | `{ ast, warnings, … }` |
+
 ### iReal Pro conversion
 
 | Function | Input | Output |

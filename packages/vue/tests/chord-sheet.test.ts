@@ -7,6 +7,8 @@ import { __resetInjectedCss } from '../src/renderer-css';
 import { makeRenderLoader, makeRenderStub } from './stubs';
 
 const SOURCE = '{title: Test}\n[C]Hello';
+const TAGGED_SOURCE = '[C]Hello <b>world</b>';
+const ESCAPED_HTML = '<article class="song">Hello &lt;b&gt;world&lt;/b&gt;</article>';
 
 beforeEach(() => {
   __resetInjectedCss();
@@ -48,6 +50,48 @@ describe('ChordSheet', () => {
     expect(stub.render_html_body).not.toHaveBeenCalled();
     // The text branch carries no renderer stylesheet — it is not HTML.
     expect(document.head.querySelector('style[data-chordsketch-vue]')).toBeNull();
+  });
+
+  test('keeps showing the text output as text until the HTML render lands', async () => {
+    let duringRender = '';
+    const stub = makeRenderStub({
+      render_html_body: vi.fn(() => {
+        duringRender = wrapper.element.innerHTML;
+        return ESCAPED_HTML;
+      }),
+    });
+    const wrapper = mount(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await flushPromises();
+
+    await wrapper.setProps({ format: 'html' });
+    await flushPromises();
+
+    expect(duringRender).toContain('<pre class="chordsketch-sheet__text">');
+    expect(duringRender).not.toContain('<b>');
+    expect(wrapper.find('pre').exists()).toBe(false);
+    expect(wrapper.find('b').exists()).toBe(false);
+    expect(wrapper.get('.chordsketch-sheet__content').text()).toBe('Hello <b>world</b>');
+  });
+
+  test('keeps the text output as text when the HTML render fails', async () => {
+    const stub = makeRenderStub({
+      render_html_body: vi.fn(() => {
+        throw new Error('boom');
+      }),
+    });
+    const wrapper = mount(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await flushPromises();
+
+    await wrapper.setProps({ format: 'html' });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe('boom');
+    expect(wrapper.get('pre.chordsketch-sheet__text').text()).toBe(`TEXT ${TAGGED_SOURCE}`);
+    expect(wrapper.find('b').exists()).toBe(false);
   });
 
   test('marks itself busy and shows the loading slot until the first render lands', async () => {

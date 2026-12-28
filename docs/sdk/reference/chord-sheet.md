@@ -74,17 +74,27 @@ JSON-shaped AST.
 ```ts
 function useChordRender(
   source: string,
-  options?: ChordRenderOptions,
+  options?: UseChordRenderOptions,
+  wasmLoader?: ChordWasmLoader,
 ): ChordRenderResult;
 ```
 
-Lower-level render-to-string hook backing `<ChordSheet>`. Returns
-`{ html | text, loading, error, format }`. Prefer
-`useChordproAst` + `renderChordproAst` for HTML output — the AST
-walker avoids serialising through a string round-trip.
+Lower-level render-to-string hook. Returns
+`{ output, loading, error }`. The Vue and Svelte packages take the
+same `(source, options)` arguments and produce the same output.
 
-`ChordRenderFormat` is `'html' | 'text'`. The hook does not handle
-PDF; use `usePdfExport` for that.
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `format` | `'html' \| 'text'` | `'html'` | Render target. |
+| `transpose` | `number` | — | Semitone offset. |
+| `config` | `string` | — | Preset name or inline RRJSON configuration. |
+
+The `html` output is the body of the song only, with no
+`<!DOCTYPE>`, `<html>` or `<style>`; take the matching stylesheet
+from `render_html_css()` in `@chordsketch/wasm`. Prefer
+`useChordproAst` + `renderChordproAst` to render inside React — the
+AST walker avoids serialising through a string round-trip. The hook
+does not handle PDF; use `usePdfExport` for that.
 
 ## `useDebounced`
 

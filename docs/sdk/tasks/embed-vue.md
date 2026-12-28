@@ -215,7 +215,7 @@ Then drop in `<PdfExport>`:
 
 ```vue
 <script setup lang="ts">
-import { PdfExport } from '@chordsketch/vue';
+import { PdfExport } from '@chordsketch/vue/pdf';
 
 const source = `{title: Amazing Grace}
 {key: G}
@@ -251,7 +251,8 @@ page load does not pay for it. The default slot is the button label
 `onError(err)` callbacks. A failed render also renders through the
 `error` slot.
 
-`usePdfExport()` returns the same `exportPdf` pipeline as state
+`usePdfExport()`, from the same `@chordsketch/vue/pdf` entry point,
+returns the same `exportPdf` pipeline as state
 (`{ exportPdf, loading, error }`) for custom UIs — dropdown items,
 command palettes, and so on.
 
@@ -319,6 +320,11 @@ plain text — not to an AST. For AST-level custom rendering (React's
 `useChordproAst` / `renderChordproAst`), call `parseChordpro` on
 `@chordsketch/wasm` directly and walk the JSON yourself; the Vue
 package has no composable around it.
+
+If your `format` can change, decide how to insert `output` from
+`outputFormat`, the format it was rendered in. `output` keeps the
+previous render until the new one lands, and only an `"html"` result
+is markup.
 
 ## Recipe 8 — Server-side rendering / Nuxt
 

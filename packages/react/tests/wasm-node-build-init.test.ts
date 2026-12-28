@@ -43,12 +43,15 @@ describe('useChordRender driven by its default loader', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBeNull();
     expect(result.current.output).toContain('<span class="chord">C</span>');
+    // The body fragment, as `useChordRender` returns in Vue and Svelte:
+    // no document shell or stylesheet to clash with the host page.
+    expect(result.current.output).not.toMatch(/<!DOCTYPE|<html|<style/i);
   });
 });
 
 describe('useChordDiagram driven by its default loader', () => {
   test('returns a diagram when the loaded build has no init function', async () => {
-    const { result } = renderHook(() => useChordDiagram('Am', 'guitar'));
+    const { result } = renderHook(() => useChordDiagram('Am'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBeNull();

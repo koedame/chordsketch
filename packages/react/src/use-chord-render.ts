@@ -11,9 +11,9 @@ import { initWasm } from './wasm-init';
 interface ChordRenderer {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  render_html: (input: string) => string;
+  render_html_body: (input: string) => string;
   render_text: (input: string) => string;
-  render_html_with_options: (
+  render_html_body_with_options: (
     input: string,
     options: { transpose?: number; config?: string },
   ) => string;
@@ -36,6 +36,12 @@ export interface ChordRenderOptions {
 
 /** Supported render targets. */
 export type ChordRenderFormat = 'html' | 'text';
+
+/** Options accepted by {@link useChordRender}. */
+export interface UseChordRenderOptions extends ChordRenderOptions {
+  /** Render target. Defaults to `"html"`. */
+  format?: ChordRenderFormat;
+}
 
 /** Result state returned by {@link useChordRender}. */
 export interface ChordRenderResult {
@@ -67,7 +73,7 @@ const defaultLoader: ChordWasmLoader = () =>
   import('@chordsketch/wasm') as Promise<ChordRenderer>;
 
 /**
- * Render a ChordPro source to HTML or plain text via
+ * Render a ChordPro source to an HTML fragment or plain text via
  * `@chordsketch/wasm`. The WASM module is loaded once per hook
  * instance (lazy) and reused across re-renders; the render result is
  * memoised against `(source, format, transpose, config)` so a render
@@ -77,11 +83,19 @@ const defaultLoader: ChordWasmLoader = () =>
  * thrown — the hook keeps the previous `output` visible so a
  * transient invalid edit does not blank the preview. Consumers
  * decide whether to display the error inline, toast it, or ignore.
+ *
+ * The HTML output is the body of the song only (`render_html_body`),
+ * with no `<!DOCTYPE>`, `<html>` or `<style>`, so it can be placed
+ * inside a live page. It carries no styling of its own; use
+ * `<ChordSheet>`, or supply the renderer's stylesheet yourself.
+ *
+ * ```ts
+ * const { output, loading, error } = useChordRender(source, { transpose: 2 });
+ * ```
  */
 export function useChordRender(
   source: string,
-  format: ChordRenderFormat = 'html',
-  options: ChordRenderOptions = {},
+  options: UseChordRenderOptions = {},
   loader: ChordWasmLoader = defaultLoader,
 ): ChordRenderResult {
   const [output, setOutput] = useState<string | null>(null);
@@ -92,7 +106,7 @@ export function useChordRender(
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
 
-  const { transpose, config } = options;
+  const { format = 'html', transpose, config } = options;
 
   useEffect(() => {
     // Guard against a late-resolving render overwriting a more
@@ -119,8 +133,8 @@ export function useChordRender(
         let rendered: string;
         if (format === 'html') {
           rendered = hasOptions
-            ? renderer.render_html_with_options(source, { transpose, config })
-            : renderer.render_html(source);
+            ? renderer.render_html_body_with_options(source, { transpose, config })
+            : renderer.render_html_body(source);
         } else {
           rendered = hasOptions
             ? renderer.render_text_with_options(source, { transpose, config })

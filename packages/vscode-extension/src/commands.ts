@@ -8,7 +8,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { createOrShow, notifyTranspose } from './preview.js';
+import { createOrShow, notifyTranspose, previewTranspose } from './preview.js';
 import {
   FORMAT_HTML,
   FORMAT_TEXT,
@@ -164,7 +164,7 @@ export function registerTransposeDown(): vscode.Disposable {
  * 3. Opens a Save dialog pre-filled with the source file name (extension
  *    replaced by the chosen format's extension).
  * 4. Loads the `@chordsketch/wasm` Node.js CJS build lazily and renders the
- *    document in the chosen format.
+ *    document in the chosen format, transposed as its open preview shows it.
  * 5. Writes the output to the chosen path and offers to open/reveal it.
  *
  * The WASM module is loaded from `dist/node/chordsketch_wasm.js` (copied
@@ -216,14 +216,23 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
     }
 
     try {
+      const source = doc.getText();
+      const transpose = previewTranspose(doc.uri.toString());
+      const options = transpose === 0 ? undefined : { transpose };
       if (format === FORMAT_PDF) {
-        const bytes = wasm.render_pdf(doc.getText());
+        const bytes = options
+          ? wasm.render_pdf_with_options(source, options)
+          : wasm.render_pdf(source);
         await vscode.workspace.fs.writeFile(saveUri, bytes);
       } else if (format === FORMAT_TEXT) {
-        const rendered = wasm.render_text(doc.getText());
+        const rendered = options
+          ? wasm.render_text_with_options(source, options)
+          : wasm.render_text(source);
         await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
       } else {
-        const rendered = wasm.render_html(doc.getText());
+        const rendered = options
+          ? wasm.render_html_with_options(source, options)
+          : wasm.render_html(source);
         await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
       }
     } catch (err) {
