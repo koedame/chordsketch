@@ -68,6 +68,14 @@ class ChordSketchTest {
         assertTrue(parseChordpro(minimalInput).startsWith("{"))
     }
 
+    @Test
+    fun testParseChordproKeepsEverySong() {
+        val json = parseChordpro("{title: One}\n{new_song}\n{title: Two}")
+        assertTrue(json.startsWith("{\"formatVersion\":1,\"songs\":["), "unexpected document: ${json.take(200)}")
+        assertTrue(json.contains("\"title\":\"One\""))
+        assertTrue(json.contains("\"title\":\"Two\""))
+    }
+
     // iReal Pro conversion (#2067 Phase 1).
 
     @Test

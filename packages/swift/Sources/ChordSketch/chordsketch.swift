@@ -1076,33 +1076,25 @@ public func FfiConverterTypeDirectiveInfo_lift(_ buf: RustBuffer) throws -> Dire
  */
 public struct ParseChordproResult: Equatable, Hashable {
     /**
-     * The song AST as a JSON string.
+     * The AST document as a JSON string.
      */
     public var ast: String
     /**
      * Warnings of the parse.
      */
     public var warnings: [ChordSketchWarning]
-    /**
-     * The song's `{key}` after transposition; absent when unchanged.
-     */
-    public var transposedKey: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * The song AST as a JSON string.
+         * The AST document as a JSON string.
          */ast: String, 
         /**
          * Warnings of the parse.
-         */warnings: [ChordSketchWarning], 
-        /**
-         * The song's `{key}` after transposition; absent when unchanged.
-         */transposedKey: String?) {
+         */warnings: [ChordSketchWarning]) {
         self.ast = ast
         self.warnings = warnings
-        self.transposedKey = transposedKey
     }
 
     
@@ -1122,15 +1114,13 @@ public struct FfiConverterTypeParseChordproResult: FfiConverterRustBuffer {
         return
             try ParseChordproResult(
                 ast: FfiConverterString.read(from: &buf), 
-                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf), 
-                transposedKey: FfiConverterOptionString.read(from: &buf)
+                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf)
         )
     }
 
     public static func write(_ value: ParseChordproResult, into buf: inout [UInt8]) {
         FfiConverterString.write(value.ast, into: &buf)
         FfiConverterSequenceTypeChordSketchWarning.write(value.warnings, into: &buf)
-        FfiConverterOptionString.write(value.transposedKey, into: &buf)
     }
 }
 
@@ -2254,7 +2244,9 @@ public func listDirectives() -> [DirectiveInfo]  {
 })
 }
 /**
- * Parse ChordPro input into an AST JSON document.
+ * Parse ChordPro input into the AST document, as a JSON string:
+ * `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}`
+ * section.
  */
 public func parseChordpro(input: String, options: RenderOptions? = nil)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
@@ -2266,8 +2258,7 @@ public func parseChordpro(input: String, options: RenderOptions? = nil)throws  -
 })
 }
 /**
- * `parse_chordpro` together with the warnings of the parse and the
- * sounding key.
+ * `parse_chordpro` together with the warnings of the parse.
  */
 public func parseChordproWithWarnings(input: String, options: RenderOptions? = nil)throws  -> ParseChordproResult  {
     return try  FfiConverterTypeParseChordproResult_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
@@ -2279,16 +2270,11 @@ public func parseChordproWithWarnings(input: String, options: RenderOptions? = n
 })
 }
 /**
- * Parse an `irealb://` URL into an AST-shaped JSON string
- * (#2067 Phase 2b).
+ * Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+ * JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+ * a collection is kept, and `name` is the playlist name or `null`.
  *
- * The returned JSON object mirrors the `IrealSong` AST in
- * `chordsketch-ireal`. Pair with `serialize_irealb` for the
- * inverse direction. Field additions are non-breaking; field
- * removals or renames require a major version bump.
- *
- * Throws `ConversionFailed` when the URL is not a valid
- * `irealb://` payload.
+ * Throws `ConversionFailed` when the input is not a valid URL of either kind.
  */
 public func parseIrealb(input: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
@@ -2481,16 +2467,12 @@ public func renderTextWithWarnings(input: String, options: RenderOptions? = nil)
 })
 }
 /**
- * Serialize an AST-shaped JSON string into an `irealb://` URL
- * (#2067 Phase 2b).
+ * Serialize a document of the shape `parse_irealb` returns into a URL:
+ * `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+ * format does not define are ignored.
  *
- * The input must match the JSON shape produced by
- * `parse_irealb`. Round-trip identity is guaranteed for any
- * JSON `parse_irealb` produced on the same library version.
- *
- * Throws `ConversionFailed` when the input is not valid JSON
- * or does not match the AST shape (missing required fields,
- * out-of-range values).
+ * Throws `InvalidArgument` when `formatVersion` is missing or unsupported,
+ * and `ConversionFailed` when the input is otherwise not such a document.
  */
 public func serializeIrealb(input: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {

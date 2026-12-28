@@ -179,7 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@chordsketch/react`). A `{key}` directive line has `soundingKey` when its key
   sounds different from what is written, and a `{chorus}` line has `recall` when
   the replayed chorus differs from the definition. The
-  `transposedKeyDirectives` field of `parseChordproWithWarnings*` is removed, as
+  `transposedKeyDirectives` field of `parseChordproWithWarnings` is removed, as
   are the `transposedKey` and `transposedKeyDirectives` options of
   `renderChordproAst`. See [the migration note](docs/migration/v0.12.md).
 
@@ -266,6 +266,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: the Kotlin package is `me.koeda.chordsketch`** (was
   `uniffi.chordsketch`). Change the imports; the Maven coordinates stay
   `me.koeda:chordsketch`.
+- **Breaking: the bindings exchange versioned JSON documents that keep every
+  song.** `parseChordpro`, `parseIrealb` and `chordTypography` return an object
+  that starts with `formatVersion`. `parseChordpro` returns `songs`, one per
+  `{new_song}` section (they used to be merged into one song), each with its
+  own `firstLine` and `transposedKey`; the `transposedKey` next to `ast` in
+  `parseChordproWithWarnings` is gone. `parseIrealb` returns every chart of a
+  playlist in `songs` with its `name` (only the first chart was returned), and
+  `serializeIrealb` takes that document and rejects a missing or unknown
+  `formatVersion` with `InvalidArgument`. The
+  [JSON document format](docs/json-format.md) describes every member, and the
+  [v0.12 migration guide](docs/migration/v0.12.md#json-documents) lists what
+  to change.
+- **Breaking: `@chordsketch/react` renders every song.** `<ChordSheet>`,
+  `<ChordProPreview>` and the editors show all `{new_song}` sections,
+  separated as the HTML renderer separates them. `useChordproAst` returns the
+  ChordPro document and no `transposedKey`, `renderChordproAst` takes that
+  document, `useIrealParse` returns `ast` (was `song`) and `useIrealSerialize`
+  takes it. `<IrealBarGrid>` and `<IrealProEditor>` edit the first chart of a
+  playlist and keep the others.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
@@ -317,6 +336,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable.
 - A time signature change in the middle of a song stays where it is instead of
   replacing the opening time signature.
+- `irealbook_serialize` writes a playlist of several charts without a name, or
+  with a `=` in its name, so that it reads back with the same charts and name.
 - Converting iReal Pro to a ChordPro chart as text keeps the title and composer,
   and a collection of several songs says that only the first one was converted.
 - The built-in guitar diagrams of B♭maj7, Bmaj7, D♭maj7 and E♭maj7 (and

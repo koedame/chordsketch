@@ -57,6 +57,8 @@ puts Chordsketch.version
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 ### Rendering
 
 The render and parse methods take an optional
@@ -83,8 +85,8 @@ The render and parse methods take an optional
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `Chordsketch.parse_chordpro(input, options = nil)` | `String` (JSON) | Parse ChordPro into the song AST |
-| `Chordsketch.parse_chordpro_with_warnings(input, options = nil)` | `ParseChordproResult` | `ast`, `warnings` and `transposed_key` |
+| `Chordsketch.parse_chordpro(input, options = nil)` | `String` (JSON) | Parse ChordPro into a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `Chordsketch.parse_chordpro_with_warnings(input, options = nil)` | `ParseChordproResult` | `ast` and `warnings` |
 | `Chordsketch.chord_typography(chord_json)` | `String` (JSON) | Typeset spans for one chord of the `parse_irealb` JSON |
 | `Chordsketch.list_directives` | `Array<DirectiveInfo>` | The ChordPro directive catalog |
 | `Chordsketch.directive_value_options(name)` | `Array<String> \| nil` | Allowed values of an enum-valued directive |
@@ -98,8 +100,8 @@ The render and parse methods take an optional
 | `Chordsketch.render_ireal_svg(input)` | `String` (SVG document) | `irealb://` URL → iReal Pro-style SVG chart |
 | `Chordsketch.render_ireal_png(input)` | `String` (PNG bytes, ASCII-8BIT) | `irealb://` URL → PNG image (300 DPI default, A4-equivalent canvas) |
 | `Chordsketch.render_ireal_pdf(input)` | `String` (PDF bytes, ASCII-8BIT) | `irealb://` URL → single-page A4 PDF document |
-| `Chordsketch.parse_irealb(input)` | `String` (JSON) | `irealb://` URL → AST-shaped JSON mirroring `IrealSong` |
-| `Chordsketch.serialize_irealb(input)` | `String` (URL) | AST-shaped JSON → `irealb://` URL (round-trips with `parse_irealb`) |
+| `Chordsketch.parse_irealb(input)` | `String` (JSON) | `irealb://` or `irealbook://` URL → iReal Pro document |
+| `Chordsketch.serialize_irealb(input)` | `String` (URL) | iReal Pro document → `irealb://` or `irealbook://` URL (round-trips with `parse_irealb`) |
 
 `ConversionWithWarnings` exposes `output` (String) and
 `warnings` (Array<ChordSketchWarning>). Each warning is a

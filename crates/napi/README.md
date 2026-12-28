@@ -54,6 +54,8 @@ console.log(`ChordSketch ${version()}`);
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 The tables below cover every `#[napi]`-exported `pub fn` in
 [`crates/napi/src/lib.rs`](src/lib.rs).
 
@@ -88,8 +90,8 @@ Every function that takes `options` accepts it as an optional last argument
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `parseChordpro(source, options?)` | `string` (JSON) | Parse ChordPro into the song AST |
-| `parseChordproWithWarnings(source, options?)` | `{ ast: string, warnings: ChordSketchWarning[], transposedKey?: string }` | Parse and return the warnings with the AST |
+| `parseChordpro(source, options?)` | `string` (JSON) | Parse ChordPro into a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `parseChordproWithWarnings(source, options?)` | `{ ast: string, warnings: ChordSketchWarning[] }` | Parse and return the warnings with the AST |
 
 ### Directive catalog
 
@@ -107,9 +109,9 @@ Every function that takes `options` accepts it as an optional last argument
 | `renderIrealSvg(url)` | `string` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `renderIrealPng(url)` | `Buffer` (PNG bytes) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `renderIrealPdf(url)` | `Buffer` (PDF bytes) | Render an `irealb://` URL as a single-page A4 PDF document |
-| `parseIrealb(url)` | `string` (JSON) | Parse an `irealb://` URL into AST-shaped JSON (mirrors `IrealSong`) |
-| `serializeIrealb(json)` | `string` (URL) | Serialize an AST-shaped JSON string back into an `irealb://` URL (round-trips with `parseIrealb`) |
-| `chordTypography(chordJson)` | `string` (JSON, `{ spans: [{ kind, text }] }`) | Lay out one chord of the `parseIrealb` JSON as typeset spans |
+| `parseIrealb(url)` | `string` (JSON) | Parse an `irealb://` or `irealbook://` URL into an iReal Pro document |
+| `serializeIrealb(json)` | `string` (URL) | Serialize an iReal Pro document into an `irealb://` or `irealbook://` URL (round-trips with `parseIrealb`) |
+| `chordTypography(chordJson)` | `string` (JSON, `{ formatVersion, spans: [{ kind, text }] }`) | Lay out one chord of the `parseIrealb` JSON as typeset spans |
 
 The `output` of `convertIrealbToChordproText` is the
 `chordsketch-render-text` rendering of the converted song, not raw

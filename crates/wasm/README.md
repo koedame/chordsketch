@@ -149,9 +149,9 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 | `renderIrealSvg(input)` | Render an `irealb://` URL as an iReal Pro-style SVG chart | `string` (SVG document) |
 | `renderIrealPng(input)` | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) | `Uint8Array` (PNG bytes) |
 | `renderIrealPdf(input)` | Render an `irealb://` URL as a single-page A4 PDF | `Uint8Array` (PDF bytes) |
-| `parseIrealb(input)` | Parse an `irealb://` URL into AST-shaped JSON (mirrors `IrealSong`) | `string` (JSON) |
-| `serializeIrealb(input)` | Serialize an AST-shaped JSON string back into an `irealb://` URL (round-trip with `parseIrealb`) | `string` (URL) |
-| `chordTypography(chordJson)` | Lay out one chord of the `parseIrealb` JSON as typeset spans | `string` (JSON, `{ spans: [{ kind, text }] }`) |
+| `parseIrealb(input)` | Parse an `irealb://` or `irealbook://` URL into an [iReal Pro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#ireal-pro-document) | `string` (JSON) |
+| `serializeIrealb(input)` | Serialize an iReal Pro document into an `irealb://` or `irealbook://` URL (round-trip with `parseIrealb`) | `string` (URL) |
+| `chordTypography(chordJson)` | Lay out one chord of the `parseIrealb` JSON as typeset spans | `string` (JSON, `{ formatVersion, spans: [{ kind, text }] }`) |
 
 `convertChordproToIrealb` is lossy: lyrics, fonts / colours, and capo
 are dropped because iReal has no surface for them. Each drop appears in

@@ -55,6 +55,13 @@ final class ChordSketchTests: XCTestCase {
         XCTAssertTrue(json.hasPrefix("{"))
     }
 
+    func testParseChordproKeepsEverySong() throws {
+        let json = try ChordSketch.parseChordpro(input: "{title: One}\n{new_song}\n{title: Two}")
+        XCTAssertTrue(json.hasPrefix("{\"formatVersion\":1,\"songs\":["), "unexpected document: \(json.prefix(200))")
+        XCTAssertTrue(json.contains("\"title\":\"One\""))
+        XCTAssertTrue(json.contains("\"title\":\"Two\""))
+    }
+
     // iReal Pro conversion (#2067 Phase 1).
 
     func testConvertChordproToIrealb() throws {

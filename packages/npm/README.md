@@ -111,6 +111,8 @@ const html = renderHtml(input, {
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 Every function that takes `options` accepts it as an optional last argument
 (see [Options](#options)).
 
@@ -146,8 +148,8 @@ For `renderPdfWithWarnings` use `@chordsketch/wasm-export`.
 
 | Function | Input | Output |
 |----------|-------|--------|
-| `parseChordpro(input, options?)` | ChordPro string | `string` — the song AST as JSON |
-| `parseChordproWithWarnings(input, options?)` | ChordPro string | `{ ast, warnings, … }` |
+| `parseChordpro(input, options?)` | ChordPro string | `string` — a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `parseChordproWithWarnings(input, options?)` | ChordPro string | `{ ast, warnings }` |
 
 ### iReal Pro conversion
 
@@ -156,10 +158,10 @@ For `renderPdfWithWarnings` use `@chordsketch/wasm-export`.
 | `convertChordproToIrealb(input)` | ChordPro source | `{ output: string, warnings: ChordSketchWarning[] }` — `output` is an `irealb://` URL |
 | `convertIrealbToChordproText(input)` | `irealb://` URL | `{ output: string, warnings: ChordSketchWarning[] }` — `output` is rendered ChordPro text |
 | `renderIrealSvg(input)` | `irealb://` URL | `string` — full SVG document (iReal Pro-style chart) |
-| `parseIrealb(input)` | `irealb://` URL or `irealbook://` URL | `string` — AST-shaped JSON mirroring `IrealSong`. Accepts both the canonical 7..=9-field `irealb://` shape and the iRealBook 6-field `irealbook://` shape (`Title=Composer=Style=Key=TimeSig=Music`). |
+| `parseIrealb(input)` | `irealb://` URL or `irealbook://` URL | `string` — an [iReal Pro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#ireal-pro-document) holding every chart and the playlist name. Accepts both the canonical 7..=9-field `irealb://` shape and the iRealBook 6-field `irealbook://` shape (`Title=Composer=Style=Key=TimeSig=Music`). |
 | (iReal PNG / PDF rendering moved to `@chordsketch/wasm-export`) | | |
-| `serializeIrealb(input)` | AST-shaped JSON | `string` — `irealb://` URL (round-trips with `parseIrealb`) |
-| `chordTypography(chordJson)` | AST-shaped chord JSON (`{root, quality, bass, alternate?}`) | `string` — JSON `{spans: [{kind, text}, ...]}` matching the iReal Pro engraved-chart convention. The renderer emits `Root` + `Accidental` + `Extension` + `Slash` + `Bass` span kinds; URL-stored quality shorthand (`b`/`#`/`^`/`h`/`o`/`-`) translates to typeset glyphs (`♭`/`♯`/`Δ`/`ø`/`°`/`−`); two-or-more-alteration extensions stack vertically via a `\|` separator (`7♭9♯5` → `7♭9\|♯5`). |
+| `serializeIrealb(input)` | iReal Pro document | `string` — `irealb://` URL, or `irealbook://` for a playlist (round-trips with `parseIrealb`) |
+| `chordTypography(chordJson)` | AST-shaped chord JSON (`{root, quality, bass, alternate?}`) | `string` — a [typography document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chord-typography-document) `{formatVersion, spans: [{kind, text}, ...]}` matching the iReal Pro engraved-chart convention. The renderer emits `Root` + `Accidental` + `Extension` + `Slash` + `Bass` span kinds; URL-stored quality shorthand (`b`/`#`/`^`/`h`/`o`/`-`) translates to typeset glyphs (`♭`/`♯`/`Δ`/`ø`/`°`/`−`); two-or-more-alteration extensions stack vertically via a `\|` separator (`7♭9♯5` → `7♭9\|♯5`). |
 
 `convertChordproToIrealb` is lossy: lyrics, fonts / colours, and
 capo are dropped because iReal has no surface for them. Each

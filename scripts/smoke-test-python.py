@@ -81,6 +81,11 @@ print("Chord diagram options: OK")
 assert chordsketch.parse_chordpro("{title: Test}\n[C]Hello").startswith("{")
 print("parse_chordpro: OK")
 
+document = chordsketch.parse_chordpro("{title: One}\n{new_song}\n{title: Two}")
+assert document.startswith('{"formatVersion":1,"songs":['), f"unexpected document: {document[:200]}"
+assert '"title":"One"' in document and '"title":"Two"' in document, "both songs must be kept"
+print("parse_chordpro (two songs): OK")
+
 # iReal Pro conversion (#2067 Phase 1).
 TINY_IREAL_URL = "irealb://%54=%66==%41%66%72%6F=%43==%31%72%33%34%4C%62%4B%63%75%37,%37%47,%2D%20%3E%43,%44,%37%42,%2D%23%46,%47%7C,%37%44,%41%2D,%45,%2D%45%7C,%37%42,%2D%23%46,%45%2D,%7C%44%3C%34%33%54%7C%43,%44%2D%37,%7C%46,%47%37,%43%20%7C%20==%31%34%30=%33"
 

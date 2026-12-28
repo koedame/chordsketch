@@ -81,6 +81,12 @@ bindings (e.g. matching desktop and web renderings).
 - **Other frameworks** are tracked under
   [#2039](https://github.com/koedame/chordsketch/issues/2039).
 
+## Reading the JSON
+
+`parseChordpro`, `parseIrealb` and `chordTypography` return versioned JSON
+documents. [JSON document format](../json-format.md) lists every member and
+says what a new `formatVersion` means.
+
 ## How the SDK fits together
 
 ChordSketch is a Rust workspace at the bottom — `chordsketch-chordpro`
@@ -135,7 +141,9 @@ new bindings and new operations as they are exposed:
   as a host object graph, the WASM, NAPI and UniFFI bindings expose
   it as JSON through `parseChordpro` (which is what
   `@chordsketch/react`'s `useChordproAst` decodes), and the MCP
-  server exposes it as the `parse_chordpro` tool.
+  server exposes it as the `parse_chordpro` tool. The JSON the
+  bindings exchange is described in
+  [JSON document format](../json-format.md).
 - **Serialise back to ChordPro**: not currently exposed by any
   binding. Tracked as part of the v0.3.0 multi-format track
   (#2050).

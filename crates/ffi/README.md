@@ -44,6 +44,8 @@ print(chordsketch.version())
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 The tables below cover every function in
 [`crates/ffi/src/chordsketch.udl`](src/chordsketch.udl) (UniFFI's
 `namespace chordsketch { ... }` block is the authoritative export
@@ -87,8 +89,8 @@ The `render_*` and `parse_chordpro*` functions take an optional
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `parse_chordpro(input, options=None)` | `str` (JSON) | Parse ChordPro into the song AST |
-| `parse_chordpro_with_warnings(input, options=None)` | `ParseChordproResult { ast: str, warnings: list[ChordSketchWarning], transposed_key: str \| None }` | Parse and return the warnings with the AST |
+| `parse_chordpro(input, options=None)` | `str` (JSON) | Parse ChordPro into a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `parse_chordpro_with_warnings(input, options=None)` | `ParseChordproResult { ast: str, warnings: list[ChordSketchWarning] }` | Parse and return the warnings with the AST |
 
 ### Directive catalog
 
@@ -106,9 +108,9 @@ The `render_*` and `parse_chordpro*` functions take an optional
 | `render_ireal_svg(input)` | `str` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `render_ireal_png(input)` | `bytes` (PNG byte stream) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `render_ireal_pdf(input)` | `bytes` (PDF byte stream) | Render an `irealb://` URL as a single-page A4 PDF document |
-| `parse_irealb(input)` | `str` (JSON) | Parse an `irealb://` URL into AST-shaped JSON (mirrors `IrealSong`) |
-| `serialize_irealb(input)` | `str` (URL) | Serialize an AST-shaped JSON string back into an `irealb://` URL (round-trips with `parse_irealb`) |
-| `chord_typography(chord_json)` | `str` (JSON, `{"spans": [{"kind", "text"}]}`) | Lay out one chord of the `parse_irealb` JSON as typeset spans |
+| `parse_irealb(input)` | `str` (JSON) | Parse an `irealb://` or `irealbook://` URL into an iReal Pro document |
+| `serialize_irealb(input)` | `str` (URL) | Serialize an iReal Pro document into an `irealb://` or `irealbook://` URL (round-trips with `parse_irealb`) |
+| `chord_typography(chord_json)` | `str` (JSON, `{"formatVersion", "spans": [{"kind", "text"}]}`) | Lay out one chord of the `parse_irealb` JSON as typeset spans |
 
 `output` of `convert_irealb_to_chordpro_text` is the rendered text
 representation of the converted song (`chordsketch-render-text`

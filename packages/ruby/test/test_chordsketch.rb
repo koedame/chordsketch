@@ -55,6 +55,13 @@ class TestChordSketch < Minitest::Test
     assert Chordsketch.parse_chordpro(MINIMAL_INPUT).start_with?("{")
   end
 
+  def test_parse_chordpro_keeps_every_song
+    json = Chordsketch.parse_chordpro("{title: One}\n{new_song}\n{title: Two}")
+    assert json.start_with?('{"formatVersion":1,"songs":['), "unexpected document: #{json[0..200]}"
+    assert_includes json, '"title":"One"'
+    assert_includes json, '"title":"Two"'
+  end
+
   # iReal Pro conversion (#2067 Phase 1).
 
   def test_convert_chordpro_to_irealb
