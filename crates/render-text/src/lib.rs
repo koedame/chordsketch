@@ -5,7 +5,9 @@
 
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::chord_diagram::{
+    default_diagrams_instrument, resolve_diagrams_instrument,
+};
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
     transpose_walk,
@@ -103,8 +105,8 @@ fn render_song_impl(
     let mut output = Vec::new();
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
-    // The base config transpose is already folded into cli_transpose by the caller.
-    let mut transpose = SongTranspose::new(song, cli_transpose, warnings);
+    let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
+    let transpose_at_top = transpose.clone();
     // The most recently defined chorus body, re-rendered at recall time so
     // the current transpose offset is applied.
     let mut chorus = ChorusTracker::default();
@@ -120,11 +122,7 @@ fn render_song_impl(
 
     // Instrument for the auto-inject ASCII diagram block.
     // Set by {diagrams: guitar/ukulele/charango/on}; cleared by {diagrams: off} / {no_diagrams}.
-    let default_instrument = _config
-        .get_path("diagrams.instrument")
-        .as_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "guitar".to_string());
+    let default_instrument = default_diagrams_instrument(_config);
     let mut auto_diagrams_instrument: Option<String> = None;
 
     validate_capo(&song.metadata, warnings);
@@ -271,7 +269,7 @@ fn render_song_impl(
 
     // Auto-inject ASCII diagram block when {diagrams} (or {diagrams: guitar/ukulele/charango/piano}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
-        let walked = transpose_walk(song, cli_transpose, &mut Vec::new());
+        let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
         if instrument == "piano" {
             // Plain-text rendering of keyboard diagrams is not supported; emit a note
             // listing the chord names so the reader knows which chords are in use.
@@ -2300,7 +2298,7 @@ mod delegate_tests {
             &chordsketch_chordpro::parse("{diagrams}\n[Am]Hello").unwrap(),
             0,
             &Config::defaults()
-                .with_define("diagrams.instrument=charango")
+                .with_define("instrument.type=charango")
                 .unwrap(),
         );
         assert!(
@@ -2438,6 +2436,23 @@ mod delegate_tests {
         assert_eq!(
             output.chars().filter(|c| *c == '\u{FFFD}').count(),
             controls.chars().count()
+        );
+    }
+}
+
+#[cfg(test)]
+mod configured_transpose_tests {
+    use super::*;
+
+    #[test]
+    fn configured_transpose_renders_like_the_same_transpose_argument() {
+        let song = chordsketch_chordpro::parse("{key: C}\n[C]La").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=2")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 2, &Config::defaults())
         );
     }
 }

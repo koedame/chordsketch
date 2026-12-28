@@ -192,7 +192,7 @@ const html = renderHtmlWithOptions(source, { transpose: 2, config: 'ukulele' });
 
 // Inline RRJSON config
 const text = renderTextWithOptions(source, {
-  config: '{"settings": {"notation": "solfege"}}',
+  config: '{"settings": {"transpose": 2}}',
 });
 ```
 

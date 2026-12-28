@@ -1013,7 +1013,13 @@ mod tests {
             "{start_of_chorus}\n{key: C}\n[C]La\n{end_of_chorus}\n{transpose: 3f}\n{chorus}",
         )
         .unwrap();
-        let json = crate::song_walk::transpose_walk(&song, 0, &mut Vec::new()).to_json_string();
+        let top = crate::song_walk::SongTranspose::new(
+            &song,
+            &crate::config::Config::empty(),
+            0,
+            &mut Vec::new(),
+        );
+        let json = crate::song_walk::transpose_walk(&song, top, &mut Vec::new()).to_json_string();
         assert!(json.contains("\"recall\":{\"startLine\":2,\"lines\":["));
         assert!(json.contains("\"soundingKey\":\"Eb major\""));
         assert!(json.contains("\"name\":\"Eb\""));

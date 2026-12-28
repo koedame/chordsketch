@@ -41,11 +41,9 @@ export interface ChordproParseOptions {
   transpose?: number;
   /**
    * Configuration preset name (e.g. `"guitar"`, `"ukulele"`) or
-   * inline RRJSON configuration string. Forwarded to the parser
-   * even though the AST itself does not embed render-time
-   * configuration — the option is reserved so future hosts can
-   * resolve config-derived AST transforms (define-aliases,
-   * `+config.*` overrides) without a separate hook.
+   * inline RRJSON configuration string. Its `settings.transpose` is
+   * added to {@link transpose}, as the renderers do. A string that is
+   * neither surfaces as a parse error on the hook's `error` state.
    */
   config?: string;
   /**

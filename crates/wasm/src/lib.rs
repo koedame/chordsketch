@@ -445,7 +445,7 @@ pub(crate) type ParseChordproPayload = (String, Vec<String>, Option<String>);
 fn sounding_primary_key(
     song: &chordsketch_chordpro::ast::Song,
     walked: &chordsketch_chordpro::internal::song_walk::TransposedSong,
-    cli_transpose: i8,
+    transpose_at_top: &chordsketch_chordpro::internal::song_walk::SongTranspose,
 ) -> Option<String> {
     use chordsketch_chordpro::ast::{DirectiveKind, Line};
     let declaration = song.lines.iter().rposition(
@@ -454,12 +454,7 @@ fn sounding_primary_key(
     if let Some(index) = declaration {
         return walked.sounding_keys.get(&index).cloned();
     }
-    let top = chordsketch_chordpro::internal::song_walk::SongTranspose::new(
-        song,
-        cli_transpose,
-        &mut Vec::new(),
-    )
-    .at(&song.metadata);
+    let top = transpose_at_top.at(&song.metadata);
     let authored = song.metadata.key.as_deref()?;
     top.key(authored)
         .filter(|sounding| !top.is_identity() && sounding != authored)
@@ -540,6 +535,10 @@ pub(crate) fn do_parse_chordpro(
     // per-directive map) agrees.
     canonicalize_key_directives(&mut song);
     let cli_transpose = options.map(|o| o.transpose).unwrap_or(0);
+    let config = options
+        .map(resolve_config_inner)
+        .transpose()?
+        .unwrap_or_else(chordsketch_chordpro::config::Config::defaults);
     // Mirror the Rust renderers' validate_capo invocation so the
     // React preview surfaces the same "{capo} value N out of range"
     // diagnostic instead of going silent. The renderer code path emits this
@@ -558,12 +557,18 @@ pub(crate) fn do_parse_chordpro(
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
     // loaded from elsewhere may carry them.
     chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
-    let walked = chordsketch_chordpro::internal::song_walk::transpose_walk(
+    let transpose_at_top = chordsketch_chordpro::internal::song_walk::SongTranspose::new(
         &song,
+        &config,
         cli_transpose,
         &mut warnings,
     );
-    let transposed_key = sounding_primary_key(&song, &walked, cli_transpose);
+    let walked = chordsketch_chordpro::internal::song_walk::transpose_walk(
+        &song,
+        transpose_at_top.clone(),
+        &mut warnings,
+    );
+    let transposed_key = sounding_primary_key(&song, &walked, &transpose_at_top);
     Ok((walked.to_json_string(), warnings, transposed_key))
 }
 
@@ -1130,6 +1135,19 @@ mod tests {
         assert!(
             json.contains("\"name\":\"D\""),
             "transpose must rewrite chord names, got: {json}"
+        );
+    }
+
+    #[test]
+    fn test_parse_chordpro_applies_config_transpose_with_in_file_transpose() {
+        let opts = RenderOptions {
+            transpose: 1,
+            config: Some(r#"{"settings": {"transpose": 2}}"#.to_string()),
+        };
+        let (json, _, _) = do_parse_chordpro("{transpose: 2f}\n[C]Hello", Some(&opts)).unwrap();
+        assert!(
+            json.contains("\"name\":\"F\""),
+            "config 2 + argument 1 + directive 2 must move C to F, got: {json}"
         );
     }
 

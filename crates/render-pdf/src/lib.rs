@@ -19,7 +19,9 @@ use chordsketch_chordpro::ast::{
 use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::inline_markup::TextSpan;
-use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::chord_diagram::{
+    default_diagrams_instrument, resolve_diagrams_instrument,
+};
 use chordsketch_chordpro::internal::formatting::{
     BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
@@ -747,13 +749,8 @@ pub fn render_song_with_warnings(
     // {title}, if any. Whitespace-only and missing titles are normalised by
     // `set_doc_title` to "no /Info object emitted".
     doc.set_doc_title(song.metadata.title.as_deref());
-    render_song_into_doc(
-        song,
-        cli_transpose,
-        effective_config,
-        &mut doc,
-        &mut warnings,
-    );
+    let transpose = SongTranspose::new(song, config, cli_transpose, &mut warnings);
+    render_song_into_doc(song, transpose, effective_config, &mut doc, &mut warnings);
     RenderResult::with_warnings(doc.build_pdf(), warnings)
 }
 
@@ -864,9 +861,10 @@ pub fn render_songs_with_warnings(
             .unwrap_or("Untitled")
             .to_string();
         push_toc_entry(&mut toc_entries, title, start_page);
+        let transpose = SongTranspose::new(song, config, cli_transpose, &mut warnings);
         render_song_into_doc(
             song,
-            cli_transpose,
+            transpose,
             effective_config,
             &mut body_doc,
             &mut warnings,
@@ -938,15 +936,14 @@ pub fn render_songs_with_warnings(
 /// is responsible for finalising the document.
 fn render_song_into_doc(
     song: &Song,
-    cli_transpose: i8,
+    mut transpose: SongTranspose,
     config: &Config,
     doc: &mut PdfDocument,
     warnings: &mut Vec<String>,
 ) {
+    let transpose_at_top = transpose.clone();
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
-    // The base config transpose is already folded into cli_transpose by the caller.
-    let mut transpose = SongTranspose::new(song, cli_transpose, warnings);
     let mut fmt_state = PdfFormattingState::default();
 
     // Read configurable frets_shown for chord diagrams.
@@ -1006,11 +1003,7 @@ fn render_song_into_doc(
     let mut show_diagrams = true;
 
     // Instrument for the auto-inject diagram block at end of song.
-    let default_instrument = config
-        .get_path("diagrams.instrument")
-        .as_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "guitar".to_string());
+    let default_instrument = default_diagrams_instrument(config);
     let mut auto_diagrams_instrument: Option<String> = None;
     // Canonical chord names (sharp form) that were actually rendered inline via
     // {define} while show_diagrams was true.  Used to exclude them from the
@@ -1297,7 +1290,7 @@ fn render_song_into_doc(
 
     // Auto-inject diagram block when {diagrams} (or {diagrams: piano/guitar/ukulele/charango}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
-        let walked = transpose_walk(song, cli_transpose, &mut Vec::new());
+        let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
         // Skip chords rendered inline via {define} while show_diagrams was true.
         let chord_names: Vec<String> = walked
             .used_chord_names()
@@ -6378,7 +6371,9 @@ mod column_tests {
         let song = chordsketch_chordpro::parse("{title: Test}\n[Am]Hello").unwrap();
         let mut doc = PdfDocument::new();
         let mut warnings = Vec::new();
-        render_song_into_doc(&song, 0, &Config::defaults(), &mut doc, &mut warnings);
+        let config = Config::defaults();
+        let transpose = SongTranspose::new(&song, &config, 0, &mut warnings);
+        render_song_into_doc(&song, transpose, &config, &mut doc, &mut warnings);
         // Document should have 1 page with content
         assert_eq!(doc.page_count(), 1);
         let pdf = doc.build_pdf();
@@ -6655,7 +6650,7 @@ mod chord_diagram_pdf_tests {
         let from_config = render_with(
             "{diagrams}\n[Am]Hello",
             &Config::defaults()
-                .with_define("diagrams.instrument=charango")
+                .with_define("instrument.type=charango")
                 .unwrap(),
         );
         assert!(from_directive.starts_with(b"%PDF-1.4"));
@@ -8454,3 +8449,20 @@ mod info_title_tests {
 
 #[cfg(test)]
 mod png_transparency_tests;
+
+#[cfg(test)]
+mod configured_transpose_tests {
+    use super::*;
+
+    #[test]
+    fn configured_transpose_renders_like_the_same_transpose_argument() {
+        let song = chordsketch_chordpro::parse("{key: C}\n[C]La").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=2")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 2, &Config::defaults())
+        );
+    }
+}

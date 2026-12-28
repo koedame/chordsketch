@@ -226,6 +226,16 @@ jobs:
         # The same script publishable.yml generates the bindings with.
         run: packages/ruby/scripts/generate-bindings.sh target/debug/libchordsketch_ffi.so
 
+      # Uploaded before anything is installed from RubyGems, so the file
+      # `build-gem` takes is the one the generator wrote. `build-gem` runs
+      # only when the tests below pass.
+      - name: Upload Ruby bindings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ruby-bindings
+          path: packages/ruby/lib/chordsketch_uniffi.rb
+          retention-days: 7
+
       - name: Download native library (linux-x86-64)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -244,23 +254,106 @@ jobs:
         working-directory: packages/ruby
         run: ruby -Ilib -Itest test/test_chordsketch.rb
 
-      - name: Upload Ruby bindings
-        # Uploaded after tests pass so the artifact represents a validated
-        # binding file. The publish job downloads this instead of rebuilding
-        # the FFI crate and re-running uniffi-bindgen. See #1448.
-        # 7-day retention is sufficient; the artifact is only consumed within
-        # the same workflow run by the publish job. See #1452.
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  # Builds the gem on a runner with nothing installed from a registry, and
+  # records its digest: `check-gem` and `publish` accept only that file. A
+  # dispatch without a tag builds and checks, and publishes nothing.
+  build-gem:
+    name: Build the gem
+    needs: [build-native-linux-x64, build-native-others, build-native-macos, generate-and-test]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    outputs:
+      digest: ${{ steps.record.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+
+      - name: Download Ruby bindings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ruby-bindings
-          path: packages/ruby/lib/chordsketch_uniffi.rb
+          path: packages/ruby/lib/
+
+      - name: Download all native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: native-artifacts/
+
+      - name: Organize native libraries by platform
+        run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Build the gem
+        shell: bash
+        run: python3 scripts/check-publishable.py gem-build
+
+      - name: Record the digest
+        id: record
+        shell: bash
+        working-directory: packages/ruby
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum -- chordsketch-*.gem)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the gem for the check and publish jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ruby-gem
+          path: packages/ruby/chordsketch-*.gem
+          if-no-files-found: error
           retention-days: 7
+
+  # Installs and loads the gem, which pulls its dependencies from
+  # rubygems.org, so it holds no OIDC token and no environment.
+  check-gem:
+    name: Check the gem
+    needs: [build-gem]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+
+      - name: Download the gem
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ruby-gem
+          path: gem
+
+      - name: Require the recorded gem
+        shell: bash
+        working-directory: gem
+        env:
+          DIGEST: ${{ needs.build-gem.outputs.digest }}
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGEST") <(sha256sum -- *)
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "3.3"
+
+      # The checks publishable.yml runs on every pull request, now against
+      # the gem with every platform's real library.
+      - name: Check the gem
+        shell: bash
+        run: python3 scripts/check-publishable.py gem --gem gem/chordsketch-*.gem
 
   publish:
     name: Publish to RubyGems
-    # Wait for all native builds AND generate-and-test to ensure the gem
-    # contains validated bindings and every platform's native library.
-    needs: [build-native-linux-x64, build-native-others, build-native-macos, generate-and-test]
+    # `build-gem` waits for every native build and for the tests, so the gem
+    # carries tested bindings and every platform's native library.
+    needs: [build-gem, check-gem]
     runs-on: ubuntu-24.04
     if: |
       startsWith(github.ref, 'refs/tags/v') ||
@@ -298,6 +391,7 @@ jobs:
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       # Only a commit that is on main is released. A deployment branch policy
       # looks at the ref the run started from, not at the commit this job
@@ -350,27 +444,24 @@ jobs:
             echo "::warning::GitHub OIDC token endpoint is unavailable; skipping RubyGems publish. Check that the environment exists and id-token: write permission is effective. See #1445."
           fi
 
-      - name: Download Ruby bindings
-        # Download the pre-built chordsketch_uniffi.rb from the
-        # generate-and-test job instead of rebuilding the FFI crate and
-        # re-running uniffi-bindgen. Eliminates the cargo build + bindgen
-        # steps from this job. See #1448.
+      # The gem was built and checked in the jobs above. This job builds and
+      # installs nothing: it pushes only the file recorded when it was built.
+      - name: Download the gem
         if: steps.oidc.outputs.available == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ruby-bindings
-          path: packages/ruby/lib/
+          name: ruby-gem
+          path: gem
 
-      - name: Download all native libraries
+      - name: Require the recorded gem
         if: steps.oidc.outputs.available == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: native-*
-          path: native-artifacts/
-
-      - name: Organize native libraries by platform
-        if: steps.oidc.outputs.available == 'true'
-        run: packages/ruby/scripts/stage-native-libs.sh native-artifacts
+        shell: bash
+        working-directory: gem
+        env:
+          DIGEST: ${{ needs.build-gem.outputs.digest }}
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGEST") <(sha256sum -- *)
 
       - name: Set up Ruby
         if: steps.oidc.outputs.available == 'true'
@@ -388,11 +479,7 @@ jobs:
         # workflow drives `gem build`/`gem push` explicitly.
         uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
 
-      - name: Build and push gem
+      - name: Push the gem
         if: steps.oidc.outputs.available == 'true'
-        working-directory: packages/ruby
-        run: |
-          # Builds the gem and runs the checks publishable.yml runs on every
-          # pull request against it — now with every platform's real library.
-          python3 ../../scripts/check-publishable.py gem
-          gem push chordsketch-*.gem
+        working-directory: gem
+        run: gem push chordsketch-*.gem
