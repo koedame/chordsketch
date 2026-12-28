@@ -386,6 +386,9 @@ jobs:
           path: chordsketch_*.snap
           if-no-files-found: error
 
+  # Only snapcraft can send a snap to the Snap Store, so this job installs it,
+  # at the fixed revision the shared action names. Nothing else is installed
+  # or built here.
   update-snap:
     name: Update Snap package
     needs: [build-snap]
