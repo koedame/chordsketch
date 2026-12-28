@@ -964,6 +964,7 @@ fn render_song_into_doc(
 ) {
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
+    let transpose_at_top = transpose;
     let mut fmt_state = PdfFormattingState::default();
 
     // Read configurable frets_shown for chord diagrams.
@@ -1323,7 +1324,7 @@ fn render_song_into_doc(
     // Auto-inject diagram block when {diagrams} (or {diagrams: piano/guitar/ukulele/charango}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         // Skip chords rendered inline via {define} while show_diagrams was true.
-        let chord_names: Vec<String> = displayed_chord_names(song, cli_transpose)
+        let chord_names: Vec<String> = displayed_chord_names(song, transpose_at_top)
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
@@ -8502,6 +8503,18 @@ mod configured_transpose_tests {
         assert_eq!(
             render_song_with_transpose(&song, 0, &configured),
             render_song_with_transpose(&song, 2, &Config::defaults())
+        );
+    }
+
+    #[test]
+    fn configured_transpose_moves_the_diagram_titles_with_the_chords() {
+        let song = chordsketch_chordpro::parse("{diagrams}\n[C]La [G]la").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=1")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 1, &Config::defaults())
         );
     }
 }

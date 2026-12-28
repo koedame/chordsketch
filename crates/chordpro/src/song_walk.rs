@@ -21,8 +21,7 @@ use crate::config::Config;
 use crate::notation::NotationKind;
 use crate::render_result::push_warning;
 use crate::transpose::{
-    combine_transpose, effective_transpose, transpose_chord_with_style,
-    transposed_key_prefers_flat,
+    combine_transpose, effective_transpose, transpose_chord_with_style, transposed_key_prefers_flat,
 };
 
 /// Maximum number of `{chorus}` recall directives rendered per song.
@@ -270,13 +269,12 @@ impl NotationSkip {
 
 /// The chord names the body shows, unique and in order of first appearance.
 ///
-/// Each chord is spelled with the transpose offset in force where it appears
-/// (`{transpose}`, `{capo}` and `cli_transpose`), so chord diagrams match the
-/// chord lines above them.
+/// Each chord is spelled with the transpose offset in force where it appears,
+/// so chord diagrams match the chord lines above them. `transpose` is the
+/// state at the top of `song`, as [`SongTranspose::new`] returns it.
 #[must_use]
-pub fn displayed_chord_names(song: &Song, cli_transpose: i8) -> Vec<String> {
+pub fn displayed_chord_names(song: &Song, mut transpose: SongTranspose) -> Vec<String> {
     let mut ignored = Vec::new();
-    let mut transpose = SongTranspose::new(song, cli_transpose, &mut ignored);
     let mut chorus = ChorusTracker::default();
     let mut seen = std::collections::HashSet::new();
     let mut names = Vec::new();

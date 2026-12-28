@@ -111,6 +111,7 @@ fn render_song_impl(
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
+    let transpose_at_top = transpose;
     // The most recently defined chorus body, re-rendered at recall time so
     // the current transpose offset is applied.
     let mut chorus = ChorusTracker::default();
@@ -319,7 +320,7 @@ fn render_song_impl(
             // listing the chord names so the reader knows which chords are in use.
             let kbd_defines = song.keyboard_defines();
             let displays = song.define_displays();
-            let voicings: Vec<_> = displayed_chord_names(song, cli_transpose)
+            let voicings: Vec<_> = displayed_chord_names(song, transpose_at_top)
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
@@ -357,7 +358,7 @@ fn render_song_impl(
             );
             let defines = song.fretted_defines();
             let displays = song.define_displays();
-            let diagrams: Vec<_> = displayed_chord_names(song, cli_transpose)
+            let diagrams: Vec<_> = displayed_chord_names(song, transpose_at_top)
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
@@ -2525,6 +2526,18 @@ mod configured_transpose_tests {
         assert_eq!(
             render_song_with_transpose(&song, 0, &configured),
             render_song_with_transpose(&song, 2, &Config::defaults())
+        );
+    }
+
+    #[test]
+    fn configured_transpose_moves_the_diagram_titles_with_the_chords() {
+        let song = chordsketch_chordpro::parse("{diagrams}\n[C]La [G]la").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=1")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 1, &Config::defaults())
         );
     }
 }

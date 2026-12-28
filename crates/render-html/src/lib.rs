@@ -231,6 +231,7 @@ fn render_song_body_into(
 ) {
     // Built from the caller's config, before the song-level overrides below.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
+    let transpose_at_top = transpose;
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     let song_overrides = song.config_overrides();
     let song_config;
@@ -800,7 +801,7 @@ fn render_song_body_into(
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
-        let chord_names: Vec<String> = displayed_chord_names(song, cli_transpose)
+        let chord_names: Vec<String> = displayed_chord_names(song, transpose_at_top)
             .into_iter()
             .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
             .collect();
@@ -5766,6 +5767,18 @@ mod configured_transpose_tests {
         assert_eq!(
             render_song_with_transpose(&song, 0, &configured),
             render_song_with_transpose(&song, 2, &Config::defaults())
+        );
+    }
+
+    #[test]
+    fn configured_transpose_moves_the_diagram_titles_with_the_chords() {
+        let song = chordsketch_chordpro::parse("{diagrams}\n[C]La [G]la").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=1")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 1, &Config::defaults())
         );
     }
 }
