@@ -8,6 +8,8 @@ import SheetSnippets from './harness/SheetSnippets.svelte';
 import { makeRenderLoader, makeRenderStub } from './stubs';
 
 const SOURCE = '{title: Test}\n[C]Hello';
+const TAGGED_SOURCE = '[C]Hello <b>world</b>';
+const ESCAPED_HTML = '<article class="song">Hello &lt;b&gt;world&lt;/b&gt;</article>';
 
 afterEach(cleanup);
 
@@ -54,6 +56,54 @@ describe('ChordSheet', () => {
     expect(stub.render_html_body).not.toHaveBeenCalled();
     // The text branch carries no renderer stylesheet — it is not HTML.
     expect(document.head.querySelector('style[data-chordsketch-svelte]')).toBeNull();
+  });
+
+  test('keeps showing the text output as text until the HTML render lands', async () => {
+    let duringRender = '';
+    const stub = makeRenderStub({
+      render_html_body: vi.fn(() => {
+        duringRender = container.innerHTML;
+        return ESCAPED_HTML;
+      }),
+    });
+    const { container, rerender } = render(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
+
+    await rerender({ format: 'html' });
+    await waitFor(() =>
+      expect(container.querySelector('.chordsketch-sheet__content')?.textContent?.trim()).toBe(
+        'Hello <b>world</b>',
+      ),
+    );
+
+    expect(duringRender).toContain('<pre class="chordsketch-sheet__text">');
+    expect(duringRender).not.toContain('<b>');
+    expect(container.querySelector('pre')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  test('keeps the text output as text when the HTML render fails', async () => {
+    const stub = makeRenderStub({
+      render_html_body: vi.fn(() => {
+        throw new Error('boom');
+      }),
+    });
+    const { container, rerender } = render(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
+
+    await rerender({ format: 'html' });
+    await waitFor(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe('boom'),
+    );
+
+    expect(container.querySelector('pre.chordsketch-sheet__text')?.textContent).toBe(
+      `TEXT ${TAGGED_SOURCE}`,
+    );
+    expect(container.querySelector('b')).toBeNull();
   });
 
   test('marks itself busy and shows the loading snippet until the first render lands', async () => {

@@ -106,7 +106,7 @@ export interface PreviewToolbarProps
    */
   showChordAudio?: boolean;
   /** Filename for the PDF download. Defaults to `chordsketch-output.pdf`. */
-  exportFilename?: string;
+  pdfFilename?: string;
   /**
    * Test-only WASM loader override for the Export group's
    * `<PdfExport>`. Production callers never supply this — the
@@ -228,7 +228,7 @@ export function PreviewToolbar({
   showCapo,
   showExport = true,
   pdfExportComponent: PdfExportComponent,
-  exportFilename = 'chordsketch-output.pdf',
+  pdfFilename = 'chordsketch-output.pdf',
   wasmLoader,
   chordDiagramsOrientation,
   onChordDiagramsOrientationChange,
@@ -375,7 +375,7 @@ export function PreviewToolbar({
           <PdfExportComponent
             source={source}
             options={{ transpose }}
-            filename={exportFilename}
+            filename={pdfFilename}
             wasmLoader={wasmLoader}
             className="chordsketch-preview-toolbar__export btn btn-secondary btn-sm"
           >

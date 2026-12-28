@@ -29,7 +29,6 @@ import type {
 } from './use-chord-diagram';
 import {
   type ChordRenderFormat,
-  type ChordRenderOptions,
   type ChordWasmLoader,
   useChordRender,
 } from './use-chord-render';
@@ -425,8 +424,11 @@ function ChordSheetTextBranch({
   wrapperClass,
   divProps,
 }: BranchProps & { wasmLoader: ChordWasmLoader | undefined }): JSX.Element {
-  const renderOptions: ChordRenderOptions = { transpose, config };
-  const { output, loading, error } = useChordRender(source, 'text', renderOptions, wasmLoader);
+  const { output, loading, error } = useChordRender(
+    source,
+    { format: 'text', transpose, config },
+    wasmLoader,
+  );
   const errorNode = error !== null && errorFallback !== null ? errorFallback(error) : null;
 
   if (output === null) {

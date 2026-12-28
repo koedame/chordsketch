@@ -159,11 +159,8 @@ export function ChordDiagram({
 }: ChordDiagramProps): JSX.Element {
   const { svg, loading, error } = useChordDiagram(
     chord,
-    instrument,
+    { instrument, defines, orientation, compact },
     wasmLoader,
-    defines,
-    orientation,
-    compact,
   );
 
   // Chord-audio (#2686). When on, the diagram is a play button. The ref
@@ -179,7 +176,11 @@ export function ChordDiagram({
   // `playPitches` channel; otherwise we fall back to the name-based block
   // voicing via `play`, which also covers older wasm bundles where
   // `diagramPitches` is absent (the hook returns null).
-  const diagramPitches = useChordDiagramPitches(chord, instrument, wasmLoader, defines, audioOn);
+  const diagramPitches = useChordDiagramPitches(
+    chord,
+    { instrument, defines, enabled: audioOn },
+    wasmLoader,
+  );
   const ringRef = useRef<HTMLDivElement | null>(null);
   const handlePlay = useCallback(() => {
     if (chordAudio?.playPitches && diagramPitches && diagramPitches.length > 0) {

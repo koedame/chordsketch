@@ -61,6 +61,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied anywhere;
   [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
   has the full table.
+- **Breaking: the React, Vue and Svelte packages share one public shape.**
+  `useChordRender`, `useChordDiagram` and `useChordDiagramPitches` in
+  `@chordsketch/react` take `(input, options, loader)` like their Vue and
+  Svelte counterparts, and `useChordRender` with `format: 'html'` returns the
+  body fragment instead of a complete HTML document. `PdfExport` and
+  `usePdfExport` moved from the Vue and Svelte package roots to
+  `@chordsketch/vue/pdf` and `@chordsketch/svelte/pdf`. Several React
+  component props were renamed (`onSourceChange`, `defaultSource`,
+  `wasmLoader`, `pdfFilename`, `showUrl` / `showBars` / `showPreview`). All
+  three packages now export `TRANSPOSE_MIN`, `TRANSPOSE_MAX`,
+  `TRANSPOSE_DEFAULT_MIN` and `TRANSPOSE_DEFAULT_MAX`. The
+  [v0.12 migration guide](docs/migration/v0.12.md#react-vue-and-svelte-packages)
+  shows each change.
+- **Breaking: `version` is a function in `@chordsketch/chordpro-lite` and
+  `@chordsketch/react-ui`.** Call `version()`, as in the other packages.
 - **Breaking: the MusicXML converter moved into `chordsketch-convert`.** The
   `chordsketch-convert-musicxml` crate is no longer published; use
   `chordsketch_convert::musicxml` for `from_musicxml`, `to_musicxml`,
@@ -115,6 +130,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   property that is present but `undefined`, which is what the React, Vue and
   Svelte components pass when only one of the two is set, was rejected as an
   invalid type. It now selects the default.
+- **React: the capo and key helpers read directives the way the parser does.**
+  The last `{capo}` wins, the `{capo 2}` and `{meta: capo 2}` forms are read,
+  and a directive inside a comment, a lyric line or a verbatim block such as
+  `{start_of_tab}` is ignored. Setting the capo rewrites the directive that is
+  in effect. The iReal bar-grid section prompt no longer turns a typed `ß`
+  into `SS`.
+- **Language server: accepting a completion no longer doubles what was
+  typed.** In VS Code, completing `{start_of_` wrote
+  `{start_of_start_of_chorus`. Each completion now says which text it
+  replaces.
+- **VS Code: Export As… follows the transposition of the preview.** While a
+  song's preview is transposed, the exported HTML, text or PDF is in that
+  key. It used to be in the written key.
+- **VS Code: changing the capo in the preview keeps edits made since.** If the
+  song had been closed and reopened while its preview stayed open, the change
+  was written from the old text and dropped the later edits. Only the capo
+  lines are rewritten now, and they are found the way the parser reads them.
+- **Desktop: the report button on the error screen opens the issue form.** It
+  did nothing before.
+- **Vue and Svelte: `<ChordSheet>` and the preview of `<ChordTextarea>` follow
+  the format their output was rendered in.** `useChordRender` now also returns
+  `outputFormat`, the format of `output`.
 - **Ruby: `rescue Chordsketch::ChordSketchError` now catches the errors of the
   gem.** The generated error classes did not belong to it, so that clause
   caught none of them.

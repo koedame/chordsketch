@@ -7,7 +7,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CAPO_MAX, CAPO_MIN, readCapo, setCapoInSource } from './capo-edit.ts';
+import {
+  CAPO_MAX,
+  CAPO_MIN,
+  changedLines,
+  readCapo,
+  setCapoInSource,
+} from './capo-edit.ts';
 
 test('CAPO_MIN / CAPO_MAX match the playground toolbar range', () => {
   assert.equal(CAPO_MIN, 0);
@@ -60,5 +66,42 @@ test('round-trip: setCapoInSource then readCapo returns the input', () => {
   const source = '{title: Demo}\n{key: D}\n[C]Hello';
   for (const value of [0, 1, 5, 7, 12]) {
     assert.equal(readCapo(setCapoInSource(source, value)), value);
+  }
+});
+
+test('setCapoInSource rewrites every spelling instead of adding a second line', () => {
+  for (const line of ['{CAPO: 2}', '{capo 2}', '{meta: capo 2}', '{meta capo 2}']) {
+    assert.equal(readCapo(`${line}\n[C]Hi`), 2, line);
+    assert.equal(setCapoInSource(`${line}\n[C]Hi`, 3), '{capo: 3}\n[C]Hi', line);
+  }
+});
+
+test('setCapoInSource keeps blank lines and indentation below the directive', () => {
+  assert.equal(setCapoInSource('{capo: 2}\n\n\n  [D]Hi', 3), '{capo: 3}\n\n\n  [D]Hi');
+});
+
+test('the last {capo} takes effect, and 0 removes all of that song', () => {
+  assert.equal(readCapo('{capo: 2}\n{capo: 7}'), 7);
+  assert.equal(setCapoInSource('{capo: 1}\n{capo: 2}\n[C]x', 0), '[C]x');
+  assert.equal(setCapoInSource('{capo: 1}\n{ns}\n{capo: 2}', 0), '{capo: 1}\n{ns}');
+});
+
+test('setCapoInSource leaves commented and verbatim {capo} text alone', () => {
+  const source = '# {capo: 2}\n{sot}\n{capo: 3}\n{eot}';
+  assert.equal(readCapo(source), 0);
+  assert.equal(setCapoInSource(source, 5), `{capo: 5}\n${source}`);
+});
+
+test('changedLines covers only the lines that differ', () => {
+  const cases: [string, number, string][] = [
+    ['{title: a}\r\n{capo: 2}\r\n{key: G}\r\n', 3, '{capo: 3}\r\n'],
+    ['{title: a}\n{capo: 2}\n{key: G}\n', 0, ''],
+    ['{title: a}\n[C]x', 3, '{capo: 3}\n'],
+  ];
+  for (const [before, capo, text] of cases) {
+    const after = setCapoInSource(before, capo);
+    const change = changedLines(before, after);
+    assert.equal(change.text, text);
+    assert.equal(before.slice(0, change.start) + change.text + before.slice(change.end), after);
   }
 });

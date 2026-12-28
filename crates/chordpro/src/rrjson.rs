@@ -868,8 +868,8 @@ impl<'a> Parser<'a> {
 
     /// Insert a value at a potentially dot-separated key path.
     ///
-    /// For example, `pdf.chorus.indent` with value `20` becomes:
-    /// `{"pdf": {"chorus": {"indent": 20}}}`
+    /// For example, `pdf.margins.top` with value `36` becomes:
+    /// `{"pdf": {"margins": {"top": 36}}}`
     fn insert_dotted_key(&self, entries: &mut Vec<(String, Value)>, key: &str, value: Value) {
         if let Some(dot_pos) = key.find('.') {
             let first = &key[..dot_pos];

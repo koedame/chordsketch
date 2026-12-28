@@ -307,7 +307,7 @@ describe('Form', () => {
 
 describe('package', () => {
   test('exports a semver-shaped version string', () => {
-    expect(typeof version).toBe('string');
-    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(typeof version()).toBe('string');
+    expect(version()).toMatch(/^\d+\.\d+\.\d+/);
   });
 });

@@ -109,7 +109,6 @@ commits are authored as the maintainer.
 ## Code Style
 
 - Follow standard Rust conventions (`rustfmt` defaults, Clippy lints).
-- All public items must have doc comments.
 - Prefer `Result` over panicking.
 - Tests go in `#[cfg(test)] mod tests` or in a `tests/` directory for
   integration tests.

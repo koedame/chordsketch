@@ -18,8 +18,8 @@ use chordsketch_chordpro::parse_multi_lenient;
 use tokio::sync::Mutex;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
-    CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    CompletionItem, CompletionOptions, CompletionParams, CompletionResponse, CompletionTextEdit,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DocumentFormattingParams, Hover, HoverContents, HoverParams, HoverProviderCapability,
     InitializeParams, InitializeResult, InitializedParams, MarkupContent, MarkupKind, OneOf,
     Position, Range, ServerCapabilities, TextDocumentSyncKind, TextEdit, Url,
@@ -243,20 +243,7 @@ impl LanguageServer for Backend {
             document_line(text, pos.line)
         };
 
-        // `pos.character` is in the negotiated encoding's units; convert it
-        // to a 0-based character index for `detect_context`.
-        let col = lsp_char_to_char_idx(&line_owned, pos.character, encoding);
-
-        let items = match detect_context(&line_owned, col) {
-            CompletionContext::DirectiveName { prefix } => directive_items(&prefix),
-            CompletionContext::MetadataKey { prefix } => meta_key_items(&prefix),
-            CompletionContext::DirectiveValue { directive, prefix } => {
-                directive_value_items(&directive, &prefix)
-            }
-            CompletionContext::ChordName { prefix } => chord_items(&prefix),
-            CompletionContext::None => return Ok(None),
-        };
-
+        let items = completion_items(&line_owned, *pos, encoding);
         if items.is_empty() {
             Ok(None)
         } else {
@@ -353,6 +340,40 @@ impl LanguageServer for Backend {
         };
         Ok(Some(vec![edit]))
     }
+}
+
+/// Completion items for the cursor at `pos` on `line`.
+///
+/// Every item replaces what has been typed of it. Without an explicit
+/// range the client picks one from its own idea of a word, which can stop
+/// at `_` and leave `{start_of_` in front of the inserted name.
+fn completion_items(line: &str, pos: Position, encoding: PositionEncoding) -> Vec<CompletionItem> {
+    // `pos.character` is in the negotiated encoding's units; convert it
+    // to a 0-based character index for `detect_context`.
+    let col = lsp_char_to_char_idx(line, pos.character, encoding);
+
+    let (mut items, typed) = match detect_context(line, col) {
+        CompletionContext::DirectiveName { prefix } => (directive_items(&prefix), prefix),
+        CompletionContext::MetadataKey { prefix } => (meta_key_items(&prefix), prefix),
+        CompletionContext::DirectiveValue { directive, prefix } => {
+            (directive_value_items(&directive, &prefix), prefix)
+        }
+        CompletionContext::ChordName { prefix } => (chord_items(&prefix), prefix),
+        CompletionContext::None => return Vec::new(),
+    };
+
+    let start = col.saturating_sub(typed.chars().count());
+    let range = Range::new(
+        Position::new(pos.line, char_idx_to_lsp_char(line, start, encoding)),
+        Position::new(pos.line, char_idx_to_lsp_char(line, col, encoding)),
+    );
+    for item in &mut items {
+        item.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+            range,
+            item.label.clone(),
+        )));
+    }
+    items
 }
 
 /// Compute the end [`Position`] of `text` in the negotiated `encoding`.
@@ -487,6 +508,37 @@ mod tests {
             "expected errors from both song segments, got {}: {diags:?}",
             diags.len()
         );
+    }
+
+    // --- completion_items ---
+
+    /// The line as it reads once `item` is accepted at `pos` (ASCII lines).
+    fn accept(line: &str, item: &CompletionItem) -> String {
+        let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!("{} has no text edit", item.label);
+        };
+        let start = edit.range.start.character as usize;
+        let end = edit.range.end.character as usize;
+        format!("{}{}{}", &line[..start], edit.new_text, &line[end..])
+    }
+
+    #[test]
+    fn completion_replaces_what_was_typed() {
+        for (line, label, expected) in [
+            ("{start_of_", "start_of_chorus", "{start_of_chorus"),
+            ("{ Start_Of_ch", "start_of_chorus", "{ start_of_chorus"),
+            ("{meta: sort", "sorttitle", "{meta: sorttitle"),
+            ("{diagrams: of", "off", "{diagrams: off"),
+            ("[G]la [C#", "C#m", "[G]la [C#m"),
+        ] {
+            let pos = Position::new(0, line.len() as u32);
+            let items = completion_items(line, pos, PositionEncoding::Utf16);
+            let item = items
+                .iter()
+                .find(|item| item.label == label)
+                .unwrap_or_else(|| panic!("{label} is not offered for {line}"));
+            assert_eq!(accept(line, item), expected);
+        }
     }
 
     // --- document_end_position ---

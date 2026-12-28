@@ -124,7 +124,9 @@ Settings live under **ChordSketch** in Settings UI (or edit
 - **Live HTML preview** that re-renders on each edit.
 - **Transpose** commands that shift every chord by ±1 semitone.
 - **Export** the current song as HTML, plain text, or PDF via
-  `chordsketch.convertTo`.
+  `chordsketch.convertTo`. While the song's preview is open, the export is
+  in the key the preview is transposed to; otherwise it is in the written
+  key.
 - **LSP-backed diagnostics, completions, hover, and formatting** when
   `chordsketch.lsp.enabled` is on (default).
 

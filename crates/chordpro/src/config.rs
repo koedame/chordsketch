@@ -233,7 +233,7 @@ impl Config {
         self.root.get(key)
     }
 
-    /// Look up a dot-separated key path (e.g., `"pdf.chorus.indent"`).
+    /// Look up a dot-separated key path (e.g., `"pdf.margins.top"`).
     ///
     /// Returns `Value::Null` if any segment is missing.
     #[must_use]
@@ -372,8 +372,8 @@ impl Config {
 
     /// Apply a single `key=value` define override, consuming `self`.
     ///
-    /// The key may be dot-separated (e.g., `pdf.chorus.indent=20`).
-    /// The value is parsed as RRJSON (so `20` becomes a number, `"hello"`
+    /// The key may be dot-separated (e.g., `pdf.margins.top=36`).
+    /// The value is parsed as RRJSON (so `36` becomes a number, `"hello"`
     /// becomes a string, etc.). If the value cannot be parsed, it is
     /// treated as a plain string.
     ///

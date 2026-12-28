@@ -51,7 +51,7 @@ describe('<IrealProEditor>', () => {
   test('mounts both editor and preview by default', async () => {
     const stub = makeStub();
     const { container } = render(
-      <IrealProEditor defaultValue="irealb://demo" loader={makeLoader(stub)} />,
+      <IrealProEditor defaultSource="irealb://demo" wasmLoader={makeLoader(stub)} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     expect(container.querySelector('.chordsketch-ireal-pro-editor__editor')).toBeTruthy();
@@ -59,10 +59,10 @@ describe('<IrealProEditor>', () => {
     await waitFor(() => expect(screen.getByTestId('ireal-svg')).toBeTruthy());
   });
 
-  test('hidePreview removes the preview pane', async () => {
+  test('showPreview={false} removes the preview pane', async () => {
     const stub = makeStub();
     const { container } = render(
-      <IrealProEditor defaultValue="irealb://demo" loader={makeLoader(stub)} hidePreview />,
+      <IrealProEditor defaultSource="irealb://demo" wasmLoader={makeLoader(stub)} showPreview={false} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     expect(container.querySelector('.chordsketch-ireal-pro-editor__preview')).toBeNull();
@@ -73,7 +73,7 @@ describe('<IrealProEditor>', () => {
   test('uncontrolled mode: editor edits update internal state', async () => {
     const stub = makeStub();
     render(
-      <IrealProEditor defaultValue="irealb://demo" loader={makeLoader(stub)} />,
+      <IrealProEditor defaultSource="irealb://demo" wasmLoader={makeLoader(stub)} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const titleInput = screen.getByLabelText('Title') as HTMLInputElement;
@@ -93,8 +93,8 @@ describe('<IrealProEditor>', () => {
     render(
       <IrealProEditor
         source="irealb://controlled"
-        onChange={onChange}
-        loader={makeLoader(stub)}
+        onSourceChange={onChange}
+        wasmLoader={makeLoader(stub)}
       />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());

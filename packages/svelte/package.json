@@ -12,6 +12,11 @@
       "svelte": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./pdf": {
+      "types": "./dist/pdf.d.ts",
+      "svelte": "./dist/pdf.js",
+      "default": "./dist/pdf.js"
+    },
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },
