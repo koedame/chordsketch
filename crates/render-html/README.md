@@ -25,7 +25,8 @@ let html = render_song(&song);
 
 - Self-contained HTML5 output
 - Chord positioning above lyrics
-- Metadata display (title, subtitle, artist)
+- Song header: title, subtitle, artist, composer, lyricist, arranger, capo,
+  duration, album, year and copyright
 - Section styling
 - HTML escaping for user-provided text content (note: delegate
   environments such as `{start_of_svg}` embed SVG markup, which is rewritten

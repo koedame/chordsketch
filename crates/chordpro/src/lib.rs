@@ -16,6 +16,7 @@
 
 mod abc_importer;
 pub mod ast;
+pub mod binding_error;
 mod chord;
 #[path = "chord_diagram.rs"]
 mod chord_diagram_impl;
@@ -41,12 +42,14 @@ mod render_result;
 #[path = "rrjson.rs"]
 mod rrjson_impl;
 pub mod selector;
+mod song_info;
 mod song_walk;
 mod token;
 pub mod transpose;
 mod typography;
 mod voicing_synth;
 mod voicings;
+pub mod warning;
 
 /// Chord diagrams: fretted and keyboard diagram data and their SVG and
 /// ASCII renderers.
@@ -128,6 +131,9 @@ pub mod internal {
     }
     pub mod rrjson {
         pub use crate::rrjson_impl::{ParseResult, parse_rrjson, parse_rrjson_with_warnings};
+    }
+    pub mod song_info {
+        pub use crate::song_info::song_info;
     }
     pub mod song_walk {
         pub use crate::song_walk::*;

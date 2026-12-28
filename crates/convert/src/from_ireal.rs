@@ -14,7 +14,7 @@
 //! `crates/convert/known-deviations.md`. Truly lossy drops
 //! (where no equivalent ChordPro primitive exists and information
 //! cannot be recovered on the return trip) emit a
-//! [`ConversionWarning`] with [`crate::WarningKind::LossyDrop`].
+//! [`Warning`] with `WarningKind::LossyDrop`.
 //! Representational approximations (where the information is
 //! preserved as inline text or an alternative directive) are
 //! silent — callers receive a non-empty `warnings` list only when
@@ -24,12 +24,12 @@ use chordsketch_chordpro::ast::{
     Chord as ChordProChord, CommentStyle, Directive, Line, LyricsLine, LyricsSegment, Metadata,
     Song,
 };
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_ireal::{
     Accidental, Bar, BarChordKind, BarLine, Chord as IrealChord, ChordQuality, ChordRoot,
     IrealSong, KeyMode, KeySignature, MusicalSymbol, SectionLabel, StaffText, TimeSignature,
 };
 
-use crate::error::{ConversionWarning, WarningKind};
 use crate::{ConversionError, ConversionOutput};
 
 /// Converts an [`IrealSong`] to a ChordPro [`Song`].
@@ -195,7 +195,7 @@ fn push_bars(
     song: &mut Song,
     bars: &[Bar],
     last_chord_repr: &mut Option<String>,
-    warnings: &mut Vec<ConversionWarning>,
+    warnings: &mut Vec<Warning>,
 ) {
     if bars.is_empty() {
         return;
@@ -225,7 +225,7 @@ fn push_bars(
                     String::new(),
                 ));
             } else {
-                warnings.push(ConversionWarning::new(
+                warnings.push(Warning::new(
                     WarningKind::LossyDrop,
                     "iReal repeat-bar without prior chord — emitted as silent rest".to_owned(),
                 ));
@@ -293,7 +293,7 @@ fn push_bars(
             // dropped: ChordPro has no spec equivalent of staff-text
             // vertical positioning, so a `*36` raise cannot be
             // represented. Surface this as a structured
-            // [`WarningKind::StaffTextPositionDropped`] warning so
+            // [`WarningKind::LossyDrop`] warning so
             // consumers can detect the data loss without diffing the
             // output strings.
             let caption = match st {
@@ -302,7 +302,7 @@ fn push_bars(
                     vertical_position,
                 } => {
                     if let Some(pos) = vertical_position {
-                        warnings.push(ConversionWarning::new(
+                        warnings.push(Warning::new(
                             WarningKind::LossyDrop,
                             format!(
                                 "iReal staff-text caption `{text}` was raised by *{pos:02} \

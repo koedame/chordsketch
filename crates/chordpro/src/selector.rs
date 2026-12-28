@@ -311,6 +311,7 @@ mod tests {
             value: Some("Courier".to_string()),
             kind: crate::ast::DirectiveKind::TextFont,
             selector: Some("guitar".to_string()),
+            position: None,
         };
         assert!(ctx.matches_directive(&directive));
     }
@@ -323,6 +324,7 @@ mod tests {
             value: Some("Courier".to_string()),
             kind: crate::ast::DirectiveKind::TextFont,
             selector: None,
+            position: None,
         };
         assert!(ctx.matches_directive(&directive));
     }
@@ -335,6 +337,7 @@ mod tests {
             value: Some("Courier".to_string()),
             kind: crate::ast::DirectiveKind::TextFont,
             selector: Some("piano".to_string()),
+            position: None,
         };
         assert!(!ctx.matches_directive(&directive));
     }

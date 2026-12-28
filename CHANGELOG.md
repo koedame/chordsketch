@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: warnings have a kind and a position.** Every warning list that
+  held plain strings now holds records with a `kind` name, a `message` and,
+  when the warning belongs to one place in the source, a `line` and a
+  `column`. This covers `RenderResult::warnings`, the config and RRJSON
+  parsers, the converters, the `*_with_warnings` functions and the
+  conversion results of the npm, Python, Swift, Kotlin and Ruby packages,
+  and `ConversionWithWarnings`, whose entries are no longer
+  `"<kind>: <message>"` strings. `chordsketch_convert::ConversionWarning`
+  and `chordsketch_convert::WarningKind` are replaced by
+  `chordsketch_chordpro::warning::{Warning, WarningKind}`. To carry the
+  position, `ast::Directive` and `ast::LyricsSegment` have a `position`
+  field, and `DirectiveKind::Image` now holds a `Box<ImageAttributes>`. The kind names are
+  the same everywhere. `--warnings-json` adds `kind`, `line` and `column`, and
+  the warnings of the MCP server's `validate_chordpro` are objects. The
+  [v0.12 migration guide](docs/migration/v0.12.md#warnings) shows the change
+  for each surface.
 - **Breaking: configuration keys that changed nothing are removed.** The
   built-in defaults and the configuration guide listed keys that no renderer
   read: `settings.columns`, `settings.suppress_empty_chords`,
@@ -27,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `--instrument ukulele` and `-c ukulele` draw ukulele diagrams (they drew
   guitar diagrams before). `{diagrams: guitar}` and other named instruments
   are unaffected.
+- **Breaking: text and PDF output show the song information.** `{artist}`,
+  `{composer}`, `{lyricist}`, `{arranger}`, `{capo}`, `{duration}`, `{album}`,
+  `{year}` and `{copyright}` appeared only in the HTML header; text and PDF
+  output now print them under the subtitles, one line each (`[Capo: 2]` in
+  text, `Capo: 2` in PDF). The output of a song that sets any of them has new
+  lines, also through the bindings. With `{capo}`, the `Key:` line stays the
+  key of the chord shapes shown, as before. See
+  [the migration note](docs/migration/v0.12.md#song-information-in-text-and-pdf-output).
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
@@ -37,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have only one (for example `chordsketch_chordpro::parse`, not
   `chordsketch_chordpro::parser::parse`). `ToJson` and `FromJson` can no
   longer be implemented outside their crate. The `#[doc(hidden)]` `internal`
-  modules are not public API. The bindings and the CLI behave as before. The
+  modules are not public API. This change does not affect the bindings or the
+  CLI. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
 
@@ -71,6 +96,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [the migration guide](docs/migration/v0.12.md).
 - **Breaking: `ConversionError::NotImplemented` is removed.** No conversion
   ever returned it.
+- **Breaking: the WebAssembly, Node.js and UniFFI bindings report errors the
+  same way.** A rejected call carries one of four codes: `InvalidArgument`,
+  `InvalidConfig`, `UnknownInstrument`, `ConversionFailed`. See
+  [the migration note](docs/migration/v0.12.md#binding-errors).
+  - WebAssembly throws an `Error` with a `code` property instead of a string.
+  - Node.js sets `err.code` to these codes; `InvalidArg` and `GenericFailure`
+    are gone.
+  - In the Python, Ruby, Swift and Kotlin bindings an unsupported instrument is
+    `UnknownInstrument` (was `InvalidConfig`), `NoSongsFound` is removed (it was
+    never raised), `InvalidArgument` is new, and `diagram_pitches` can raise.
+- **Breaking: bindings reject values they used to ignore or round.** An unknown
+  diagram orientation, an unknown render-option key, and a `transpose` that is
+  not a whole number in `-128..=127` are errors. Node.js used to truncate `2.7`
+  to `2` and turn `NaN` into `0`, and its `renderHtmlCssWithOptions` did not
+  check `transpose`. `diagramPitches` throws for an unsupported instrument
+  instead of returning no value.
+- **Breaking: `@chordsketch/wasm` returns `null` for "no value"** from
+  `chordPitches`, `diagramPitches`, `chordStaffNotes`, `keyScalePitches` and
+  `keyTonicTriad` (was `undefined`), and its `.d.ts` types options and results
+  instead of declaring `any`.
 - **Checked against ChordPro R6.111.1.** The list of recognised directives and
   the saved reference output are now measured against ChordPro R6.111.1
   (previously R6.101.0). No directive that ChordSketch reads was added or
@@ -112,9 +157,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagrams of chords the song `{define}`s; `Am`, `C` and the other built-in
   shapes always showed five frets. A value smaller than a shape needs shows as
   many frets as the shape needs.
+- **Chords in a grid follow transposition and `{capo}`.** `--transpose`,
+  `{transpose}` and `{capo}` moved the chords over the lyrics but left the
+  chords inside `{start_of_grid}` as written, in the text, HTML and PDF
+  renderers and in `transpose()`. The chords under a `{chorus}` recall that
+  holds a grid now move too.
+- **Chord diagrams below a song match its chords.** The diagrams were drawn
+  for the chords as written, so a transposed or capo song showed diagrams for
+  chords that no longer appeared above the lyrics. A chord written `Eb` or
+  `Db` also keeps its flat in the diagram title (it was titled `D♯`, `C♯`),
+  and the chord diagram functions of the library and the bindings now name a
+  diagram as it was asked for.
+- **Grid chords are typeset with `♭` and `♯` in every output.** HTML did this
+  already; text and PDF printed `b` and `#` in grids.
+- **PDF: `♭` and `♯` no longer overlap the next character in Courier text**,
+  such as grid rows and tab lines.
+- **Annotations are no longer read as chords.** `[*Coda]` was drawn as a chord
+  named `*Coda`. The text, HTML, PDF and React outputs now print `Coda`
+  without the `*`, never transpose or re-spell it, and draw no diagram for it;
+  MusicXML export writes no harmony for it. In the AST and its JSON, an
+  annotation keeps `*Coda` in `name` and carries `Coda` in `display`, and
+  `Song::used_chord_names` leaves annotations out.
+- **A `label` attribute on a section is read as the label.**
+  `{start_of_verse: label="V 1"}` was headed `[Verse: label="V 1"]`; it is now
+  headed `[Verse: V 1]`, also in `{chorus}` recalls and MusicXML section names.
 - **PDF: enlarged text no longer overlaps.** Text made larger with a size
   directive was drawn over the line above it, and over its own chords. A
   `{chorus}` recall now also keeps the directives set inside the chorus.
+- **`config` without `transpose` no longer fails in `@chordsketch/wasm`.** A
+  property that is present but `undefined`, which is what the React, Vue and
+  Svelte components pass when only one of the two is set, was rejected as an
+  invalid type. It now selects the default.
+- **Ruby: `rescue Chordsketch::ChordSketchError` now catches the errors of the
+  gem.** The generated error classes did not belong to it, so that clause
+  caught none of them.
 - **MusicXML: minor keys no longer shift by three sharps or flats.** The
   `<fifths>` value of a minor key was read and written as the position of the
   tonic on the circle of fifths. MusicXML defines it as "the number of flats

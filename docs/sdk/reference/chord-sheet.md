@@ -66,6 +66,8 @@ JSON-shaped AST, already transposed. A `key` directive line carries
 `chorus` line carries `recall` when the replayed chorus differs from the
 definition. `transposedKey` is the song key as it sounds, or `null` when it is
 the written one.
+Each entry of `warnings` is a
+`ChordSketchWarning`: `{ kind, message, line?, column? }`.
 
 | Option | Type | Description |
 |---|---|---|

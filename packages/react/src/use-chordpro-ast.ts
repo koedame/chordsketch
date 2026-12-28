@@ -14,7 +14,7 @@ interface ChordproParser {
   default?: unknown;
   parseChordproWithWarnings: (input: string) => {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
   parseChordproWithWarningsAndOptions: (
@@ -22,9 +22,16 @@ interface ChordproParser {
     options: { transpose?: number; config?: string },
   ) => {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
+}
+
+export interface ChordSketchWarning {
+  kind: string;
+  message: string;
+  line?: number;
+  column?: number;
 }
 
 /** Options accepted by the parse call. */
@@ -87,7 +94,7 @@ export interface ChordproAstResult {
    * across re-renders that fail; consumers can render them
    * alongside `error` or in a separate `role="status"` block.
    */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
   /**
    * Re-run the parse against the most recent (`source`,
    * `transpose`, `config`) tuple. Mainly useful when {@link error}
@@ -196,7 +203,7 @@ export function useChordproAst(
   // the cache with an AST that was never committed.
   const lastGoodRef = useRef<{
     ast: ChordproSong;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey: string | null;
   } | null>(null);
 
@@ -204,7 +211,7 @@ export function useChordproAst(
     if (skip || parser === null) {
       return {
         ast: null as ChordproSong | null,
-        warnings: [] as string[],
+        warnings: [] as ChordSketchWarning[],
         transposedKey: null as string | null,
         parseError: null as Error | null,
       };

@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -46,6 +52,12 @@ Song {
                     "intro",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -72,6 +84,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -94,6 +112,12 @@ Song {
                         source_column: Some(
                             10,
                         ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 11,
+                            },
+                        ),
                     },
                 ],
             },
@@ -106,6 +130,12 @@ Song {
                     "intro",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -117,6 +147,12 @@ Song {
                     "solo",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -143,6 +179,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 8,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -155,6 +197,12 @@ Song {
                     "solo",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -168,6 +216,12 @@ Song {
                     "outro",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 11,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -178,6 +232,7 @@ Song {
                         text: "Goodbye",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -190,6 +245,12 @@ Song {
                     "outro",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 13,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

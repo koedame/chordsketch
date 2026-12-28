@@ -142,7 +142,11 @@ fn build_measures(song: &Song) -> Vec<Measure> {
                 }
 
                 for seg in &ll.segments {
-                    let chord = seg.chord.as_ref().map(|c| c.display_name().to_string());
+                    let chord = seg
+                        .chord
+                        .as_ref()
+                        .filter(|c| !c.is_annotation())
+                        .map(|c| c.display_name().to_string());
                     let text = seg.text.clone();
                     current.notes.push((chord, text));
                 }
@@ -150,13 +154,13 @@ fn build_measures(song: &Song) -> Vec<Measure> {
 
             Line::Directive(dir) => match dir.kind {
                 DirectiveKind::StartOfChorus => {
-                    section_name = Some(dir.value.clone().unwrap_or_else(|| "Chorus".to_string()));
+                    section_name = Some(dir.label_value().unwrap_or_else(|| "Chorus".to_string()));
                 }
                 DirectiveKind::StartOfVerse => {
-                    section_name = Some(dir.value.clone().unwrap_or_else(|| "Verse".to_string()));
+                    section_name = Some(dir.label_value().unwrap_or_else(|| "Verse".to_string()));
                 }
                 DirectiveKind::StartOfBridge => {
-                    section_name = Some(dir.value.clone().unwrap_or_else(|| "Bridge".to_string()));
+                    section_name = Some(dir.label_value().unwrap_or_else(|| "Bridge".to_string()));
                 }
                 DirectiveKind::EndOfChorus
                 | DirectiveKind::EndOfVerse
@@ -614,6 +618,22 @@ mod tests {
         let xml = to_musicxml(&simple_song());
         assert!(xml.contains("<root-step>C</root-step>"));
         assert!(xml.contains("<root-step>G</root-step>"));
+    }
+
+    #[test]
+    fn export_writes_no_harmony_for_an_annotation() {
+        let song = chordsketch_chordpro::parse("[C]one [*Coda]two").unwrap();
+        let xml = to_musicxml(&song);
+        assert_eq!(xml.matches("<harmony").count(), 1);
+    }
+
+    #[test]
+    fn export_names_a_section_after_its_label_attribute() {
+        let song =
+            chordsketch_chordpro::parse("{start_of_verse: label=\"V 1\"}\none\n{end_of_verse}")
+                .unwrap();
+        let xml = to_musicxml(&song);
+        assert!(!xml.contains("label="), "{xml}");
     }
 
     #[test]
