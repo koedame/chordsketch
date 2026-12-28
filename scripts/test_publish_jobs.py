@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for the publish jobs of `python.yml` and `ruby.yml`.
+"""Tests for the jobs that publish from this repository's workflows.
 
-The job that holds the OIDC token installs and checks nothing: it uploads
-the files an earlier job recorded, after the checks ran in jobs without the
-token. These tests pin that split, and run the recording and verifying steps
-as the workflows write them.
+A job that can publish (an environment with its secrets, the OIDC token, or a
+write token) installs, builds and checks nothing: it sends the files an earlier
+job recorded, after they were built and checked in jobs without those rights.
+These tests pin that split, and run the recording and verifying steps as the
+workflows write them.
 
 Stdlib `unittest` only. Nothing here touches the network.
 """
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -27,7 +29,49 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 extract_step_run = importlib.import_module("_action_yml").extract_step_run
 
 WORKFLOWS = SCRIPTS_DIR.parent / ".github" / "workflows"
-INSTALLS_BUILDS_OR_CHECKS = ("pip install", "gem install", "check-publishable.py", "gem build", "gem-build", "cargo ", "stage-native-libs")
+VSCE_SETUP = SCRIPTS_DIR.parent / ".github" / "actions" / "vscode-extension-publish-setup" / "action.yml"
+INSTALLS_BUILDS_OR_CHECKS = (
+    "pip install",
+    "gem install",
+    "npm ci",
+    "npm install",
+    "check-publishable.py",
+    "gem build",
+    "gem-build",
+    "cargo ",
+    "stage-native-libs",
+    "stage-release-tarballs.sh",
+    "gradle-retry.py",
+    "gradlew",
+    "snapcraft --destructive-mode",
+    "makepkg",
+    "prepare.py",
+    "third-party-licenses.py",
+)
+# `GITHUB_TOKEN` carries only what `permissions` grants; every other secret is a credential.
+RIGHTS_TO_PUBLISH = (r"id-token", r"environment:", r": write\b", r"secrets\.(?!GITHUB_TOKEN\b)")
+
+
+class Split(NamedTuple):
+    workflow: str
+    publish: str
+    # What lets `publish` publish.
+    holds: str
+    # The jobs that make and check what `publish` sends.
+    builders: tuple[str, ...]
+
+
+SPLITS = (
+    Split("python.yml", "publish", "id-token: write", ("record-dists", "check-dists")),
+    Split("ruby.yml", "publish", "id-token: write", ("build-gem", "check-gem")),
+    Split("napi.yml", "upload-release-tarballs", "id-token: write", ("stage-release-tarballs", "check-release-tarballs")),
+    Split("kotlin.yml", "publish", "name: maven-central", ("package",)),
+    Split("post-release.yml", "update-snap", "environment: snap-store", ("build-snap",)),
+    Split("post-release.yml", "update-aur", "environment: aur", ("generate-aur",)),
+    Split("desktop-release.yml", "update-flathub", "environment: flathub", ("flathub-files",)),
+    Split("dependabot-licenses.yml", "push", "contents: write", ("regenerate",)),
+    Split("coverage.yml", "upload", "id-token: write", ("measure",)),
+)
 
 
 def job_block(workflow: str, job: str) -> str:
@@ -38,25 +82,42 @@ def job_block(workflow: str, job: str) -> str:
 
 
 class SplitTest(unittest.TestCase):
-    def test_the_jobs_that_hold_the_id_token_install_and_check_nothing(self) -> None:
-        for workflow in ("python.yml", "ruby.yml"):
-            with self.subTest(workflow=workflow):
-                block = job_block(workflow, "publish")
-                self.assertIn("id-token: write", block)
+    def test_when_a_job_can_publish_it_installs_builds_and_checks_nothing(self) -> None:
+        for split in SPLITS:
+            with self.subTest(workflow=split.workflow, job=split.publish):
+                block = job_block(split.workflow, split.publish)
+                self.assertIn(split.holds, block)
                 for command in INSTALLS_BUILDS_OR_CHECKS:
                     self.assertNotIn(command, block)
 
-    def test_the_jobs_that_build_and_check_have_no_id_token_and_no_environment(self) -> None:
-        for workflow, job in (("python.yml", "record-dists"), ("python.yml", "check-dists"), ("ruby.yml", "build-gem"), ("ruby.yml", "check-gem")):
-            with self.subTest(workflow=workflow, job=job):
-                block = job_block(workflow, job)
-                self.assertNotIn("id-token", block)
-                self.assertNotIn("environment:", block)
+    def test_when_a_job_builds_or_checks_it_has_no_right_to_publish(self) -> None:
+        for split in SPLITS:
+            for job in split.builders:
+                with self.subTest(workflow=split.workflow, job=job):
+                    block = job_block(split.workflow, job)
+                    for right in RIGHTS_TO_PUBLISH:
+                        self.assertNotRegex(block, right)
 
-    def test_the_publish_jobs_wait_for_the_checks(self) -> None:
-        python = job_block("python.yml", "publish")
-        self.assertRegex(python, r"(?s)needs:\s*\[[^\]]*\brecord-dists\b[^\]]*\bcheck-dists\b")
-        self.assertIn("needs: [build-gem, check-gem]", job_block("ruby.yml", "publish"))
+    def test_when_a_job_names_no_permissions_it_gets_no_write_access(self) -> None:
+        for workflow in sorted({split.workflow for split in SPLITS}):
+            with self.subTest(workflow=workflow):
+                default = re.search(r"^permissions:\n((?:  .*\n)+)", (WORKFLOWS / workflow).read_text(), re.MULTILINE)
+                assert default is not None, f"{workflow} leaves its default permissions to the repository"
+                self.assertNotRegex(default.group(1), r": write\b")
+
+    def test_when_a_job_can_publish_it_waits_for_the_jobs_that_build_and_check(self) -> None:
+        for split in SPLITS:
+            block = job_block(split.workflow, split.publish)
+            needs = re.search(r"needs:\s*\[([^\]]*)\]", block)
+            assert needs is not None, f"{split.workflow} {split.publish} lists no needs"
+            for job in split.builders:
+                with self.subTest(workflow=split.workflow, job=split.publish, needs=job):
+                    self.assertIn(job, [name.strip() for name in needs.group(1).split(",")])
+
+    def test_when_the_vsix_publish_clis_are_installed_no_install_script_or_build_runs(self) -> None:
+        script = extract_step_run(VSCE_SETUP.read_text(), "Install vsce and ovsx (no install scripts)")
+        self.assertIn("npm ci --ignore-scripts", script)
+        self.assertNotIn("npm run", script)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("sha256sum"), "the steps use bash and sha256sum")
@@ -84,17 +145,19 @@ class RecordedFilesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch)
             for name in files:
+                (out / name).parent.mkdir(parents=True, exist_ok=True)
                 (out / name).write_text(f"built {name}")
             digests = self.recorded(record, output, out)
             for workflow, job, step in verify:
                 with self.subTest(job=job, case="unchanged"):
                     done = self.step(workflow, job, step, out, **{variable: digests})
                     self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            changed, extra, first = out / files[-1], out / f"extra-{files[0]}", out / files[0]
+            changed, first = out / files[-1], out / files[0]
+            extra = first.parent / f"extra-{first.name}"
             for case, alter, undo in (
-                ("changed", lambda: changed.write_text("other"), lambda: changed.write_text(f"built {changed.name}")),
+                ("changed", lambda: changed.write_text("other"), lambda: changed.write_text(f"built {files[-1]}")),
                 ("added", lambda: extra.write_text("other"), extra.unlink),
-                ("removed", first.unlink, lambda: first.write_text(f"built {first.name}")),
+                ("removed", first.unlink, lambda: first.write_text(f"built {files[0]}")),
             ):
                 alter()
                 for workflow, job, step in verify:
@@ -119,6 +182,72 @@ class RecordedFilesTest(unittest.TestCase):
             [("ruby.yml", job, "Require the recorded gem") for job in ("check-gem", "publish")],
             "DIGEST",
         )
+
+    def test_napi_uploads_only_the_recorded_tarballs(self) -> None:
+        self.assert_only_the_recorded_files_pass(
+            ["chordsketch-node-1.0.0.tgz", "chordsketch-node-linux-x64-gnu-1.0.0.tgz"],
+            ("napi.yml", "stage-release-tarballs", "Record the digests"),
+            "digests",
+            [("napi.yml", job, "Require the recorded tarballs") for job in ("check-release-tarballs", "upload-release-tarballs")],
+            "DIGESTS",
+        )
+
+    def test_kotlin_uploads_only_the_checked_publication(self) -> None:
+        self.assert_only_the_recorded_files_pass(
+            [f"chordsketch-1.0.0{suffix}" for suffix in ("-javadoc.jar", "-sources.jar", ".jar", ".module", ".pom")],
+            ("kotlin.yml", "package", "Record the digests"),
+            "digests",
+            [("kotlin.yml", "publish", "Require the checked publication")],
+            "DIGESTS",
+        )
+
+    def test_snap_store_receives_only_the_built_snap(self) -> None:
+        self.assert_only_the_recorded_files_pass(
+            ["chordsketch_1.0.0_amd64.snap"],
+            ("post-release.yml", "build-snap", "Record the digests"),
+            "digests",
+            [("post-release.yml", "update-snap", "Require the built snap")],
+            "DIGESTS",
+        )
+
+    def test_aur_receives_only_the_generated_files(self) -> None:
+        self.assert_only_the_recorded_files_pass(
+            [f"{package}/{name}" for package in ("chordsketch", "chordsketch-bin") for name in (".SRCINFO", "PKGBUILD")],
+            ("post-release.yml", "generate-aur", "Record the digests"),
+            "digests",
+            [("post-release.yml", "update-aur", "Require the generated files")],
+            "DIGESTS",
+        )
+
+    def test_flathub_receives_only_the_generated_files(self) -> None:
+        self.assert_only_the_recorded_files_pass(
+            ["cargo-sources.json", "io.github.koedame.chordsketch.yml", "node-sources.json"],
+            ("desktop-release.yml", "flathub-files", "Record the digests"),
+            "digests",
+            [("desktop-release.yml", "update-flathub", "Require the generated files")],
+            "DIGESTS",
+        )
+
+    def test_dependabot_commits_only_the_generated_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            generated, checkout = root / "notice", root / "checkout"
+            for directory in (generated, checkout):
+                directory.mkdir()
+            notice = generated / "THIRD_PARTY_LICENSES.md"
+            notice.write_text("generated")
+            digest = self.recorded(("dependabot-licenses.yml", "regenerate", "Record the digest"), "digest", generated)
+            verify = ("dependabot-licenses.yml", "push", "Require the generated notice", checkout)
+
+            done = self.step(*verify, DIGEST=digest, RUNNER_TEMP=scratch)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual((checkout / notice.name).read_text(), "generated")
+
+            notice.write_text("other")
+            (checkout / notice.name).write_text("as committed")
+            done = self.step(*verify, DIGEST=digest, RUNNER_TEMP=scratch)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual((checkout / notice.name).read_text(), "as committed")
 
 
 if __name__ == "__main__":

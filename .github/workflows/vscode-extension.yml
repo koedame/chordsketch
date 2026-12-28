@@ -186,7 +186,7 @@ jobs:
     # `workflow_dispatch` path, where the matrix can be re-run piecemeal.
     #
     # `inputs.tag` is the publish-mode discriminator; see the sister comment
-    # on napi.yml's `upload-release-tarballs` for why the event name cannot
+    # on napi.yml's `stage-release-tarballs` for why the event name cannot
     # be used under `workflow_call`.
     if: inputs.tag != ''
     needs: [targets]
