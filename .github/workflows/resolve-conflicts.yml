@@ -5,8 +5,8 @@ name: Resolve Conflicts
 # Claude rebases the branch and resolves the conflicts in a job whose token
 # cannot write repository contents, so nothing it does there reaches the pull
 # request. The rebased commit leaves that job as a git bundle. A second job,
-# which holds no secrets, compiles it. Only when it compiles does the third
-# job move the pull request branch to it.
+# which holds no secrets, checks its formatting and compiles it. Only when
+# both pass does the third job move the pull request branch to it.
 
 on:
   issue_comment:
@@ -137,6 +137,10 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+          components: rustfmt
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
 
       # The desktop crates need system libraries, and a resolution that
       # touches them is refused above.
@@ -198,12 +202,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$PUSHED" = success ]; then
-            body="Conflict resolution: \`cargo check\` passed on the rebased commit $SHA, and this branch now points to it."
+            body="Conflict resolution: \`cargo fmt --check\` and \`cargo check\` passed on the rebased commit $SHA, and this branch now points to it."
           else
             if [ "$VERIFY" = success ]; then
               reason="the push was rejected (the branch may have moved during the run)"
             elif [ "$VERIFY" = failure ]; then
-              reason="the rebased commit failed the compile check, or changes files that the check does not cover"
+              reason="the rebased commit failed the formatting or compile check, or changes files that the checks do not cover"
             elif [ "$STATE" = unchanged ] || [ "$STATE" = unfinished ]; then
               reason="the rebase was left $STATE"
             else

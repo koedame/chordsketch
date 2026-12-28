@@ -147,6 +147,11 @@ class WorkflowOrderTest(unittest.TestCase):
         self.assertNotIn("secrets.", verify)
         self.assertNotIn(": write", verify)
 
+    def test_resolution_is_misformatted_then_the_job_that_gates_the_push_fails(self) -> None:
+        verify = job("resolve-conflicts.yml", "verify")
+        self.assertIn("components: rustfmt", verify)
+        self.assertIn("run: cargo fmt --all --check", verify)
+
     def test_compile_check_did_not_pass_then_nothing_is_pushed(self) -> None:
         publish = job("resolve-conflicts.yml", "publish")
         push = publish[publish.index("- name: Push the compiled commit") : publish.index("- name: Report")]

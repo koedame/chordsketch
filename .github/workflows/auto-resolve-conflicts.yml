@@ -90,7 +90,7 @@ jobs:
                   '',
                   '@claude This PR has merge conflicts that automatic rebase could not resolve.',
                   '',
-                  'Rebase the branch onto main and resolve the conflicts. **Do not push.** This run cannot push and cannot build. When it ends, the workflow compiles the rebased commit and moves the PR branch to it only if it compiles.',
+                  'Rebase the branch onto main and resolve the conflicts. **Do not push.** This run cannot push and cannot build. When it ends, the workflow checks the formatting of the rebased commit and compiles it, and moves the PR branch to it only if both pass.',
                   '',
                   '1. If `git rev-parse --is-shallow-repository` prints `true`, run `git fetch --unshallow origin`',
                   '2. Run `git fetch origin main` to get the latest main',
@@ -102,6 +102,7 @@ jobs:
                   '- Keep changes from **both** sides where they are independent additions (e.g., different tests added near the same location)',
                   '- For conflicting modifications to the same lines, prefer the PR branch\'s version unless it contradicts the main branch\'s intent',
                   '- Nothing is compiled during this run, so re-read every file you resolved: statement order, imports and names that main changed',
+                  '- `cargo fmt --all --check` has to pass, and this run cannot format for you: keep `use` lists in rustfmt\'s order and wrap long lines as rustfmt would',
                   '- Only Rust sources and manifests (under `crates/` and `tests/property/`, plus the root `Cargo.toml` and `Cargo.lock`) and Markdown can be verified. If a conflict is in any other file, run `git rebase --abort` and say which file it is',
                 ].join('\n'),
               });
