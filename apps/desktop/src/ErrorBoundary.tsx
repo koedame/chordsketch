@@ -72,10 +72,12 @@ export class ErrorBoundary extends Component<
     // `window.open` does nothing in the Tauri WebView, so the page is
     // opened in the system browser. `REPORT_URL` must be listed in the
     // `opener:allow-open-url` scope of `capabilities/default.json`.
-    openUrl(REPORT_URL).catch((error: unknown) => {
-      // eslint-disable-next-line no-console
-      console.error('Could not open the issue page:', error);
-    });
+    openUrl(REPORT_URL).catch(() =>
+      message(`Open ${REPORT_URL} in your browser to report this error.`, {
+        title: 'Could not open the browser',
+        kind: 'error',
+      }),
+    );
   };
 
   render(): ReactNode {
