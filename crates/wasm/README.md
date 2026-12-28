@@ -112,14 +112,14 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
 | Function | Description | Return type |
 |---|---|---|
-| `renderTextWithWarnings(input)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: string[] }` |
-| `renderHtmlWithWarnings(input)` | HTML render with captured warnings | `{ output: string, warnings: string[] }` |
-| `renderPdfWithWarnings(input)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: string[] }` |
-| `renderHtmlBodyWithWarnings(input)` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) | `{ output: string, warnings: string[] }` |
-| `renderTextWithWarningsAndOptions(input, opts)` | `renderTextWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
-| `renderHtmlWithWarningsAndOptions(input, opts)` | `renderHtmlWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
-| `renderPdfWithWarningsAndOptions(input, opts)` | `renderPdfWithWarnings` + `{ transpose?, config? }` options | `{ output: Uint8Array, warnings: string[] }` |
-| `renderHtmlBodyWithWarningsAndOptions(input, opts)` | `renderHtmlBodyWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
+| `renderTextWithWarnings(input)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderHtmlWithWarnings(input)` | HTML render with captured warnings | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderPdfWithWarnings(input)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
+| `renderHtmlBodyWithWarnings(input)` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderTextWithWarningsAndOptions(input, opts)` | `renderTextWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderHtmlWithWarningsAndOptions(input, opts)` | `renderHtmlWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderPdfWithWarningsAndOptions(input, opts)` | `renderPdfWithWarnings` + `{ transpose?, config? }` options | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
+| `renderHtmlBodyWithWarningsAndOptions(input, opts)` | `renderHtmlBodyWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
 
 ### Validation
 
@@ -144,8 +144,8 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
 | Function | Description | Return type |
 |---|---|---|
-| `convertChordproToIrealb(input)` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) | `{ output: string, warnings: string[] }` |
-| `convertIrealbToChordproText(input)` | Convert an `irealb://` URL to rendered ChordPro text | `{ output: string, warnings: string[] }` |
+| `convertChordproToIrealb(input)` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `convertIrealbToChordproText(input)` | Convert an `irealb://` URL to rendered ChordPro text | `{ output: string, warnings: ChordSketchWarning[] }` |
 | `renderIrealSvg(input)` | Render an `irealb://` URL as an iReal Pro-style SVG chart | `string` (SVG document) |
 | `renderIrealPng(input)` | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) | `Uint8Array` (PNG bytes) |
 | `renderIrealPdf(input)` | Render an `irealb://` URL as a single-page A4 PDF | `Uint8Array` (PDF bytes) |
@@ -154,8 +154,9 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
 `convertChordproToIrealb` is lossy: lyrics, fonts / colours, and capo
 are dropped because iReal has no surface for them. Each drop appears in
-`warnings` as a `"<kind>: <message>"` string (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`).
+`warnings` as a `ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 `convertIrealbToChordproText` returns the `chordsketch-render-text`
 rendering of the converted song, not raw ChordPro source — there is no
@@ -167,8 +168,9 @@ source emitter yet.
 |---|---|---|
 | `version()` | Library version string | `string` |
 
-Each element of `warnings` is a plain UTF-8 string containing a
-human-readable diagnostic (e.g., `"{capo: 999} out of range 0..=11 — ignored"`).
+Each element of `warnings` is a `ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 Use the `*WithWarnings` variants when embedding the WASM package in a
 UI that needs to show warnings inline or aggregate them across renders;
 the plain `render_*` functions forward warnings to `console.warn`

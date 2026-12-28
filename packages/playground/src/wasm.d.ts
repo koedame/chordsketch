@@ -43,6 +43,13 @@ declare module '@chordsketch/wasm' {
     message: string;
   }
   export function validate(input: string): ValidationError[];
+
+  export interface ChordSketchWarning {
+    kind: string;
+    message: string;
+    line?: number;
+    column?: number;
+  }
   export function version(): string;
   // iReal Pro bindings (#2055 / #2058 / #2335). Camel-cased on the
   // JS side via `#[wasm_bindgen(js_name = ...)]`; the snake_case
@@ -75,7 +82,7 @@ declare module '@chordsketch/wasm' {
   // `crates/wasm/src/lib.rs`.
   export function parseChordproWithWarnings(input: string): {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
   export function parseChordproWithWarningsAndOptions(
@@ -83,7 +90,7 @@ declare module '@chordsketch/wasm' {
     options: { transpose?: number; config?: string },
   ): {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
   export default function init(): Promise<void>;

@@ -110,7 +110,8 @@ Discarding stdout leaves only the diagnostics, in two layers:
 - **Syntax errors** go to stderr as `error: <file>: parse error at line L column C: <what>`
   and the command **exits 65**. Nothing is rendered.
 - **Semantic warnings** go to stderr as one JSON object per line,
-  `{"source":"render","message":"..."}`, and the command **exits 0**. These are
+  `{"source":"render","message":"...","kind":"..."}` (plus `line` and `column`
+  when the warning belongs to one place), and the command **exits 0**. These are
   advisory — ambiguous chord spellings, a saturated transpose — and the file
   still renders.
 
@@ -119,7 +120,7 @@ problems"; read the stderr lines.
 
 ```
 $ chordsketch --warnings-json song.cho > /dev/null
-{"source":"render","message":"{transpose} value \"up2\" cannot be parsed as i8, ignored (using 0)"}
+{"source":"render","message":"{transpose} value \"up2\" cannot be parsed as i8, ignored (using 0)","kind":"invalid-transpose","line":2,"column":1}
 ```
 
 Without `--warnings-json` the same warnings print as `warning: ...` lines, which

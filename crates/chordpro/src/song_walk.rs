@@ -20,9 +20,11 @@ use crate::ast::{CapoValidation, CommentStyle, Directive, DirectiveKind, Line, L
 use crate::config::Config;
 use crate::notation::NotationKind;
 use crate::render_result::push_warning;
+use crate::token::Position;
 use crate::transpose::{
     combine_transpose, effective_transpose, transpose_chord_with_style, transposed_key_prefers_flat,
 };
+use crate::warning::{Warning, WarningKind};
 
 /// Maximum number of `{chorus}` recall directives rendered per song.
 ///
@@ -31,7 +33,7 @@ use crate::transpose::{
 pub const MAX_CHORUS_RECALLS: usize = 1000;
 
 /// `cli_transpose` plus the configured `settings.transpose`.
-fn add_config_transpose(config: &Config, cli_transpose: i8, warnings: &mut Vec<String>) -> i8 {
+fn add_config_transpose(config: &Config, cli_transpose: i8, warnings: &mut Vec<Warning>) -> i8 {
     let raw = config
         .get_path("settings.transpose")
         .as_f64()
@@ -41,16 +43,24 @@ fn add_config_transpose(config: &Config, cli_transpose: i8, warnings: &mut Vec<S
     if clamped != raw {
         push_warning(
             warnings,
-            format!("settings.transpose value {raw} is out of i8 range, clamped to {configured}"),
+            Warning::new(
+                WarningKind::TransposeClamped,
+                format!(
+                    "settings.transpose value {raw} is out of i8 range, clamped to {configured}"
+                ),
+            ),
         );
     }
     let combined = combine_transpose(configured, cli_transpose);
     if combined.saturated {
         push_warning(
             warnings,
-            format!(
-                "transpose offset {configured} + {cli_transpose} exceeds i8 range, clamped to {}",
-                combined.offset
+            Warning::new(
+                WarningKind::TransposeClamped,
+                format!(
+                    "transpose offset {configured} + {cli_transpose} exceeds i8 range, clamped to {}",
+                    combined.offset
+                ),
             ),
         );
     }
@@ -84,7 +94,7 @@ impl SongTranspose {
         song: &Song,
         config: &Config,
         cli_transpose: i8,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Self {
         let cli_transpose = add_config_transpose(config, cli_transpose, warnings);
         let song_transpose_delta = Config::song_transpose_delta(&song.config_overrides());
@@ -96,10 +106,13 @@ impl SongTranspose {
         if top.saturated {
             push_warning(
                 warnings,
-                format!(
-                    "transpose offset {cli_transpose} + {song_transpose_delta} - capo \
-                     {song_capo} exceeds i8 range, clamped to {}",
-                    top.offset
+                Warning::new(
+                    WarningKind::TransposeClamped,
+                    format!(
+                        "transpose offset {cli_transpose} + {song_transpose_delta} - capo \
+                         {song_capo} exceeds i8 range, clamped to {}",
+                        top.offset
+                    ),
                 ),
             );
         }
@@ -120,18 +133,22 @@ impl SongTranspose {
     ///
     /// A missing or empty value resets the in-file offset to 0; a non-empty
     /// value that cannot be parsed as `i8` is reported and treated as 0.
-    pub fn apply_directive(&mut self, value: Option<&str>, warnings: &mut Vec<String>) {
-        let file_offset: i8 = match value {
+    pub fn apply_directive(&mut self, directive: &Directive, warnings: &mut Vec<Warning>) {
+        let file_offset: i8 = match directive.value.as_deref() {
             None | Some("") => 0,
             Some(raw) => match raw.parse() {
                 Ok(v) => v,
                 Err(_) => {
                     push_warning(
                         warnings,
-                        format!(
-                            "{{transpose}} value {raw:?} cannot be \
-                             parsed as i8, ignored (using 0)"
-                        ),
+                        Warning::new(
+                            WarningKind::InvalidTranspose,
+                            format!(
+                                "{{transpose}} value {raw:?} cannot be \
+                                 parsed as i8, ignored (using 0)"
+                            ),
+                        )
+                        .at(directive.position),
                     );
                     0
                 }
@@ -142,11 +159,15 @@ impl SongTranspose {
         if combined.saturated {
             push_warning(
                 warnings,
-                format!(
-                    "transpose offset {file_offset} + {cli_transpose} - capo \
-                     {} exceeds i8 range, clamped to {}",
-                    self.song_capo, combined.offset
-                ),
+                Warning::new(
+                    WarningKind::TransposeClamped,
+                    format!(
+                        "transpose offset {file_offset} + {cli_transpose} - capo \
+                         {} exceeds i8 range, clamped to {}",
+                        self.song_capo, combined.offset
+                    ),
+                )
+                .at(directive.position),
             );
         }
         self.offset = combined.offset;
@@ -193,7 +214,7 @@ impl ChorusTracker {
     /// Returns `true` when the recall should be rendered. Once
     /// [`MAX_CHORUS_RECALLS`] recalls have been rendered the next call pushes
     /// a single warning and every call from then on returns `false`.
-    pub fn try_recall(&mut self, warnings: &mut Vec<String>) -> bool {
+    pub fn try_recall(&mut self, position: Option<Position>, warnings: &mut Vec<Warning>) -> bool {
         if self.recall_count < MAX_CHORUS_RECALLS {
             self.recall_count += 1;
             true
@@ -201,10 +222,14 @@ impl ChorusTracker {
             if self.recall_count == MAX_CHORUS_RECALLS {
                 push_warning(
                     warnings,
-                    format!(
-                        "chorus recall limit ({MAX_CHORUS_RECALLS}) reached, \
-                         further recalls suppressed"
-                    ),
+                    Warning::new(
+                        WarningKind::ChorusRecallLimit,
+                        format!(
+                            "chorus recall limit ({MAX_CHORUS_RECALLS}) reached, \
+                             further recalls suppressed"
+                        ),
+                    )
+                    .at(position),
                 );
                 self.recall_count += 1;
             }
@@ -235,17 +260,22 @@ impl NotationSkip {
         &mut self,
         kind: NotationKind,
         renderer: &str,
-        warnings: &mut Vec<String>,
+        position: Option<Position>,
+        warnings: &mut Vec<Warning>,
     ) -> String {
         let label = kind.label();
         let tag = kind.tag();
         push_warning(
             warnings,
-            format!(
-                "{renderer} renderer does not support {label} blocks; body of the \
-                 `{{start_of_{tag}}} … {{end_of_{tag}}}` section has been \
-                 omitted. Use the HTML renderer for full {label} support.",
-            ),
+            Warning::new(
+                WarningKind::UnsupportedNotation,
+                format!(
+                    "{renderer} renderer does not support {label} blocks; body of the \
+                     `{{start_of_{tag}}} … {{end_of_{tag}}}` section has been \
+                     omitted. Use the HTML renderer for full {label} support.",
+                ),
+            )
+            .at(position),
         );
         self.open = Some(kind);
         format!("[{label} block omitted — use the HTML renderer to view it]")
@@ -299,11 +329,11 @@ pub fn displayed_chord_names(song: &Song, mut transpose: SongTranspose) -> Vec<S
         match line {
             Line::Directive(d) => match d.kind {
                 DirectiveKind::Transpose => {
-                    transpose.apply_directive(d.value.as_deref(), &mut ignored);
+                    transpose.apply_directive(d, &mut ignored);
                 }
                 DirectiveKind::StartOfChorus => chorus.start(),
                 DirectiveKind::EndOfChorus => chorus.end(),
-                DirectiveKind::Chorus if chorus.try_recall(&mut ignored) => {
+                DirectiveKind::Chorus if chorus.try_recall(d.position, &mut ignored) => {
                     for recalled in chorus.body() {
                         add(recalled, transpose.offset());
                     }
@@ -355,6 +385,13 @@ mod tests {
         parse(src).expect("test input parses")
     }
 
+    fn transpose_to(value: Option<&str>) -> Directive {
+        match value {
+            Some(value) => Directive::with_value("transpose", value),
+            None => Directive::name_only("transpose"),
+        }
+    }
+
     #[test]
     fn song_transpose_new_composes_cli_offset_and_capo_when_capo_is_set() {
         let s = song("{capo: 2}\n[C]La");
@@ -371,7 +408,10 @@ mod tests {
         let t = SongTranspose::new(&s, &Config::empty(), 100, &mut warnings);
         assert_eq!(t.offset(), i8::MAX);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("exceeds i8 range"), "{warnings:?}");
+        assert!(
+            warnings[0].message.contains("exceeds i8 range"),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -379,11 +419,11 @@ mod tests {
         let s = song("{capo: 1}\n[C]La");
         let mut warnings = Vec::new();
         let mut t = SongTranspose::new(&s, &Config::empty(), 2, &mut warnings);
-        t.apply_directive(Some("4"), &mut warnings);
+        t.apply_directive(&transpose_to(Some("4")), &mut warnings);
         assert_eq!(t.offset(), 5, "4 + cli 2 - capo 1");
-        t.apply_directive(None, &mut warnings);
+        t.apply_directive(&transpose_to(None), &mut warnings);
         assert_eq!(t.offset(), 1, "a missing value resets the file offset to 0");
-        t.apply_directive(Some(""), &mut warnings);
+        t.apply_directive(&transpose_to(Some("")), &mut warnings);
         assert_eq!(t.offset(), 1);
         assert!(warnings.is_empty());
     }
@@ -393,11 +433,11 @@ mod tests {
         let s = song("[C]La");
         let mut warnings = Vec::new();
         let mut t = SongTranspose::new(&s, &Config::empty(), 3, &mut warnings);
-        t.apply_directive(Some("up"), &mut warnings);
+        t.apply_directive(&transpose_to(Some("up")), &mut warnings);
         assert_eq!(t.offset(), 3);
         assert_eq!(warnings.len(), 1);
         assert!(
-            warnings[0].contains("cannot be parsed as i8"),
+            warnings[0].message.contains("cannot be parsed as i8"),
             "{warnings:?}"
         );
     }
@@ -407,7 +447,7 @@ mod tests {
         let s = song("[C]La");
         let mut warnings = Vec::new();
         let mut t = SongTranspose::new(&s, &Config::empty(), 100, &mut warnings);
-        t.apply_directive(Some("100"), &mut warnings);
+        t.apply_directive(&transpose_to(Some("100")), &mut warnings);
         assert_eq!(t.offset(), i8::MAX);
         assert_eq!(warnings.len(), 1);
     }
@@ -449,13 +489,16 @@ mod tests {
         let mut c = ChorusTracker::default();
         let mut warnings = Vec::new();
         for _ in 0..MAX_CHORUS_RECALLS {
-            assert!(c.try_recall(&mut warnings));
+            assert!(c.try_recall(None, &mut warnings));
         }
         assert!(warnings.is_empty());
-        assert!(!c.try_recall(&mut warnings));
-        assert!(!c.try_recall(&mut warnings));
+        assert!(!c.try_recall(None, &mut warnings));
+        assert!(!c.try_recall(None, &mut warnings));
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("chorus recall limit"), "{warnings:?}");
+        assert!(
+            warnings[0].message.contains("chorus recall limit"),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -468,7 +511,7 @@ mod tests {
             if let Line::Directive(d) = line
                 && let Some(kind) = NotationKind::from_start_directive(&d.kind)
             {
-                let placeholder = skip.begin(kind, "Text", &mut warnings);
+                let placeholder = skip.begin(kind, "Text", None, &mut warnings);
                 assert_eq!(
                     placeholder,
                     "[ABC block omitted — use the HTML renderer to view it]"
@@ -482,7 +525,9 @@ mod tests {
         assert_eq!(kept, 1, "only the lyrics line after the block survives");
         assert_eq!(warnings.len(), 1);
         assert!(
-            warnings[0].starts_with("Text renderer does not support ABC blocks"),
+            warnings[0]
+                .message
+                .starts_with("Text renderer does not support ABC blocks"),
             "{warnings:?}"
         );
     }
@@ -525,7 +570,7 @@ mod tests {
         let mut warnings = Vec::new();
         let mut t = SongTranspose::new(&s, &Config::empty(), 1, &mut warnings);
         assert_eq!(t.offset(), 6, "cli 1 + config delta 5");
-        t.apply_directive(Some("2"), &mut warnings);
+        t.apply_directive(&transpose_to(Some("2")), &mut warnings);
         assert_eq!(
             t.offset(),
             3,
@@ -551,7 +596,7 @@ mod tests {
         let s = song("{start_of_abc}\n{end_of_ly}\nX:1\n{end_of_abc}\n[C]La");
         let mut skip = NotationSkip::default();
         let mut warnings = Vec::new();
-        let _ = skip.begin(NotationKind::Abc, "Text", &mut warnings);
+        let _ = skip.begin(NotationKind::Abc, "Text", None, &mut warnings);
         let consumed: Vec<bool> = s.lines[1..].iter().map(|l| skip.consume(l)).collect();
         assert_eq!(
             consumed,

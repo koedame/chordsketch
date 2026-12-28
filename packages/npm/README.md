@@ -133,8 +133,8 @@ For `render_pdf_with_options` use `@chordsketch/wasm-export`.
 
 | Function | Input | Output |
 |----------|-------|--------|
-| `convertChordproToIrealb(input)` | ChordPro source | `{ output: string, warnings: string[] }` — `output` is an `irealb://` URL |
-| `convertIrealbToChordproText(input)` | `irealb://` URL | `{ output: string, warnings: string[] }` — `output` is rendered ChordPro text |
+| `convertChordproToIrealb(input)` | ChordPro source | `{ output: string, warnings: ChordSketchWarning[] }` — `output` is an `irealb://` URL |
+| `convertIrealbToChordproText(input)` | `irealb://` URL | `{ output: string, warnings: ChordSketchWarning[] }` — `output` is rendered ChordPro text |
 | `renderIrealSvg(input)` | `irealb://` URL | `string` — full SVG document (iReal Pro-style chart) |
 | `parseIrealb(input)` | `irealb://` URL or `irealbook://` URL | `string` — AST-shaped JSON mirroring `IrealSong`. Accepts both the canonical 7..=9-field `irealb://` shape and the iRealBook 6-field `irealbook://` shape (`Title=Composer=Style=Key=TimeSig=Music`). |
 | (iReal PNG / PDF rendering moved to `@chordsketch/wasm-export`) | | |
@@ -143,8 +143,10 @@ For `render_pdf_with_options` use `@chordsketch/wasm-export`.
 
 `convertChordproToIrealb` is lossy: lyrics, fonts / colours, and
 capo are dropped because iReal has no surface for them. Each
-drop appears in `warnings` as a `"<kind>: <message>"` string
-(`kind` is `lossy-drop`, `approximated`, or `unsupported`).
+drop appears in `warnings` as a
+`ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 `convertIrealbToChordproText` returns the
 `chordsketch-render-text` rendering of the converted song, not
@@ -155,7 +157,7 @@ import { convertChordproToIrealb, convertIrealbToChordproText } from '@chordsket
 
 const { output: url, warnings } = convertChordproToIrealb('{title: Test}\n[C]Hello');
 console.log(url);       // "irealb://..."
-console.log(warnings);  // ["lossy-drop: lyrics are dropped", ...]
+console.log(warnings.map((w) => `${w.kind}: ${w.message}`));  // ["lossy-drop: lyrics are dropped", ...]
 
 const { output: text } = convertIrealbToChordproText(url);
 console.log(text);

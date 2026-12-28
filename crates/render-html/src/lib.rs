@@ -52,8 +52,9 @@ use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    RenderResult,
+    Position, RenderResult,
     internal::render_result::{
         push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
@@ -227,7 +228,7 @@ fn render_song_body_into(
     cli_transpose: i8,
     config: &Config,
     html: &mut String,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Built from the caller's config, before the song-level overrides below.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
@@ -254,8 +255,8 @@ fn render_song_body_into(
     // `<article class="song">` wrapper.
     html.push_str("<article class=\"song\">\n");
 
-    validate_capo(&song.metadata, warnings);
-    validate_keys(&song.metadata, warnings);
+    validate_capo(song, warnings);
+    validate_keys(song, warnings);
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, config, warnings);
@@ -286,6 +287,7 @@ fn render_song_body_into(
     let abc2svg_enabled = delegate_on(Delegate::Abc2svg);
     let lilypond_enabled = delegate_on(Delegate::Lilypond);
     let musescore_enabled = delegate_on(Delegate::Musescore);
+    let mut delegate_position = None;
     let mut abc_buf: Option<String> = None;
     let mut abc_label: Option<String> = None;
     let mut ly_buf: Option<String> = None;
@@ -317,9 +319,12 @@ fn render_song_body_into(
     {
         push_warning(
             warnings,
-            format!(
-                "diagrams.orientation: unrecognised value {s:?}; \
-                     using default (vertical)"
+            Warning::new(
+                WarningKind::InvalidSetting,
+                format!(
+                    "diagrams.orientation: unrecognised value {s:?}; \
+                         using default (vertical)"
+                ),
             ),
         );
     }
@@ -483,9 +488,13 @@ fn render_song_body_into(
                                 ) {
                                     push_warning(
                                         warnings,
-                                        format!(
-                                            "key signature lookup table missing entry for parseable key: {displayed}"
-                                        ),
+                                        Warning::new(
+                                            WarningKind::UnsupportedKeySignature,
+                                            format!(
+                                                "key signature lookup table missing entry for parseable key: {displayed}"
+                                            ),
+                                        )
+                                        .at(directive.position),
                                     );
                                 }
                                 html.push_str(&format!(
@@ -551,7 +560,7 @@ fn render_song_body_into(
                     continue;
                 }
                 if directive.kind == DirectiveKind::Transpose {
-                    transpose.apply_directive(directive.value.as_deref(), warnings);
+                    transpose.apply_directive(directive, warnings);
                     continue;
                 }
                 if directive.kind.is_font_size_color() {
@@ -576,7 +585,7 @@ fn render_song_body_into(
                         }
                     }
                     DirectiveKind::Chorus => {
-                        if chorus.try_recall(warnings) {
+                        if chorus.try_recall(directive.position, warnings) {
                             let transpose_offset = transpose.offset();
                             let prefer_flat =
                                 transposed_key_prefers_flat(&song.metadata, transpose_offset);
@@ -638,6 +647,7 @@ fn render_song_body_into(
                         if abc2svg_enabled {
                             abc_buf = Some(String::new());
                             abc_label = directive.label_value();
+                            delegate_position = directive.position;
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -655,6 +665,7 @@ fn render_song_body_into(
                             render_abc_with_fallback(
                                 &abc_content,
                                 &abc_label,
+                                delegate_position,
                                 &fmt_state.0.label.to_css(),
                                 html,
                                 warnings,
@@ -666,6 +677,7 @@ fn render_song_body_into(
                         if lilypond_enabled {
                             ly_buf = Some(String::new());
                             ly_label = directive.label_value();
+                            delegate_position = directive.position;
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -683,6 +695,7 @@ fn render_song_body_into(
                             render_ly_with_fallback(
                                 &ly_content,
                                 &ly_label,
+                                delegate_position,
                                 &fmt_state.0.label.to_css(),
                                 html,
                                 warnings,
@@ -694,6 +707,7 @@ fn render_song_body_into(
                         if musescore_enabled {
                             musicxml_buf = Some(String::new());
                             musicxml_label = directive.label_value();
+                            delegate_position = directive.position;
                         } else {
                             chorus.record(line);
                             render_directive_inner(
@@ -711,6 +725,7 @@ fn render_song_body_into(
                             render_musicxml_with_fallback(
                                 &musicxml_content,
                                 &musicxml_label,
+                                delegate_position,
                                 &fmt_state.0.label.to_css(),
                                 html,
                                 warnings,
@@ -1728,9 +1743,10 @@ fn render_directive_inner(
 fn render_abc_with_fallback(
     abc_content: &str,
     label: &Option<String>,
+    position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_abc2svg(abc_content) {
         Ok(svg_fragment) => {
@@ -1740,7 +1756,14 @@ fn render_abc_with_fallback(
             html.push_str("</section>\n");
         }
         Err(e) => {
-            push_warning(warnings, format!("abc2svg invocation failed: {e}"));
+            push_warning(
+                warnings,
+                Warning::new(
+                    WarningKind::DelegateFailed,
+                    format!("abc2svg invocation failed: {e}"),
+                )
+                .at(position),
+            );
             render_section_open("abc", NotationKind::Abc.label(), label, "", label_css, html);
             html.push_str("<pre>");
             html.push_str(&escape(abc_content));
@@ -1757,9 +1780,10 @@ fn render_abc_with_fallback(
 fn render_abc_with_fallback(
     abc_content: &str,
     label: &Option<String>,
+    _position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    _warnings: &mut Vec<String>,
+    _warnings: &mut Vec<Warning>,
 ) {
     render_section_open("abc", NotationKind::Abc.label(), label, "", label_css, html);
     html.push_str("<pre>");
@@ -1785,9 +1809,10 @@ use chordsketch_chordpro::internal::image_path::is_safe_image_src;
 fn render_ly_with_fallback(
     ly_content: &str,
     label: &Option<String>,
+    position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_lilypond(ly_content) {
         Ok(svg) => {
@@ -1804,7 +1829,14 @@ fn render_ly_with_fallback(
             html.push_str("</section>\n");
         }
         Err(e) => {
-            push_warning(warnings, format!("lilypond invocation failed: {e}"));
+            push_warning(
+                warnings,
+                Warning::new(
+                    WarningKind::DelegateFailed,
+                    format!("lilypond invocation failed: {e}"),
+                )
+                .at(position),
+            );
             render_section_open(
                 "ly",
                 NotationKind::Lilypond.label(),
@@ -1828,9 +1860,10 @@ fn render_ly_with_fallback(
 fn render_ly_with_fallback(
     ly_content: &str,
     label: &Option<String>,
+    _position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    _warnings: &mut Vec<String>,
+    _warnings: &mut Vec<Warning>,
 ) {
     render_section_open(
         "ly",
@@ -1855,9 +1888,10 @@ fn render_ly_with_fallback(
 fn render_musicxml_with_fallback(
     musicxml_content: &str,
     label: &Option<String>,
+    position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     match chordsketch_chordpro::internal::external_tool::invoke_musescore(musicxml_content) {
         Ok(svg) => {
@@ -1874,7 +1908,14 @@ fn render_musicxml_with_fallback(
             html.push_str("</section>\n");
         }
         Err(e) => {
-            push_warning(warnings, format!("musescore invocation failed: {e}"));
+            push_warning(
+                warnings,
+                Warning::new(
+                    WarningKind::DelegateFailed,
+                    format!("musescore invocation failed: {e}"),
+                )
+                .at(position),
+            );
             render_section_open(
                 "musicxml",
                 NotationKind::MusicXml.label(),
@@ -1898,9 +1939,10 @@ fn render_musicxml_with_fallback(
 fn render_musicxml_with_fallback(
     musicxml_content: &str,
     label: &Option<String>,
+    _position: Option<Position>,
     label_css: &str,
     html: &mut String,
-    _warnings: &mut Vec<String>,
+    _warnings: &mut Vec<Warning>,
 ) {
     render_section_open(
         "musicxml",
@@ -2706,9 +2748,9 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.orientation")
-                    && w.contains("horizonal")
-                    && w.contains("default")),
+                .any(|w| w.message.contains("diagrams.orientation")
+                    && w.message.contains("horizonal")
+                    && w.message.contains("default")),
             "expected a warning naming the bad value; got: {:?}",
             result.warnings,
         );
@@ -2734,7 +2776,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.horizontal_string_order")),
+                .any(|w| w.message.contains("diagrams.horizontal_string_order")),
             "horizontal_string_order key must not emit a warning; got: {:?}",
             result.warnings,
         );
@@ -2756,7 +2798,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("diagrams.orientation")),
+                .any(|w| w.message.contains("diagrams.orientation")),
             "empty value must not warn; got: {:?}",
             result.warnings,
         );
@@ -2775,7 +2817,10 @@ mod tests {
         let song = chordsketch_chordpro::parse("{key: Fbm}\n[Em]Hi").unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("Fb minor")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("Fb minor")),
             "expected a warning for parseable-but-missing key `Fb minor`, got: {:?}",
             result.warnings
         );
@@ -3425,7 +3470,10 @@ mod transpose_tests {
             "chord should be untransposed"
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"999\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"999\"")),
             "expected warning about out-of-range value, got: {:?}",
             result.warnings
         );
@@ -3473,7 +3521,7 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo")),
+                .any(|w| w.message.contains("exceeds i8 range") && w.message.contains("capo")),
             "expected top-level saturation warning citing capo, got: {:?}",
             result.warnings,
         );
@@ -3493,7 +3541,9 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo") && w.contains("120")),
+                .any(|w| w.message.contains("exceeds i8 range")
+                    && w.message.contains("capo")
+                    && w.message.contains("120")),
             "expected saturation warning citing capo and 120, got: {:?}",
             result.warnings,
         );
@@ -3968,7 +4018,7 @@ Verse text\n\
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("999")),
+                .any(|w| w.message.contains("capo") && w.message.contains("999")),
             "expected out-of-range {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -3982,7 +4032,7 @@ Verse text\n\
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("foo")),
+                .any(|w| w.message.contains("capo") && w.message.contains("foo")),
             "expected non-integer {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -3993,7 +4043,7 @@ Verse text\n\
         let song = chordsketch_chordpro::parse("{title: T}\n{capo: 5}").unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            !result.warnings.iter().any(|w| w.contains("capo")),
+            !result.warnings.iter().any(|w| w.message.contains("capo")),
             "valid {{capo: 5}} should not warn; got {:?}",
             result.warnings
         );
@@ -4252,7 +4302,7 @@ Verse text\n\
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "default settings.strict=false must not warn on missing {{key}}; got {:?}",
             result.warnings
         );
@@ -4269,7 +4319,7 @@ Verse text\n\
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("{key}") && w.contains("settings.strict")),
+                .any(|w| w.message.contains("{key}") && w.message.contains("settings.strict")),
             "expected missing-{{key}} warning under settings.strict; got {:?}",
             result.warnings
         );
@@ -4286,7 +4336,7 @@ Verse text\n\
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "settings.strict warning must not fire when {{key}} is present; got {:?}",
             result.warnings
         );
@@ -4308,7 +4358,12 @@ Verse text\n\
             "expected exactly MAX_WARNINGS warnings plus one truncation marker"
         );
         assert!(
-            result.warnings.last().unwrap().contains("MAX_WARNINGS"),
+            result
+                .warnings
+                .last()
+                .unwrap()
+                .message
+                .contains("MAX_WARNINGS"),
             "last entry must be the truncation marker; got {:?}",
             result.warnings.last()
         );
@@ -4885,7 +4940,10 @@ Verse text\n\
         assert!(!html.contains("<svg"), "abc2svg must not have run");
         assert!(!html.contains("<pre>"), "the tool fallback was not taken");
         assert!(
-            !result.warnings.iter().any(|w| w.contains("abc2svg")),
+            !result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("abc2svg")),
             "abc2svg must not have been attempted: {:?}",
             result.warnings
         );
@@ -4906,7 +4964,10 @@ Verse text\n\
         assert!(!html.contains("<svg"), "lilypond must not have run");
         assert!(!html.contains("<pre>"), "the tool fallback was not taken");
         assert!(
-            !result.warnings.iter().any(|w| w.contains("lilypond")),
+            !result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("lilypond")),
             "lilypond must not have been attempted: {:?}",
             result.warnings
         );
@@ -5020,7 +5081,10 @@ mod delegate_tests {
             "the tool fallback was not taken"
         );
         assert!(
-            !result.warnings.iter().any(|w| w.contains("musescore")),
+            !result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("musescore")),
             "musescore must not have been attempted: {:?}",
             result.warnings
         );

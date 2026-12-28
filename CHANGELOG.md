@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: warnings have a kind and a position.** Every warning list that
+  held plain strings now holds records with a `kind` name, a `message` and,
+  when the warning belongs to one place in the source, a `line` and a
+  `column`. This covers `RenderResult::warnings`, the config and RRJSON
+  parsers, the converters, the `*_with_warnings` functions and the
+  conversion results of the npm, Python, Swift, Kotlin and Ruby packages,
+  and `ConversionWithWarnings`, whose entries are no longer
+  `"<kind>: <message>"` strings. `chordsketch_convert::ConversionWarning`
+  and `chordsketch_convert::WarningKind` are replaced by
+  `chordsketch_chordpro::warning::{Warning, WarningKind}`. To carry the
+  position, `ast::Directive` and `ast::LyricsSegment` have a `position`
+  field, and `DirectiveKind::Image` now holds a `Box<ImageAttributes>`. The kind names are
+  the same everywhere. `--warnings-json` adds `kind`, `line` and `column`, and
+  the warnings of the MCP server's `validate_chordpro` are objects. The
+  [v0.12 migration guide](docs/migration/v0.12.md#warnings) shows the change
+  for each surface.
 - **Breaking: configuration keys that changed nothing are removed.** The
   built-in defaults and the configuration guide listed keys that no renderer
   read: `settings.columns`, `settings.suppress_empty_chords`,
@@ -27,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `--instrument ukulele` and `-c ukulele` draw ukulele diagrams (they drew
   guitar diagrams before). `{diagrams: guitar}` and other named instruments
   are unaffected.
+- **Breaking: text and PDF output show the song information.** `{artist}`,
+  `{composer}`, `{lyricist}`, `{arranger}`, `{capo}`, `{duration}`, `{album}`,
+  `{year}` and `{copyright}` appeared only in the HTML header; text and PDF
+  output now print them under the subtitles, one line each (`[Capo: 2]` in
+  text, `Capo: 2` in PDF). The output of a song that sets any of them has new
+  lines, also through the bindings. With `{capo}`, the `Key:` line stays the
+  key of the chord shapes shown, as before. See
+  [the migration note](docs/migration/v0.12.md#song-information-in-text-and-pdf-output).
 - **Breaking: the Rust crates no longer publish their internals, and every
   item has one path.** `chordsketch-chordpro`, `chordsketch-ireal`,
   `chordsketch-render-ireal`, `chordsketch-convert` and `chordsketch-mcp`
@@ -37,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have only one (for example `chordsketch_chordpro::parse`, not
   `chordsketch_chordpro::parser::parse`). `ToJson` and `FromJson` can no
   longer be implemented outside their crate. The `#[doc(hidden)]` `internal`
-  modules are not public API. The bindings and the CLI behave as before. The
+  modules are not public API. This change does not affect the bindings or the
+  CLI. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
 - **Breaking: more font, size and colour directives change the output.** HTML

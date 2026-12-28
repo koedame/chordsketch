@@ -10,6 +10,7 @@ use chordsketch_chordpro::internal::chord_diagram::{
 };
 use chordsketch_chordpro::internal::formatting::BodySection;
 use chordsketch_chordpro::internal::grid::display_grid_row;
+use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, displayed_chord_names,
     replay_chorus_body,
@@ -19,6 +20,7 @@ use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::transpose::{
     canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
 };
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{
@@ -39,6 +41,9 @@ pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 ///
 /// The output format:
 /// - Title and subtitle are rendered as header lines.
+/// - `{artist}`, `{composer}`, `{lyricist}`, `{arranger}`, `{capo}`,
+///   `{duration}`, `{album}`, `{year}` and `{copyright}` follow them, one
+///   `[Label: value]` line each.
 /// - Section markers (chorus, verse, bridge, tab) render as labeled headers.
 /// - Lyrics with chords produce two lines: chords above, lyrics below.
 /// - Lyrics without chords produce a single lyrics line.
@@ -46,8 +51,12 @@ pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 /// - The `{chorus}` directive recalls (re-renders) the most recently defined
 ///   chorus section. If no chorus has been defined yet, a `[Chorus]` marker
 ///   is emitted instead.
-/// - Metadata directives (artist, key, capo, etc.) are silently consumed
-///   (they populate [`Song::metadata`] but do not appear in the text body).
+/// - `{key}`, `{tempo}` and `{time}` are printed where they occur, as
+///   `[Key: ...]`, `[Tempo: ...]` and `[Time: ...]`. The key is transposed
+///   the same way as the chords, so with `{capo}` it is the key of the chord
+///   shapes on the page.
+/// - `{tag}`, `{sorttitle}`, `{sortartist}` and custom metadata are not
+///   printed.
 /// - Empty lines are preserved.
 #[must_use]
 pub fn render_song(song: &Song) -> String {
@@ -91,7 +100,7 @@ fn render_song_impl(
     song: &Song,
     cli_transpose: i8,
     config: &Config,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> String {
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     // The effective config is used for diagram instrument selection and
@@ -131,8 +140,8 @@ fn render_song_impl(
     let default_instrument = default_diagrams_instrument(_config);
     let mut auto_diagrams_instrument: Option<String> = None;
 
-    validate_capo(&song.metadata, warnings);
-    validate_keys(&song.metadata, warnings);
+    validate_capo(song, warnings);
+    validate_keys(song, warnings);
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, _config, warnings);
@@ -245,7 +254,8 @@ fn render_song_impl(
                 // renders so readers see where the block was.
                 if let Some(kind) = NotationKind::from_start_directive(&directive.kind) {
                     render_section_header(kind.label(), &directive.label_value(), &mut output);
-                    let placeholder = notation_skip.begin(kind, "Text", warnings);
+                    let placeholder =
+                        notation_skip.begin(kind, "Text", directive.position, warnings);
                     output.push(placeholder);
                     continue;
                 }
@@ -262,7 +272,7 @@ fn render_song_impl(
                 }
                 if directive.kind == DirectiveKind::Transpose {
                     // {transpose: N} sets the in-file transposition amount.
-                    transpose.apply_directive(directive.value.as_deref(), warnings);
+                    transpose.apply_directive(directive, warnings);
                     continue;
                 }
                 match &directive.kind {
@@ -273,7 +283,7 @@ fn render_song_impl(
                     }
                     DirectiveKind::EndOfChorus => chorus.end(),
                     DirectiveKind::Chorus => {
-                        if chorus.try_recall(warnings) {
+                        if chorus.try_recall(directive.position, warnings) {
                             let offset = transpose.offset();
                             let prefer_flat = transposed_key_prefers_flat(&song.metadata, offset);
                             render_chorus_recall(
@@ -495,7 +505,7 @@ pub fn render(input: &str) -> String {
 // Metadata header
 // ---------------------------------------------------------------------------
 
-/// Render the song metadata (title, subtitle) as a header block.
+/// Render the song title, subtitles and song information as a header block.
 ///
 /// No trailing blank line is added — the document's own empty lines
 /// provide spacing between the metadata header and the song body.
@@ -505,6 +515,9 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
     }
     for subtitle in &metadata.subtitles {
         output.push(subtitle.clone());
+    }
+    for (label, value) in song_info(metadata) {
+        output.push(format!("[{label}: {value}]"));
     }
 }
 
@@ -634,7 +647,7 @@ fn render_grid_row(
 fn render_directive(
     directive: &chordsketch_chordpro::ast::Directive,
     output: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Notation block openers (ABC / Lilypond / MusicXML / SVG) are
     // handled in the main render loop's notation-block skip window
@@ -656,10 +669,14 @@ fn render_directive(
             if !chordsketch_chordpro::internal::image_path::is_safe_image_src(&attrs.src) {
                 push_warning(
                     warnings,
-                    format!(
-                        "Image src {:?} rejected by sanitizer; omitted from text output",
-                        attrs.src
-                    ),
+                    Warning::new(
+                        WarningKind::RejectedImage,
+                        format!(
+                            "Image src {:?} rejected by sanitizer; omitted from text output",
+                            attrs.src
+                        ),
+                    )
+                    .at(directive.position),
                 );
             } else {
                 output.push(format!("[Image: {}]", attrs.src));
@@ -690,7 +707,7 @@ fn render_chorus_recall(
     transpose_offset: i8,
     prefer_flat: bool,
     output: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     render_section_header(DirectiveKind::CHORUS_LABEL, value, output);
     replay_chorus_body(
@@ -711,7 +728,7 @@ struct TextReplay<'a> {
     transpose_offset: i8,
     prefer_flat: bool,
     output: &'a mut Vec<String>,
-    warnings: &'a mut Vec<String>,
+    warnings: &'a mut Vec<Warning>,
 }
 
 impl ChorusReplay for TextReplay<'_> {
@@ -923,16 +940,12 @@ mod tests {
 
     #[test]
     fn test_render_metadata_not_duplicated() {
-        // Header-only metadata (`{artist}`) is still suppressed from
-        // the body — only `{title}` / `{subtitle}` make it into the
-        // text-render header today (see `render_metadata`). `{key}`
-        // / `{tempo}` / `{time}` are now surfaced *inline* at their
-        // source position because the ChordPro spec marks them as
-        // `[Nx] [Pos]` — every declaration applies forward from
-        // where it appears. Phase B of #2454.
         let input = "{title: Test}\n{artist: Someone}\n{key: G}\nLyrics here";
         let output = render(input);
-        assert_eq!(output, "Test\n[Key: G major]\nLyrics here\n");
+        assert_eq!(
+            output,
+            "Test\n[Artist: Someone]\n[Key: G major]\nLyrics here\n"
+        );
     }
 
     /// Inline marker for every `[Pos]` metadata directive — sister-site
@@ -1131,7 +1144,9 @@ mod tests {
                 res.output
             );
             assert!(
-                res.warnings.iter().all(|w| !w.contains("not a valid key")),
+                res.warnings
+                    .iter()
+                    .all(|w| !w.message.contains("not a valid key")),
                 "`{spelling}` is a recognised key and must not warn; got {:?}",
                 res.warnings
             );
@@ -1157,7 +1172,7 @@ mod tests {
             non_key_res
                 .warnings
                 .iter()
-                .any(|w| w.contains("not a valid key")),
+                .any(|w| w.message.contains("not a valid key")),
             "`G7` must still warn; got {:?}",
             non_key_res.warnings
         );
@@ -1493,7 +1508,10 @@ mod transpose_tests {
         // Invalid value -> treated as 0
         assert!(result.output.contains("G\nHello"));
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"abc\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"abc\"")),
             "expected warning about unparseable value, got: {:?}",
             result.warnings
         );
@@ -1511,7 +1529,10 @@ mod transpose_tests {
             "chord should be untransposed"
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"999\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"999\"")),
             "expected warning about out-of-range value, got: {:?}",
             result.warnings
         );
@@ -1566,7 +1587,9 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo") && w.contains("120")),
+                .any(|w| w.message.contains("exceeds i8 range")
+                    && w.message.contains("capo")
+                    && w.message.contains("120")),
             "expected saturation warning citing capo and 120, got: {:?}",
             result.warnings,
         );
@@ -1590,7 +1613,7 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo")),
+                .any(|w| w.message.contains("exceeds i8 range") && w.message.contains("capo")),
             "expected top-level saturation warning citing capo, got: {:?}",
             result.warnings,
         );
@@ -1871,7 +1894,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
+            result.warnings.iter().any(|w| w.message.contains("ABC")),
             "expected an ABC warning; got {:?}",
             result.warnings,
         );
@@ -1951,7 +1974,11 @@ mod delegate_tests {
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         // One ABC block seen once → exactly one ABC warning. A recall
         // that re-emitted the placeholder would double this.
-        let abc_warnings = result.warnings.iter().filter(|w| w.contains("ABC")).count();
+        let abc_warnings = result
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("ABC"))
+            .count();
         assert_eq!(
             abc_warnings, 1,
             "exactly one ABC warning expected (recall must not re-emit); got {:?}",
@@ -1967,7 +1994,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
+            result.warnings.iter().any(|w| w.message.contains("ABC")),
             "unterminated ABC block should still emit the warning; got {:?}",
             result.warnings,
         );
@@ -1987,7 +2014,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
+                .any(|w| w.message.contains("ABC") && w.message.contains("omitted")),
             "stray `end_of_abc` must not trigger the notation-block warning; got {:?}",
             result.warnings,
         );
@@ -2091,7 +2118,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("E\u{266D}7(9,11,13)")),
+                .any(|w| w.message.contains("E\u{266D}7(9,11,13)")),
             "{:?}",
             result.warnings
         );
@@ -2155,7 +2182,10 @@ mod delegate_tests {
             result.output
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("javascript")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("javascript")),
             "expected a warning mentioning the rejected src; got {:?}",
             result.warnings
         );
@@ -2173,7 +2203,7 @@ mod delegate_tests {
         // silent rejection is not enough — the renderer must surface a
         // warning so users know the `{image}` directive was dropped.
         assert!(
-            result.warnings.iter().any(|w| w.contains("file")),
+            result.warnings.iter().any(|w| w.message.contains("file")),
             "expected a warning mentioning the rejected src; got {:?}",
             result.warnings
         );
@@ -2189,7 +2219,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("999")),
+                .any(|w| w.message.contains("capo") && w.message.contains("999")),
             "expected out-of-range {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -2203,7 +2233,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("foo")),
+                .any(|w| w.message.contains("capo") && w.message.contains("foo")),
             "expected non-integer {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -2214,7 +2244,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse("{title: T}\n{capo: 5}").unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            !result.warnings.iter().any(|w| w.contains("capo")),
+            !result.warnings.iter().any(|w| w.message.contains("capo")),
             "valid {{capo: 5}} should not warn; got {:?}",
             result.warnings
         );
@@ -2230,7 +2260,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "default settings.strict=false must not warn on missing {{key}}; got {:?}",
             result.warnings
         );
@@ -2247,7 +2277,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("{key}") && w.contains("settings.strict")),
+                .any(|w| w.message.contains("{key}") && w.message.contains("settings.strict")),
             "expected missing-{{key}} warning under settings.strict; got {:?}",
             result.warnings
         );
@@ -2264,7 +2294,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "settings.strict warning must not fire when {{key}} is present; got {:?}",
             result.warnings
         );
@@ -2287,7 +2317,12 @@ mod delegate_tests {
             "expected exactly MAX_WARNINGS warnings plus one truncation marker"
         );
         assert!(
-            result.warnings.last().unwrap().contains("MAX_WARNINGS"),
+            result
+                .warnings
+                .last()
+                .unwrap()
+                .message
+                .contains("MAX_WARNINGS"),
             "last entry must be the truncation marker; got {:?}",
             result.warnings.last()
         );

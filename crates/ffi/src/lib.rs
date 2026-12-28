@@ -176,6 +176,40 @@ pub fn parse_and_render_pdf(
     ))
 }
 
+/// One warning raised while parsing, rendering or converting.
+///
+/// `kind` is the stable kind name shared by every binding; `line` and
+/// `column` are one-based and present when the warning belongs to one
+/// place in the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChordSketchWarning {
+    pub kind: String,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+impl From<chordsketch_chordpro::warning::Warning> for ChordSketchWarning {
+    fn from(warning: chordsketch_chordpro::warning::Warning) -> Self {
+        Self {
+            kind: warning.kind.as_str().to_string(),
+            line: warning
+                .position
+                .map(|p| u32::try_from(p.line).unwrap_or(u32::MAX)),
+            column: warning
+                .position
+                .map(|p| u32::try_from(p.column).unwrap_or(u32::MAX)),
+            message: warning.message,
+        }
+    }
+}
+
+fn binding_warnings(
+    warnings: Vec<chordsketch_chordpro::warning::Warning>,
+) -> Vec<ChordSketchWarning> {
+    warnings.into_iter().map(ChordSketchWarning::from).collect()
+}
+
 /// Structured render result for text / HTML output.
 ///
 /// Returned by [`parse_and_render_text_with_warnings`] and
@@ -188,7 +222,7 @@ pub struct TextRenderWithWarnings {
     /// Rendered text / HTML output.
     pub output: String,
     /// Warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Structured render result for PDF output.
@@ -199,7 +233,7 @@ pub struct PdfRenderWithWarnings {
     /// Rendered PDF byte stream.
     pub output: Vec<u8>,
     /// Warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Parse ChordPro input, render as plain text, and return warnings
@@ -222,7 +256,7 @@ pub fn parse_and_render_text_with_warnings(
     );
     Ok(TextRenderWithWarnings {
         output: result.output,
-        warnings: result.warnings,
+        warnings: binding_warnings(result.warnings),
     })
 }
 
@@ -245,7 +279,7 @@ pub fn parse_and_render_html_with_warnings(
     );
     Ok(TextRenderWithWarnings {
         output: result.output,
-        warnings: result.warnings,
+        warnings: binding_warnings(result.warnings),
     })
 }
 
@@ -265,7 +299,7 @@ pub fn parse_and_render_pdf_with_warnings(
         chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose.unwrap_or(0), &config);
     Ok(PdfRenderWithWarnings {
         output: result.output,
-        warnings: result.warnings,
+        warnings: binding_warnings(result.warnings),
     })
 }
 
@@ -332,7 +366,7 @@ pub fn parse_and_render_html_body_with_warnings(
     );
     Ok(TextRenderWithWarnings {
         output: result.output,
-        warnings: result.warnings,
+        warnings: binding_warnings(result.warnings),
     })
 }
 
@@ -666,17 +700,15 @@ pub struct ChordDefine {
 ///
 /// Mirrors the WASM and NAPI `ConversionWithWarnings` shape so
 /// every binding presents the same surface — `output` plus a
-/// `warnings` list of human-readable diagnostics. Warning
-/// strings are rendered via
-/// [`chordsketch_convert::ConversionWarning::tagged`] so callers see
-/// one stable text format regardless of which language they consume
-/// the binding from.
+/// `warnings` list of [`ChordSketchWarning`] records. The kind
+/// names are the same in every language the binding is consumed
+/// from.
 #[derive(Debug)]
 pub struct ConversionWithWarnings {
     /// Converted output string.
     pub output: String,
     /// Warnings captured during conversion.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Convert a ChordPro source string into an `irealb://` URL
@@ -710,7 +742,7 @@ fn conversion_result(
     let converted = result.map_err(BindingError::conversion_failed)?;
     Ok(ConversionWithWarnings {
         output: converted.output,
-        warnings: converted.warnings,
+        warnings: binding_warnings(converted.warnings),
     })
 }
 
@@ -1153,7 +1185,7 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.to_lowercase().contains("transpose")),
+                .any(|w| w.message.to_lowercase().contains("transpose")),
             "at least one warning should mention 'transpose'; got {:?}",
             result.warnings
         );
@@ -1258,7 +1290,7 @@ mod tests {
             .output;
         let result = convert_irealb_to_chordpro_text(url).expect("conversion succeeds");
         assert!(
-            result.warnings.iter().any(|w| w.contains("ambiguous")),
+            result.warnings.iter().any(|w| w.kind == "ambiguous-chord"),
             "text render warning must be returned; got: {:?}",
             result.warnings
         );
