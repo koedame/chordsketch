@@ -160,16 +160,21 @@ describe("NAPI public API surface", () => {
   });
 
   test("parseChordpro returns the AST as JSON", () => {
-    const ast = JSON.parse(m.parseChordpro(MINIMAL));
-    expect(ast.metadata.title).toBe("Test");
-    expect(Array.isArray(ast.lines)).toBe(true);
+    const document = JSON.parse(m.parseChordpro(MINIMAL));
+    expect(document.formatVersion).toBe(1);
+    expect(document.songs[0].metadata.title).toBe("Test");
+    expect(Array.isArray(document.songs[0].lines)).toBe(true);
+  });
+
+  test("parseChordpro keeps every song", () => {
+    const document = JSON.parse(m.parseChordpro("{title: One}\n{new_song}\n{title: Two}"));
+    expect(document.songs.map((song) => song.metadata.title)).toEqual(["One", "Two"]);
   });
 
   test("parseChordproWithWarnings reports warnings and the transposed key", () => {
     const result = m.parseChordproWithWarnings("{key: C}\n{capo: 99}\n[C]Hi", { transpose: 2 });
-    expect(result.transposedKey).toBe("D major");
+    expect(JSON.parse(result.ast).songs[0].transposedKey).toBe("D major");
     expect(result.warnings.map((w) => w.kind)).toContain("invalid-capo");
-    expect(typeof result.ast).toBe("string");
   });
 
   test("chordTypography returns the spans of a chord", () => {
@@ -269,10 +274,10 @@ describe("NAPI public API surface", () => {
   test("parseIrealb returns AST-shaped JSON", () => {
     const json = m.parseIrealb(TINY_IREAL_URL);
     expect(typeof json).toBe("string");
-    const obj = JSON.parse(json);
-    expect(typeof obj).toBe("object");
-    expect(obj).not.toBeNull();
-    // AST top-level fields the public docstring promises.
+    const document = JSON.parse(json);
+    expect(document.formatVersion).toBe(1);
+    expect(document).toHaveProperty("name");
+    const obj = document.songs[0];
     expect(obj).toHaveProperty("title");
     expect(obj).toHaveProperty("sections");
     expect(obj).toHaveProperty("key_signature");
