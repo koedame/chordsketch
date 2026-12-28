@@ -1087,24 +1087,22 @@ export interface RenderOptions {
 /** Result of the text / HTML `*WithWarnings` exports. */
 export interface TextRenderWithWarnings {
   output: string;
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /** Result of the PDF `*WithWarnings` exports. */
 export interface PdfRenderWithWarnings {
   output: Uint8Array;
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /** Result of the `parseChordproWithWarnings` exports. */
 export interface ParseChordproResult {
   /** The song AST as a JSON string. */
   ast: string;
-  warnings: string[];
-  /** The `{key}` after transposition; absent when unchanged. */
+  warnings: ChordSketchWarning[];
+  /** The song's `{key}` after transposition; absent when unchanged. */
   transposedKey?: string;
-  /** Authored `{key}` value to transposed value; absent when empty. */
-  transposedKeyDirectives?: Record<string, string>;
 }
 "#;
 
@@ -1301,7 +1299,7 @@ struct ParseChordproResult {
     warnings: Vec<WarningPayload>,
     /// The song-primary `{key}` as it sounds where it is declared,
     /// present only when that differs from the authored value.
-    /// `null` otherwise. Every other `{key}` carries its own
+    /// Absent otherwise. Every other `{key}` carries its own
     /// `soundingKey` inside `ast`.
     #[serde(rename = "transposedKey", skip_serializing_if = "Option::is_none")]
     transposed_key: Option<String>,

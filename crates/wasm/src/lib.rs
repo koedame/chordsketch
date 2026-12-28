@@ -786,6 +786,23 @@ mod tests {
     }
 
     #[test]
+    fn the_type_declarations_type_every_warnings_field_as_a_record() {
+        let declarations = include_str!("bindings.rs");
+        let fields: Vec<&str> = declarations
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("warnings: ") && line.ends_with("[];"))
+            .collect();
+        assert!(!fields.is_empty());
+        assert!(
+            fields
+                .iter()
+                .all(|field| *field == "warnings: ChordSketchWarning[];"),
+            "{fields:?}"
+        );
+    }
+
+    #[test]
     fn a_parse_warning_reaches_the_payload_with_its_kind_and_position() {
         let (_, warnings, _, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
         let payload = warning_payloads(warnings);
