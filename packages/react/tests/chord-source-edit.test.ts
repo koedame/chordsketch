@@ -1074,7 +1074,6 @@ describe('chordSourceEditableUnderTranspose', () => {
     ]) {
       expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
     }
-    // The transpose cancels the capo of the first song only.
     expect(chordSourceEditableUnderTranspose('{capo: 2}\n[C]a\n{new_song}\n[C]b', 2)).toBe(false);
     expect(chordSourceEditableUnderTranspose('[C]a\n{new_song}\n[C]b', 0)).toBe(true);
   });

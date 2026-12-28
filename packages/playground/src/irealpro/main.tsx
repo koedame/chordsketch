@@ -159,7 +159,6 @@ function tryParse(source: string): IrealSong | null {
     return null;
   }
   try {
-    // The chart shows the first song of a playlist.
     const song = (JSON.parse(json) as { songs: [IrealSong, ...IrealSong[]] }).songs[0];
     // Map the canonical wasm-AST flags onto the rich-extension
     // fields the React chart consumes. The parser owns the

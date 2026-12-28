@@ -209,7 +209,6 @@ export function IrealBarGrid({
   const lastEmittedRef = useRef<string | null>(null);
 
   const [chart, setChart] = useState<IrealDocument | null>(null);
-  // The grid edits the first song; the rest of a playlist is written back as is.
   const song = chart?.songs[0] ?? null;
   const [error, setError] = useState<Error | null>(null);
   const [urlDraft, setUrlDraft] = useState<string>(source);
