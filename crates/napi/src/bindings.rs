@@ -18,8 +18,9 @@
 //!
 //! - `#[napi(object)]` structs whose `FromNapiValue` / `ToNapiValue`
 //!   derives reference Node-API symbols.
-//! - `napi::Result` wrappers that convert the helpers' `Result<_,
-//!   String>` errors into `napi::Error`.
+//! - The readers for `RenderOptions` and `defines`, which inspect raw JS
+//!   values, and the conversion of the helpers' `BindingError` into a thrown
+//!   `Error` whose `code` names the kind of failure.
 //! - `#[napi]` public entry points that call the helpers and assemble
 //!   the napi-coupled return types (`Buffer`, `TextRenderWithWarnings`,
 //!   etc.).
@@ -30,6 +31,9 @@
 //! added here must also land in `crates/wasm/src/bindings.rs` and
 //! `crates/ffi/src/lib.rs` in the same PR.
 
+use chordsketch_chordpro::binding_error::{self, BindingError, ErrorCode};
+use chordsketch_chordpro::config::Config;
+use napi::ValueType;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -40,32 +44,115 @@ use crate::{
     do_render_ireal_png, do_render_ireal_svg, do_render_pdf_with_warnings, do_render_string,
     do_render_string_with_warnings, do_serialize_irealb, key_scale_pitches_inner,
     key_tonic_triad_inner, render_html_css_with_options_inner, resolve_options_inner,
-    validate_defines_pairs, validate_inner,
+    validate_inner,
 };
 
-/// Render options matching the WASM package API.
-#[napi(object)]
-pub struct RenderOptions {
-    /// Semitone transposition offset. Defaults to 0.
-    ///
-    /// Must fit in `i8` (`-128..=127`). Values outside that range cause
-    /// the call to reject with `Status::InvalidArg`, matching the CLI,
-    /// UniFFI, and WASM bindings (issue #1826 — previously this binding
-    /// silently clamped, which produced different output for the same
-    /// input depending on which binding was used).
-    pub transpose: Option<i32>,
-    /// Configuration preset name (e.g., "guitar", "ukulele") or inline
-    /// RRJSON configuration string.
-    pub config: Option<String>,
+/// The thrown `Error` carries the [`ErrorCode`] name as `code`.
+fn js_error(error: BindingError) -> Error<ErrorCode> {
+    Error::new(error.code, error.message)
 }
 
-/// `napi::Result` wrapper around [`resolve_options_inner`]. Threads the
-/// pure-Rust validation of `(config, transpose)` from `RenderOptions`
-/// into the napi-Error world that every `#[napi]` entry point lives
-/// in.
-fn resolve_options(options: RenderOptions) -> Result<(chordsketch_chordpro::config::Config, i8)> {
-    resolve_options_inner(options.config.as_deref(), options.transpose.unwrap_or(0))
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+fn invalid_argument(message: impl Into<String>) -> Error<ErrorCode> {
+    js_error(BindingError::invalid_argument(message))
+}
+
+/// A Node-API call failed while reading an argument (a throwing getter, for
+/// instance).
+fn unreadable(error: Error) -> Error<ErrorCode> {
+    invalid_argument(error.reason.clone())
+}
+
+/// `null` counts as absent, like `undefined`.
+fn present(value: Option<Unknown<'_>>) -> Result<Option<Unknown<'_>>, ErrorCode> {
+    match value {
+        Some(value) => {
+            let kind = value.get_type().map_err(unreadable)?;
+            Ok((!matches!(kind, ValueType::Null | ValueType::Undefined)).then_some(value))
+        }
+        None => Ok(None),
+    }
+}
+
+fn as_string(value: Unknown<'_>, message: &str) -> Result<String, ErrorCode> {
+    if value.get_type().map_err(unreadable)? != ValueType::String {
+        return Err(invalid_argument(message));
+    }
+    let string = value.coerce_to_string().map_err(unreadable)?;
+    let utf8 = string.into_utf8().map_err(unreadable)?;
+    utf8.into_owned().map_err(unreadable)
+}
+
+/// Read a `RenderOptions` object. `undefined` / `null`, for the object or for
+/// a property, selects the default.
+fn parse_options(options: Option<Unknown<'_>>) -> Result<(Config, i8), ErrorCode> {
+    let Some(options) = present(options)? else {
+        return resolve_options_inner(None, None).map_err(js_error);
+    };
+    let not_an_object = || invalid_argument("options must be an object");
+    if options.get_type().map_err(unreadable)? != ValueType::Object {
+        return Err(not_an_object());
+    }
+    let object = options.coerce_to_object().map_err(unreadable)?;
+    if object.is_array().map_err(unreadable)? {
+        return Err(not_an_object());
+    }
+    for key in Object::keys(&object).map_err(unreadable)? {
+        if !binding_error::RENDER_OPTION_KEYS.contains(&key.as_str()) {
+            return Err(js_error(BindingError::unknown_option(&key)));
+        }
+    }
+    let property = |name: &str| present(object.get::<Unknown>(name).map_err(unreadable)?);
+
+    let transpose = match property("transpose")? {
+        Some(value) => {
+            if value.get_type().map_err(unreadable)? != ValueType::Number {
+                return Err(invalid_argument("invalid transpose: expected a number"));
+            }
+            let number = value.coerce_to_number().map_err(unreadable)?;
+            Some(number.get_double().map_err(unreadable)?)
+        }
+        None => None,
+    };
+    let config = match property("config")? {
+        Some(value) => Some(as_string(
+            value,
+            "invalid config option: expected a string",
+        )?),
+        None => None,
+    };
+    resolve_options_inner(config.as_deref(), transpose).map_err(js_error)
+}
+
+/// Read the `defines` argument: an array of `[name, raw]` string pairs, or
+/// `undefined` / `null` for none.
+fn parse_defines(defines: Option<Unknown<'_>>) -> Result<Vec<(String, String)>, ErrorCode> {
+    const SHAPE: &str = "invalid defines argument: expected an array of [name, raw] string pairs";
+    fn elements(value: Unknown<'_>) -> Result<Vec<Unknown<'_>>, ErrorCode> {
+        if value.get_type().map_err(unreadable)? != ValueType::Object {
+            return Err(invalid_argument(SHAPE));
+        }
+        let object = value.coerce_to_object().map_err(unreadable)?;
+        if !object.is_array().map_err(unreadable)? {
+            return Err(invalid_argument(SHAPE));
+        }
+        let length = object.get_array_length().map_err(unreadable)?;
+        (0..length)
+            .map(|index| object.get_element::<Unknown>(index).map_err(unreadable))
+            .collect()
+    }
+
+    let Some(defines) = present(defines)? else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for entry in elements(defines)? {
+        let strings = elements(entry)?
+            .into_iter()
+            .map(|item| as_string(item, SHAPE))
+            .collect::<Result<Vec<_>, ErrorCode>>()?;
+        entries.push(strings);
+    }
+    binding_error::define_pairs(entries).map_err(js_error)
 }
 
 /// Render ChordPro input as plain text using default configuration.
@@ -195,8 +282,11 @@ pub fn render_pdf_with_warnings(input: String) -> Result<PdfRenderWithWarnings> 
 /// Render ChordPro input as plain text with options.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_text_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
+pub fn render_text_with_options(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     Ok(do_render_string(
         &input,
         &config,
@@ -208,8 +298,11 @@ pub fn render_text_with_options(input: String, options: RenderOptions) -> Result
 /// Render ChordPro input as an HTML document with options.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
+pub fn render_html_with_options(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     Ok(do_render_string(
         &input,
         &config,
@@ -221,8 +314,11 @@ pub fn render_html_with_options(input: String, options: RenderOptions) -> Result
 /// Render ChordPro input as a PDF document with options (returned as a Buffer).
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_pdf_with_options(input: String, options: RenderOptions) -> Result<Buffer> {
-    let (config, transpose) = resolve_options(options)?;
+pub fn render_pdf_with_options(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<Buffer, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let bytes = do_render_bytes(
         &input,
         &config,
@@ -241,9 +337,9 @@ pub fn render_pdf_with_options(input: String, options: RenderOptions) -> Result<
 #[napi]
 pub fn render_text_with_warnings_and_options(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
         &config,
@@ -261,9 +357,9 @@ pub fn render_text_with_warnings_and_options(
 #[napi]
 pub fn render_html_with_warnings_and_options(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
         &config,
@@ -281,9 +377,9 @@ pub fn render_html_with_warnings_and_options(
 #[napi]
 pub fn render_pdf_with_warnings_and_options(
     input: String,
-    options: RenderOptions,
-) -> Result<PdfRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<PdfRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (bytes, warnings) = do_render_pdf_with_warnings(&input, &config, transpose);
     Ok(PdfRenderWithWarnings {
         output: bytes.into(),
@@ -326,8 +422,11 @@ pub fn render_html_body(input: String) -> Result<String> {
 /// See [`render_html_body`] for the body-only contract.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_body_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
+pub fn render_html_body_with_options(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     Ok(do_render_string(
         &input,
         &config,
@@ -363,9 +462,9 @@ pub fn render_html_body_with_warnings(input: String) -> Result<TextRenderWithWar
 #[napi]
 pub fn render_html_body_with_warnings_and_options(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
         &config,
@@ -395,9 +494,11 @@ pub fn render_html_css() -> String {
 /// See [`render_html_with_options`] for the `options` format.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_css_with_options(options: RenderOptions) -> Result<String> {
-    render_html_css_with_options_inner(options.config.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+pub fn render_html_css_with_options(
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, _) = parse_options(options)?;
+    Ok(render_html_css_with_options_inner(&config))
 }
 
 /// A single validation issue reported by [`validate`]. Mirrors the
@@ -465,13 +566,12 @@ pub fn version() -> String {
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when
-/// `instrument` is not one of the supported values.
+/// Throws `UnknownInstrument` when `instrument` is not one of the supported
+/// values and `InvalidArgument` for a malformed `defines`.
 #[must_use = "callers must handle the unknown-instrument error"]
 #[napi]
-pub fn chord_diagram_svg(chord: String, instrument: String) -> Result<Option<String>> {
-    chord_diagram_svg_inner(&chord, &instrument, &[])
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+pub fn chord_diagram_svg(chord: String, instrument: String) -> Result<Option<String>, ErrorCode> {
+    chord_diagram_svg_inner(&chord, &instrument, &[]).map_err(js_error)
 }
 
 /// Like [`chord_diagram_svg`], but consults song-level
@@ -488,19 +588,17 @@ pub fn chord_diagram_svg(chord: String, instrument: String) -> Result<Option<Str
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when
-/// `instrument` is not one of the supported values.
+/// Throws `UnknownInstrument` when `instrument` is not one of the supported
+/// values and `InvalidArgument` for a malformed `defines`.
 #[must_use = "callers must handle the unknown-instrument error"]
 #[napi(js_name = "chordDiagramSvgWithDefines")]
 pub fn chord_diagram_svg_with_defines(
     chord: String,
     instrument: String,
-    defines: Vec<Vec<String>>,
-) -> Result<Option<String>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
-    chord_diagram_svg_inner(&chord, &instrument, &pairs)
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+    #[napi(ts_arg_type = "Array<[string, string]> | null")] defines: Option<Unknown>,
+) -> Result<Option<String>, ErrorCode> {
+    let pairs = parse_defines(defines)?;
+    chord_diagram_svg_inner(&chord, &instrument, &pairs).map_err(js_error)
 }
 
 /// Constituent pitches of a chord as MIDI note numbers, for driving an
@@ -530,26 +628,26 @@ pub fn chord_pitches(chord: String) -> Option<Buffer> {
 /// highlighted keys. `defines` is the same `[name, raw]` tuple list
 /// [`chord_diagram_svg_with_defines`] accepts (ignored for keyboard, matching
 /// the SVG path). The accepted instrument set is the same as
-/// [`chord_diagram_svg_with_defines`]'s; any other instrument returns `null`.
-/// Also `null` when no diagram is available for the chord.
+/// [`chord_diagram_svg_with_defines`]'s; any other instrument is an
+/// `UnknownInstrument` error. Returns `null` when no diagram is available.
 ///
 /// Thin wrapper over the pure-Rust `diagram_pitches_inner`. Sister-site to the
 /// wasm `diagramPitches` export and the FFI `diagram_pitches` function.
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when `defines` is not a
-/// list of `[name, raw]` pairs.
+/// Throws `UnknownInstrument` for an unsupported instrument and
+/// `InvalidArgument` when `defines` is not a list of `[name, raw]` pairs.
 #[must_use = "callers must handle the invalid-defines error"]
 #[napi(js_name = "diagramPitches")]
 pub fn diagram_pitches(
     chord: String,
     instrument: String,
-    defines: Vec<Vec<String>>,
-) -> Result<Option<Buffer>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
-    Ok(diagram_pitches_inner(&chord, &instrument, &pairs).map(Buffer::from))
+    #[napi(ts_arg_type = "Array<[string, string]> | null")] defines: Option<Unknown>,
+) -> Result<Option<Buffer>, ErrorCode> {
+    let pairs = parse_defines(defines)?;
+    let pitches = diagram_pitches_inner(&chord, &instrument, &pairs).map_err(js_error)?;
+    Ok(pitches.map(Buffer::from))
 }
 
 /// One staff-placed chord tone. Mirrors the `StaffNote` interface in
@@ -640,21 +738,22 @@ pub fn key_tonic_triad(key: String) -> Option<Buffer> {
 ///
 /// `orientation` accepts `"vertical"` (default) or `"horizontal"`
 /// (case-insensitive). Horizontal mode is reader-view only
-/// (high pitch on top). `None` and unrecognised values fall back to the default.
+/// (high pitch on top). `None` selects the default; any other string is
+/// rejected.
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when `instrument` is
-/// not one of the supported values.
+/// Throws `UnknownInstrument` when `instrument` is not one of the supported
+/// values and `InvalidArgument` for an unknown `orientation`.
 #[must_use = "callers must handle the unknown-instrument error"]
 #[napi(js_name = "chordDiagramSvgWithOrientation")]
 pub fn chord_diagram_svg_with_orientation(
     chord: String,
     instrument: String,
     orientation: Option<String>,
-) -> Result<Option<String>> {
+) -> Result<Option<String>, ErrorCode> {
     chord_diagram_svg_inner_with_orientation(&chord, &instrument, &[], orientation.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+        .map_err(js_error)
 }
 
 /// Combination of [`chord_diagram_svg_with_defines`] and
@@ -668,13 +767,12 @@ pub fn chord_diagram_svg_with_orientation(
 pub fn chord_diagram_svg_with_defines_orientation(
     chord: String,
     instrument: String,
-    defines: Vec<Vec<String>>,
+    #[napi(ts_arg_type = "Array<[string, string]> | null")] defines: Option<Unknown>,
     orientation: Option<String>,
-) -> Result<Option<String>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
+) -> Result<Option<String>, ErrorCode> {
+    let pairs = parse_defines(defines)?;
     chord_diagram_svg_inner_with_orientation(&chord, &instrument, &pairs, orientation.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+        .map_err(js_error)
 }
 
 /// Structured result for ChordPro ↔ iReal Pro conversions
@@ -699,13 +797,12 @@ pub struct ConversionWithWarnings {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the converter
+/// Throws `ConversionFailed` when the converter
 /// surfaces a [`chordsketch_convert::ConversionError`].
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarnings> {
-    let (output, warnings) = do_convert_chordpro_to_irealb(&input)
-        .map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
+    let (output, warnings) = do_convert_chordpro_to_irealb(&input).map_err(js_error)?;
     Ok(ConversionWithWarnings { output, warnings })
 }
 
@@ -718,13 +815,12 @@ pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarning
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWarnings> {
-    let (output, warnings) = do_convert_irealb_to_chordpro_text(&input)
-        .map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
+    let (output, warnings) = do_convert_irealb_to_chordpro_text(&input).map_err(js_error)?;
     Ok(ConversionWithWarnings { output, warnings })
 }
 
@@ -737,12 +833,12 @@ pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWa
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn render_ireal_svg(input: String) -> Result<String> {
-    do_render_ireal_svg(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn render_ireal_svg(input: String) -> Result<String, ErrorCode> {
+    do_render_ireal_svg(&input).map_err(js_error)
 }
 
 /// Parse an `irealb://` URL into an AST-shaped JSON string
@@ -755,12 +851,12 @@ pub fn render_ireal_svg(input: String) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload.
 #[must_use = "callers must handle parse errors"]
 #[napi]
-pub fn parse_irealb(input: String) -> Result<String> {
-    do_parse_irealb(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn parse_irealb(input: String) -> Result<String, ErrorCode> {
+    do_parse_irealb(&input).map_err(js_error)
 }
 
 /// Serialize an AST-shaped JSON string into an `irealb://` URL
@@ -772,13 +868,13 @@ pub fn parse_irealb(input: String) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the input is not
+/// Throws `ConversionFailed` when the input is not
 /// valid JSON or does not match the AST shape (missing required
 /// fields, out-of-range values).
 #[must_use = "callers must handle serialization errors"]
 #[napi]
-pub fn serialize_irealb(input: String) -> Result<String> {
-    do_serialize_irealb(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn serialize_irealb(input: String) -> Result<String, ErrorCode> {
+    do_serialize_irealb(&input).map_err(js_error)
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style PNG image
@@ -791,14 +887,13 @@ pub fn serialize_irealb(input: String) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload, or when the underlying rasteriser
 /// fails.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_ireal_png(input: String) -> Result<Buffer> {
-    let bytes =
-        do_render_ireal_png(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn render_ireal_png(input: String) -> Result<Buffer, ErrorCode> {
+    let bytes = do_render_ireal_png(&input).map_err(js_error)?;
     Ok(bytes.into())
 }
 
@@ -811,13 +906,12 @@ pub fn render_ireal_png(input: String) -> Result<Buffer> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload, or when the underlying converter
 /// fails.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_ireal_pdf(input: String) -> Result<Buffer> {
-    let bytes =
-        do_render_ireal_pdf(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn render_ireal_pdf(input: String) -> Result<Buffer, ErrorCode> {
+    let bytes = do_render_ireal_pdf(&input).map_err(js_error)?;
     Ok(bytes.into())
 }

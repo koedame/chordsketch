@@ -1,6 +1,6 @@
 //! MusicXML ↔ ChordPro bidirectional converter.
 //!
-//! This crate provides:
+//! This module provides:
 //!
 //! - [`from_musicxml`]: parse a MusicXML 4.0 document into a ChordSketch
 //!   [`Song`](chordsketch_chordpro::ast::Song) AST
@@ -25,7 +25,7 @@
 //! # Examples
 //!
 //! ```rust
-//! use chordsketch_convert_musicxml::{from_musicxml, to_musicxml};
+//! use chordsketch_convert::musicxml::{from_musicxml, to_musicxml};
 //! use chordsketch_chordpro::ast::{Song, Chord, Line, LyricsLine, LyricsSegment};
 //!
 //! // Build a simple song

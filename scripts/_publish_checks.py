@@ -430,7 +430,6 @@ CRATES: dict[str, Crate] = {
         Crate("chordsketch-render-pdf", large_files=("assets/NotoSansCJK-subset.otf",)),
         Crate("chordsketch-render-ireal"),
         Crate("chordsketch-convert"),
-        Crate("chordsketch-convert-musicxml"),
         Crate("chordsketch-mcp"),
         Crate("chordsketch"),
     )

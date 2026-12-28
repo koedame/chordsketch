@@ -52,7 +52,7 @@ namespace chordsketch {
     /// Parse ChordPro input and render as a body-only HTML fragment.
     ///
     /// Body-only counterpart to `parse_and_render_html`: returns just
-    /// the `<div class="song">...</div>` markup, with no `<!DOCTYPE>`,
+    /// the `<article class="song">...</article>` markup, with no `<!DOCTYPE>`,
     /// `<html>`, `<head>`, `<title>`, or embedded `<style>`. Use this
     /// from hosts that supply their own document envelope so the
     /// chord-over-lyrics layout does not depend on HTML5's
@@ -106,7 +106,7 @@ namespace chordsketch {
     ///
     /// Returns the inline SVG string, or `null` when the
     /// built-in voicing database has no entry for this
-    /// `(chord, instrument)` pair. Throws `InvalidConfig` when
+    /// `(chord, instrument)` pair. Throws `UnknownInstrument` when
     /// the instrument is unsupported.
     [Throws=ChordSketchError]
     string? chord_diagram_svg(string chord, string instrument);
@@ -125,8 +125,8 @@ namespace chordsketch {
     /// Like `chord_diagram_svg` but renders in the requested
     /// orientation (#2572). `orientation` accepts `"vertical"`
     /// (default) or `"horizontal"`. Horizontal mode is reader-view
-    /// only (high pitch on top). `null` falls back to the default;
-    /// unrecognised strings fall back silently. Mirrors the wasm
+    /// only (high pitch on top). `null` selects the default; any
+    /// other string throws `InvalidArgument`. Mirrors the wasm
     /// `chordDiagramSvgWithOrientation` and NAPI
     /// `chordDiagramSvgWithOrientation` exports so every binding
     /// surface exposes the same orientation knob.
@@ -161,8 +161,10 @@ namespace chordsketch {
     /// "keys") return the highlighted keys. `defines` is the same
     /// `ChordDefine` list `chord_diagram_svg_with_defines` consults
     /// (ignored for keyboard). The accepted instrument set is the same as
-    /// `chord_diagram_svg_with_defines`'s; any other instrument returns
-    /// `null`. Also `null` when no diagram is available for the chord.
+    /// `chord_diagram_svg_with_defines`'s; any other instrument throws
+    /// `UnknownInstrument`. Returns `null` when no diagram is available
+    /// for the chord.
+    [Throws=ChordSketchError]
     sequence<u8>? diagram_pitches(string chord, string instrument, sequence<ChordDefine> defines);
 
     /// Constituent tones of a chord spelled for staff notation (#2695).
@@ -192,10 +194,9 @@ namespace chordsketch {
     /// Mirrors the wasm `keyTonicTriad` and NAPI `keyTonicTriad`
     /// exports.
     ///
-    /// Major keys yield a major triad, minor keys a minor triad. Any
-    /// extension on the key spelling (`"Cmaj7"`) is ignored — the key's
-    /// tonic chord is always a triad. Returns three ascending MIDI note
-    /// numbers, or `null` when `key` is not parseable as a chord.
+    /// Major keys yield a major triad, minor keys a minor triad. A chord
+    /// such as `"Cmaj7"` is not a key. Returns three ascending MIDI note
+    /// numbers, or `null` when `key` is not a well-formed key.
     sequence<u8>? key_tonic_triad(string key);
 
     /// Convert a ChordPro source string into an `irealb://` URL
@@ -375,12 +376,13 @@ dictionary StaffNote {
 
 [Error]
 interface ChordSketchError {
-    /// No songs found in the input.
-    NoSongsFound();
-    /// Invalid configuration string.
+    /// An argument has a value the call does not accept.
+    InvalidArgument(string reason);
+    /// The configuration is neither a preset name nor valid RRJSON.
     InvalidConfig(string reason);
-    /// A ChordPro ↔ iReal Pro conversion failed (#2067).
-    /// The contained `reason` is the parser or converter's
-    /// human-readable diagnostic.
+    /// The instrument name is not supported.
+    UnknownInstrument(string reason);
+    /// The input could not be parsed, converted, or rendered to the
+    /// target format (#2067).
     ConversionFailed(string reason);
 };

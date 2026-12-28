@@ -4,27 +4,41 @@
 // Keep in sync with the Rust source: every exported function and object
 // over there must have a matching declaration here.
 
+/** The kind of failure carried by a {@link ChordSketchError}. */
+export type ChordSketchErrorCode =
+  | "InvalidArgument"
+  | "InvalidConfig"
+  | "UnknownInstrument"
+  | "ConversionFailed";
+
 /**
- * Rendering options accepted by the `*WithOptions` functions.
- *
- * Matches the `RenderOptions` struct in `crates/napi/src/lib.rs`.
+ * What a function throws when it rejects its input. Branch on `code`; the
+ * wording of `message` may change between releases. An argument of the wrong
+ * JavaScript type in a position that is not `options` or `defines` throws the
+ * addon runtime's own error, with a different `code`.
+ */
+export interface ChordSketchError extends Error {
+  code: ChordSketchErrorCode;
+}
+
+/**
+ * Rendering options accepted by the `*WithOptions` functions. A `null` or
+ * `undefined` property selects the default. Any other key throws
+ * `InvalidArgument`.
  */
 export interface RenderOptions {
   /**
-   * Semitone transposition offset. Defaults to 0.
-   *
-   * Must be within the i8 range (-128..=127); out-of-range values
-   * throw an `Error` (the underlying napi-rs status is `InvalidArg`,
-   * surfaced as `err.code === 'InvalidArg'`). The renderer reduces the
+   * Semitone transposition offset, an integer in -128..=127. Defaults to 0.
+   * Any other value throws `InvalidArgument`. The renderer reduces the
    * accepted value modulo 12.
    */
-  transpose?: number;
+  transpose?: number | null;
 
   /**
    * Configuration preset name (e.g. "guitar", "ukulele") or an inline
-   * RRJSON configuration string.
+   * RRJSON configuration string. Anything else throws `InvalidConfig`.
    */
-  config?: string;
+  config?: string | null;
 }
 
 /**
@@ -84,7 +98,7 @@ export function renderText(source: string): string;
 /**
  * Renders the ChordPro source to plain text with rendering options applied.
  */
-export function renderTextWithOptions(source: string, options: RenderOptions): string;
+export function renderTextWithOptions(source: string, options: RenderOptions | null): string;
 
 /** Renders the ChordPro source to HTML. */
 export function renderHtml(source: string): string;
@@ -92,7 +106,7 @@ export function renderHtml(source: string): string;
 /**
  * Renders the ChordPro source to HTML with rendering options applied.
  */
-export function renderHtmlWithOptions(source: string, options: RenderOptions): string;
+export function renderHtmlWithOptions(source: string, options: RenderOptions | null): string;
 
 /** Renders the ChordPro source to a PDF document, returned as a Buffer. */
 export function renderPdf(source: string): Buffer;
@@ -101,7 +115,7 @@ export function renderPdf(source: string): Buffer;
  * Renders the ChordPro source to a PDF document with rendering options
  * applied.
  */
-export function renderPdfWithOptions(source: string, options: RenderOptions): Buffer;
+export function renderPdfWithOptions(source: string, options: RenderOptions | null): Buffer;
 
 /**
  * Renders to plain text, returning structured warnings alongside the
@@ -128,7 +142,7 @@ export function renderPdfWithWarnings(source: string): PdfRenderWithWarnings;
  */
 export function renderTextWithWarningsAndOptions(
   source: string,
-  options: RenderOptions,
+  options: RenderOptions | null,
 ): TextRenderWithWarnings;
 
 /**
@@ -137,7 +151,7 @@ export function renderTextWithWarningsAndOptions(
  */
 export function renderHtmlWithWarningsAndOptions(
   source: string,
-  options: RenderOptions,
+  options: RenderOptions | null,
 ): TextRenderWithWarnings;
 
 /**
@@ -146,12 +160,12 @@ export function renderHtmlWithWarningsAndOptions(
  */
 export function renderPdfWithWarningsAndOptions(
   source: string,
-  options: RenderOptions,
+  options: RenderOptions | null,
 ): PdfRenderWithWarnings;
 
 /**
  * Renders the ChordPro source to a body-only HTML fragment — just
- * the `<div class="song">...</div>` markup, with no `<!DOCTYPE>`,
+ * the `<article class="song">...</article>` markup, with no `<!DOCTYPE>`,
  * `<html>`, `<head>`, `<title>`, or embedded `<style>`. Use this
  * from hosts that supply their own document envelope so the
  * chord-over-lyrics layout does not rely on HTML5's nested-document
@@ -165,7 +179,7 @@ export function renderHtmlBody(source: string): string;
  */
 export function renderHtmlBodyWithOptions(
   source: string,
-  options: RenderOptions,
+  options: RenderOptions | null,
 ): string;
 
 /**
@@ -179,7 +193,7 @@ export function renderHtmlBodyWithWarnings(source: string): TextRenderWithWarnin
  */
 export function renderHtmlBodyWithWarningsAndOptions(
   source: string,
-  options: RenderOptions,
+  options: RenderOptions | null,
 ): TextRenderWithWarnings;
 
 /**
@@ -194,9 +208,11 @@ export function renderHtmlCss(): string;
  * Variant of {@link renderHtmlCss} that honours `settings.wraplines` from
  * `options.config`: when `wraplines` is false, `.line` emits
  * `flex-wrap: nowrap` so chord/lyric runs keep the source line structure.
- * Throws an `Error` (`InvalidArg`) when `options.config` cannot be resolved.
+ * Throws `InvalidConfig` when `options.config` cannot be resolved, and
+ * `InvalidArgument` for the same option values the `*WithOptions` renderers
+ * reject.
  */
-export function renderHtmlCssWithOptions(options: RenderOptions): string;
+export function renderHtmlCssWithOptions(options: RenderOptions | null): string;
 
 /**
  * Validates a ChordPro source document and returns a list of issues. An
@@ -216,8 +232,8 @@ export function validate(source: string): ValidationError[];
  *
  * Returns the inline SVG string, or `null` when the built-in
  * voicing database has no entry for this `(chord, instrument)`
- * pair. Throws an `Error` (`InvalidArg`) when `instrument` is
- * not one of the supported values.
+ * pair. Throws `UnknownInstrument` when `instrument` is not one of the
+ * supported values.
  */
 export function chordDiagramSvg(chord: string, instrument: string): string | null;
 
@@ -234,14 +250,14 @@ export function chordDiagramSvg(chord: string, instrument: string): string | nul
  * supplied defines nor the built-in voicing database has an entry
  * for this `(chord, instrument)` pair.
  *
- * Throws an `Error` (`InvalidArg`) when `instrument` is not one of
- * the supported values, or when any inner array in `defines` does
- * not have exactly two elements.
+ * Throws `UnknownInstrument` when `instrument` is not one of the
+ * supported values, and `InvalidArgument` when `defines` is not a list of
+ * two-string arrays.
  */
 export function chordDiagramSvgWithDefines(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]>,
+  defines: Array<[string, string]> | null,
 ): string | null;
 
 /**
@@ -249,8 +265,9 @@ export function chordDiagramSvgWithDefines(
  *
  * `"horizontal"` renders the Japanese tablature layout (nut on the left,
  * reader-view — high pitch on top). The value is matched
- * case-insensitively; `null` / `undefined` / unrecognised strings fall back
- * to `"vertical"`. Mirrors the WASM `ChordDiagramOrientation` type.
+ * case-insensitively; `null` / `undefined` select `"vertical"` and any other
+ * string throws `InvalidArgument`. Mirrors the WASM `ChordDiagramOrientation`
+ * type.
  */
 export type ChordDiagramOrientation = "vertical" | "horizontal";
 
@@ -260,9 +277,9 @@ export type ChordDiagramOrientation = "vertical" | "horizontal";
  * export.
  *
  * Returns the inline SVG string, or `null` when the built-in voicing
- * database has no entry for this `(chord, instrument)` pair. Throws an
- * `Error` (`InvalidArg`) when `instrument` is not one of the supported
- * values.
+ * database has no entry for this `(chord, instrument)` pair. Throws
+ * `UnknownInstrument` when `instrument` is not one of the supported values
+ * and `InvalidArgument` for an unknown `orientation`.
  */
 export function chordDiagramSvgWithOrientation(
   chord: string,
@@ -276,13 +293,13 @@ export function chordDiagramSvgWithOrientation(
  * voicings first, then renders in the requested `orientation`. Mirrors the
  * WASM `chordDiagramSvgWithDefinesOrientation` export.
  *
- * Throws an `Error` (`InvalidArg`) under the same conditions as
- * {@link chordDiagramSvgWithDefines}.
+ * Throws under the same conditions as {@link chordDiagramSvgWithDefines} and
+ * {@link chordDiagramSvgWithOrientation}.
  */
 export function chordDiagramSvgWithDefinesOrientation(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]>,
+  defines: Array<[string, string]> | null,
   orientation?: ChordDiagramOrientation | null,
 ): string | null;
 
@@ -311,16 +328,16 @@ export function chordPitches(chord: string): Buffer | null;
  * highlighted keys. `defines` is the same `[name, raw]` tuple list
  * {@link chordDiagramSvgWithDefines} accepts (ignored for keyboard, matching
  * the SVG path). The accepted instrument set is the same as
- * {@link chordDiagramSvgWithDefines}'s; any other instrument returns `null`.
- * Also `null` when no diagram is available for the chord.
+ * {@link chordDiagramSvgWithDefines}'s; `null` when no diagram is available
+ * for the chord.
  *
- * Throws an `Error` (`InvalidArg`) when any inner array in `defines` does not
- * have exactly two elements.
+ * Throws `UnknownInstrument` for any other instrument and `InvalidArgument`
+ * when `defines` is not a list of two-string arrays.
  */
 export function diagramPitches(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]>,
+  defines: Array<[string, string]> | null,
 ): Buffer | null;
 
 /**
@@ -371,10 +388,9 @@ export function keyScalePitches(key: string): Buffer | null;
  * chord strummed after the scale in a key audition (#2658). Mirrors the
  * WASM `keyTonicTriad` and FFI `key_tonic_triad` exports.
  *
- * Major keys yield a major triad, minor keys a minor triad. Any extension
- * on the key spelling (`"Cmaj7"`) is ignored — the key's tonic chord is
- * always a triad. Returns three ascending MIDI note numbers as a `Buffer`,
- * or `null` when `key` is not parseable as a chord.
+ * Major keys yield a major triad, minor keys a minor triad. A chord such as
+ * `"Cmaj7"` is not a key. Returns three ascending MIDI note numbers as a
+ * `Buffer`, or `null` when `key` is not a well-formed key.
  */
 export function keyTonicTriad(key: string): Buffer | null;
 
@@ -403,8 +419,8 @@ export interface ConversionWithWarnings {
  * has no surface for them. Each drop appears in the returned
  * {@link ConversionWithWarnings.warnings}.
  *
- * @throws when the converter rejects the source as unrepresentable
- *         in iReal.
+ * @throws `ConversionFailed` when the converter rejects the source as
+ *         unrepresentable in iReal.
  */
 export function convertChordproToIrealb(input: string): ConversionWithWarnings;
 
@@ -416,7 +432,7 @@ export function convertChordproToIrealb(input: string): ConversionWithWarnings;
  * converted song, not raw ChordPro source — there is no source
  * emitter in the workspace yet (deferred to a follow-up PR).
  *
- * @throws when the input is not a valid `irealb://` payload.
+ * @throws `ConversionFailed` when the input is not a valid `irealb://` payload.
  */
 export function convertIrealbToChordproText(input: string): ConversionWithWarnings;
 
@@ -428,7 +444,7 @@ export function convertIrealbToChordproText(input: string): ConversionWithWarnin
  * `RenderOptions`. The output is a complete, self-contained
  * `<svg>` document.
  *
- * @throws when the input is not a valid `irealb://` payload.
+ * @throws `ConversionFailed` when the input is not a valid `irealb://` payload.
  */
 export function renderIrealSvg(input: string): string;
 
@@ -441,7 +457,7 @@ export function renderIrealSvg(input: string): string;
  * inverse direction. Field additions are non-breaking; field
  * removals or renames require a major version bump.
  *
- * @throws when the input is not a valid `irealb://` payload.
+ * @throws `ConversionFailed` when the input is not a valid `irealb://` payload.
  */
 export function parseIrealb(input: string): string;
 
@@ -453,8 +469,8 @@ export function parseIrealb(input: string): string;
  * {@link parseIrealb}. Round-trip identity is guaranteed for any
  * JSON `parseIrealb` produced on the same library version.
  *
- * @throws when the input is not valid JSON or does not match the
- *         AST shape (missing required fields, out-of-range values).
+ * @throws `ConversionFailed` when the input is not valid JSON or does not
+ *         match the AST shape (missing required fields, out-of-range values).
  */
 export function serializeIrealb(input: string): string;
 
@@ -466,8 +482,8 @@ export function serializeIrealb(input: string): string;
  * default `PngOptions` (300 DPI, A4-equivalent canvas). Returned
  * as a `Buffer` of the encoded PNG bytes.
  *
- * @throws when the input is not a valid `irealb://` payload, or
- *         when the underlying rasteriser fails.
+ * @throws `ConversionFailed` when the input is not a valid `irealb://`
+ *         payload, or when the underlying rasteriser fails.
  */
 export function renderIrealPng(input: string): Buffer;
 
@@ -480,7 +496,7 @@ export function renderIrealPng(input: string): Buffer;
  * stream; the chart is embedded as vector content, so the PDF is
  * resolution-independent.
  *
- * @throws when the input is not a valid `irealb://` payload, or
- *         when the underlying converter fails.
+ * @throws `ConversionFailed` when the input is not a valid `irealb://`
+ *         payload, or when the underlying converter fails.
  */
 export function renderIrealPdf(input: string): Buffer;

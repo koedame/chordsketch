@@ -30,5 +30,8 @@ chordsketch-render-ireal = { version = "0.11.0", path = "../render-ireal", featu
 uniffi = { version = "=0.33.0", features = ["cli"] }
 thiserror = "2"
 
+[dev-dependencies]
+serde_json = "1"
+
 [build-dependencies]
 uniffi = { version = "=0.33.0", features = ["build"] }
