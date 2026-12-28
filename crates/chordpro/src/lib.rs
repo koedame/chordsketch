@@ -42,6 +42,7 @@ mod render_result;
 #[path = "rrjson.rs"]
 mod rrjson_impl;
 pub mod selector;
+mod song_info;
 mod song_walk;
 mod token;
 pub mod transpose;
@@ -130,6 +131,9 @@ pub mod internal {
     }
     pub mod rrjson {
         pub use crate::rrjson_impl::{ParseResult, parse_rrjson, parse_rrjson_with_warnings};
+    }
+    pub mod song_info {
+        pub use crate::song_info::song_info;
     }
     pub mod song_walk {
         pub use crate::song_walk::*;

@@ -26,8 +26,9 @@ println!("{text}");
 ## Features
 
 - Chords above lyrics with Unicode-aware alignment
-- Multi-column layout
 - Section labels (verse, chorus, etc.)
+- Song information under the title: artist, composer, lyricist, arranger,
+  capo, duration, album, year and copyright
 
 ## Links
 
