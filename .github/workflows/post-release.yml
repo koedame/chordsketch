@@ -306,13 +306,16 @@ jobs:
           on-missing-key: skip
           on-forbidden: warn
 
-  update-snap:
-    name: Update Snap package
+  # snapcraft fetches and runs packages from the archive while it builds,
+  # so the snap is built in a job without the store environment.
+  build-snap:
+    name: Build the Snap package
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'snap' }}
     # Pinned to 24.04: snapcraft refuses a core24 build on any other Ubuntu
     # release (`ubuntu-latest` moved to 26.04 on 2026-11-01).
     runs-on: ubuntu-24.04
-    environment: snap-store
+    outputs:
+      digests: ${{ steps.record.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -368,6 +371,62 @@ jobs:
         run: |
           snapcraft --destructive-mode
 
+      - name: Record the digests
+        id: record
+        env:
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          digests=$(sha256sum -- chordsketch_*.snap)
+          printf 'digests<<END_OF_DIGESTS\n%s\nEND_OF_DIGESTS\n' "$digests" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snap-package
+          path: chordsketch_*.snap
+          if-no-files-found: error
+
+  update-snap:
+    name: Update Snap package
+    needs: [build-snap]
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'snap' }}
+    runs-on: ubuntu-24.04
+    environment: snap-store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Determine version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release tag
+        # Format-validate the resolved tag before downstream `gh` /
+        # shell / checksum-download steps interpolate it. See #1797.
+        uses: ./.github/actions/validate-release-tag
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snap-package
+          path: snap-package
+
+      - name: Require the built snap
+        working-directory: snap-package
+        env:
+          DIGESTS: ${{ needs.build-snap.outputs.digests }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGESTS") <(sha256sum -- *)
+
+      - name: Install snapcraft
+        uses: ./.github/actions/install-snapcraft
+
       - name: Upload and release
         env:
           SNAP_STORE_TOKEN: ${{ secrets.SNAP_STORE_TOKEN }}
@@ -380,17 +439,21 @@ jobs:
           fi
 
           export SNAPCRAFT_STORE_CREDENTIALS="$SNAP_STORE_TOKEN"
-          SNAP_FILE=$(ls chordsketch_*.snap)
+          SNAP_FILE=$(ls snap-package/chordsketch_*.snap)
           snapcraft upload "$SNAP_FILE" --release=stable
 
-  update-aur:
-    name: Update AUR packages
+  # `makepkg` runs from a third-party image, so the files are generated in
+  # a job without the AUR environment.
+  #
+  # Two package bases, per the AUR submission guidelines: `chordsketch`
+  # builds the tagged source, `chordsketch-bin` repackages the release's
+  # prebuilt Linux archive.
+  generate-aur:
+    name: Generate the AUR files
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'aur' }}
     runs-on: ubuntu-24.04
-    environment: aur
-    # Two package bases, per the AUR submission guidelines: `chordsketch`
-    # builds the tagged source, `chordsketch-bin` repackages the release's
-    # prebuilt Linux archive.
+    outputs:
+      digests: ${{ steps.record.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -471,6 +534,62 @@ jobs:
             echo "=== ${pkg}/.SRCINFO ==="
             cat "aur/${pkg}/.SRCINFO"
           done
+
+      - name: Record the digests
+        id: record
+        working-directory: aur
+        env:
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          digests=$(find . -type f -printf '%P\n' | sort | xargs sha256sum --)
+          printf 'digests<<END_OF_DIGESTS\n%s\nEND_OF_DIGESTS\n' "$digests" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aur-packages
+          path: aur
+          # .SRCINFO is a hidden file.
+          include-hidden-files: true
+          if-no-files-found: error
+
+  update-aur:
+    name: Update AUR packages
+    needs: [generate-aur]
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'aur' }}
+    runs-on: ubuntu-24.04
+    environment: aur
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Determine version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release tag
+        # Format-validate the resolved tag before downstream `gh` /
+        # shell / checksum-download steps interpolate it. See #1797.
+        uses: ./.github/actions/validate-release-tag
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur-packages
+          path: aur
+
+      - name: Require the generated files
+        working-directory: aur
+        env:
+          DIGESTS: ${{ needs.generate-aur.outputs.digests }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGESTS") <(find . -type f -printf '%P\n' | sort | xargs sha256sum --)
 
       - name: Push to AUR
         env:

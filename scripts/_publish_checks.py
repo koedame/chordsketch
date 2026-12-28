@@ -1753,7 +1753,7 @@ def aur_problems(version: str, runner: Runner = run) -> list[str]:
         runner(["git", "archive", f"--prefix=chordsketch-{version}/", "-o", str(directory / archive), "HEAD"], REPO_ROOT)
 
     files = tuple(f"aur/{pkg}/{name}" for pkg in AUR_PACKAGES for name in ("PKGBUILD", ".SRCINFO"))
-    outputs, problems, directory = generated("post-release.yml", "update-aur", "Generate PKGBUILD and .SRCINFO", files, version, runner, prepare=source_archive)
+    outputs, problems, directory = generated("post-release.yml", "generate-aur", "Generate PKGBUILD and .SRCINFO", files, version, runner, prepare=source_archive)
     try:
         if not outputs:
             return problems
@@ -1818,7 +1818,7 @@ SNAP_NAME = re.compile(r"^(?=.*[a-z])[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,39}$")
 
 def snap_problems(version: str, binary: Path, runner: Runner = run) -> list[str]:
     """Generate snapcraft.yaml as the release does and pack it with `binary` staged."""
-    outputs, problems, directory = generated("post-release.yml", "update-snap", "Generate snapcraft.yaml", ("snap/snapcraft.yaml",), version, runner)
+    outputs, problems, directory = generated("post-release.yml", "build-snap", "Generate snapcraft.yaml", ("snap/snapcraft.yaml",), version, runner)
     try:
         if not outputs:
             return problems
@@ -2260,9 +2260,9 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
         fabricated_release(directory, version)
         commit = runner(["git", "rev-parse", "HEAD"], REPO_ROOT).stdout.strip().splitlines()[-1]
         env = {"TAG": f"desktop-v{version}", "COMMIT": commit}
-        generated_files = run_release_step("desktop-release.yml", "update-flathub", "Generate Flathub files", directory, env, runner)
+        generated_files = run_release_step("desktop-release.yml", "flathub-files", "Generate Flathub files", directory, env, runner)
         if generated_files.returncode != 0:
-            return [f"desktop-release.yml `update-flathub` / `Generate Flathub files` failed:\n{tail(generated_files.stdout)}"]
+            return [f"desktop-release.yml `flathub-files` / `Generate Flathub files` failed:\n{tail(generated_files.stdout)}"]
         problems = []
         source = json.loads((directory / "flathub/chordsketch-source.json").read_text())
         if source != [{"type": "git", "url": "https://github.com/koedame/chordsketch.git", "tag": env["TAG"], "commit": commit}]:
