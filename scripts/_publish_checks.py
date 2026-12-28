@@ -1091,6 +1091,9 @@ def python_metadata_problems(label: str, metadata: dict[str, list[str]], has_des
     return problems
 
 
+PYTHON_CHECK_REQUIREMENTS = ".github/publish-checks/requirements.txt"
+
+
 def python_dist_problems(dist: Path, runner: Runner = run) -> list[str]:
     """Everything checkable about the sdist and wheels `maturin` wrote to `dist`."""
     sdists = sorted(dist.glob("*.tar.gz"))
@@ -1138,7 +1141,7 @@ def python_dist_problems(dist: Path, runner: Runner = run) -> list[str]:
         python = venv / "bin" / "python"
         steps = [
             [os.environ.get("PYTHON", "python3"), "-m", "venv", str(venv)],
-            [str(python), "-m", "pip", "install", "--quiet", "twine"],
+            [str(python), "-m", "pip", "install", "--quiet", "--require-hashes", "--only-binary", ":all:", "-r", str(REPO_ROOT / PYTHON_CHECK_REQUIREMENTS)],
         ]
         for step in steps:
             done = runner(step, Path(scratch))
@@ -1191,22 +1194,32 @@ def gem_spec_problems(label: str, spec: dict) -> list[str]:
 
 def gem_problems(directory: Path, runner: Runner = run) -> list[str]:
     """Build the gem from `directory` the way the release does, and check it."""
+    gem, problems = build_gem(directory, runner)
+    return problems if gem is None else problems + built_gem_problems(gem, runner)
+
+
+def build_gem(directory: Path, runner: Runner = run) -> tuple[Path | None, list[str]]:
+    """Build the gem from `directory`; the .gem (None if there is none) and the problems."""
     for stale in directory.glob("*.gem"):
         stale.unlink()
     built = runner(["gem", "build", "chordsketch.gemspec"], directory)
     problems = tool_warnings("gem build", built.stdout, prefix=GEM_WARNING)
     if built.returncode != 0:
-        return problems + [f"`gem build` failed:\n{tail(built.stdout)}"]
+        return None, problems + [f"`gem build` failed:\n{tail(built.stdout)}"]
     gems = sorted(directory.glob("*.gem"))
     if len(gems) != 1:
-        return problems + [f"`gem build` should write one .gem, found {[g.name for g in gems]}"]
-    gem = gems[0]
+        return None, problems + [f"`gem build` should write one .gem, found {[g.name for g in gems]}"]
+    return gems[0], problems
 
+
+def built_gem_problems(gem: Path, runner: Runner = run) -> list[str]:
+    """Everything checkable about a built gem, down to installing and loading it."""
+    directory = gem.parent
     spec = runner(["ruby", "-e", GEM_SPEC_JSON, str(gem)], directory)
     if spec.returncode != 0:
-        return problems + [f"could not read the gemspec out of {gem.name}:\n{tail(spec.stdout)}"]
+        return [f"could not read the gemspec out of {gem.name}:\n{tail(spec.stdout)}"]
     document = next(line for line in reversed(spec.stdout.splitlines()) if line.startswith("{"))
-    problems += gem_spec_problems(gem.name, json.loads(document))
+    problems = gem_spec_problems(gem.name, json.loads(document))
 
     with tarfile.open(gem) as outer:
         member = outer.extractfile("data.tar.gz")
@@ -2509,6 +2522,7 @@ PACKAGING_PATHS = (
     ".github/actions/rust-cache/*",
     ".github/actions/vscode-extension-build/*",
     ".github/actions/vscode-extension-publish-setup/*",
+    ".github/publish-checks/*",
     "ci/release-channels.toml",
     "packaging/*",
     "crates/*/scripts/*",
@@ -2525,6 +2539,7 @@ PACKAGING_PATHS = (
     "scripts/smoke-test-python.py",
     "scripts/swift_package.py",
     "scripts/test_publish_checks.py",
+    "scripts/test_publish_jobs.py",
     "scripts/test_publish_registries.py",
     "scripts/test_release.py",
     "scripts/test_swift_package.py",
