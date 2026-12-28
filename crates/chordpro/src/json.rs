@@ -24,8 +24,11 @@ use crate::ast::{
     LyricsLine, LyricsSegment, Metadata, Song,
 };
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::config::Config;
 use crate::inline_markup::{SpanAttributes, TextSpan};
-use crate::song_walk::{ChorusRecall, TransposedSong};
+use crate::render_result;
+use crate::song_walk::{ChorusRecall, SongTranspose, TransposedSong};
+use crate::warning::Warning;
 
 mod sealed {
     /// Keeps the JSON traits implementable only inside this crate, so
@@ -732,6 +735,96 @@ impl ToJson for DirectiveKind {
 // Tests
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Source to JSON
+// ---------------------------------------------------------------------------
+
+/// A ChordPro source parsed into the AST JSON, as [`parse_to_json`] returns it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ParsedJson {
+    /// The AST JSON document.
+    pub json: String,
+    /// What the lenient parser and the transposition walk reported.
+    pub warnings: Vec<Warning>,
+    /// The song-primary `{key}` as it sounds where it is declared, or `None`
+    /// when that is the authored key or it cannot be read as a key.
+    pub transposed_key: Option<String>,
+}
+
+/// Parse ChordPro source into the AST JSON.
+///
+/// `transpose` and the transposition of `config`, `{transpose}` and `{capo}`
+/// reach the AST as they reach the renderers. `{key}` values that can be read
+/// as a key are written in their canonical spelling.
+#[must_use]
+pub fn parse_to_json(input: &str, config: &Config, transpose: i8) -> ParsedJson {
+    let parsed = crate::parse_lenient_with_options(input, &crate::ParseOptions::default());
+    let mut warnings: Vec<Warning> = parsed.errors.iter().map(Warning::from).collect();
+
+    let mut song = parsed.song;
+    canonicalize_key_directives(&mut song);
+    render_result::validate_capo(&song, &mut warnings);
+    render_result::validate_keys(&song, &mut warnings);
+    render_result::validate_ambiguous_chords(&song, &mut warnings);
+    crate::song_walk::unclosed_sections(&song, &mut warnings);
+    let transpose_at_top = SongTranspose::new(&song, config, transpose, &mut warnings);
+    let walked = crate::song_walk::transpose_walk(&song, transpose_at_top.clone(), &mut warnings);
+    let transposed_key = sounding_primary_key(&song, &walked, &transpose_at_top);
+    ParsedJson {
+        json: walked.to_json_string(),
+        warnings,
+        transposed_key,
+    }
+}
+
+/// The song-primary `{key}` as displayed at the position that declares it.
+fn sounding_primary_key(
+    song: &Song,
+    walked: &TransposedSong,
+    transpose_at_top: &SongTranspose,
+) -> Option<String> {
+    let declaration = song.lines.iter().rposition(
+        |line| matches!(line, Line::Directive(d) if d.kind == DirectiveKind::Key && d.value.is_some()),
+    );
+    if let Some(index) = declaration {
+        return walked.sounding_keys.get(&index).cloned();
+    }
+    let top = transpose_at_top.at(&song.metadata);
+    let authored = song.metadata.key.as_deref()?;
+    top.key(authored)
+        .filter(|sounding| !top.is_identity() && sounding != authored)
+}
+
+/// Write every `{key}` value, and `metadata.key` / `keys`, in its canonical
+/// spelling (`Gm` and `Gmin` become `G minor`). Values that are not keys (chord
+/// extensions, no note-letter root) are left as written.
+fn canonicalize_key_directives(song: &mut Song) {
+    fn canon(v: &str) -> Option<String> {
+        crate::parse_key(v).map(|k| k.to_string())
+    }
+    for line in &mut song.lines {
+        if let Line::Directive(directive) = line {
+            let is_key = match &directive.kind {
+                DirectiveKind::Key => true,
+                DirectiveKind::Meta(name) => name.eq_ignore_ascii_case("key"),
+                _ => false,
+            };
+            if is_key && let Some(canonical) = directive.value.as_deref().and_then(canon) {
+                directive.value = Some(canonical);
+            }
+        }
+    }
+    if let Some(canonical) = song.metadata.key.as_deref().and_then(canon) {
+        song.metadata.key = Some(canonical);
+    }
+    for entry in &mut song.metadata.keys {
+        if let Some(canonical) = canon(entry) {
+            *entry = canonical;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1027,5 +1120,17 @@ mod tests {
         assert!(json.contains("\"recall\":{\"startLine\":2,\"lines\":["));
         assert!(json.contains("\"soundingKey\":\"Eb major\""));
         assert!(json.contains("\"name\":\"Eb\""));
+    }
+    #[test]
+    fn parse_to_json_reports_the_transposed_key_and_the_warnings() {
+        let parsed = parse_to_json("{key: C}\n{capo: 99}\n[C]Hi", &Config::defaults(), 2);
+        assert_eq!(parsed.transposed_key.as_deref(), Some("D major"));
+        assert!(
+            parsed
+                .warnings
+                .iter()
+                .any(|w| w.kind.as_str() == "invalid-capo")
+        );
+        assert!(parsed.json.contains("\"soundingKey\":\"D major\""));
     }
 }

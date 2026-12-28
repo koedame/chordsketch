@@ -70,11 +70,47 @@ impl From<BindingError> for ChordSketchError {
     }
 }
 
-/// Resolve a [`chordsketch_chordpro::config::Config`] from an optional JSON/preset string.
-fn resolve_config(
-    config_json: Option<String>,
-) -> Result<chordsketch_chordpro::config::Config, ChordSketchError> {
-    Ok(binding_error::resolve_config(config_json.as_deref())?)
+/// Options of the render and parse functions. Every field left out selects the
+/// default.
+#[derive(Clone, Debug, Default)]
+pub struct RenderOptions {
+    /// Configuration preset name (e.g. `"guitar"`, `"ukulele"`) or an inline
+    /// RRJSON configuration string.
+    pub config: Option<String>,
+    /// Semitone transposition offset applied on top of any in-file
+    /// `{transpose}` directive. Defaults to 0.
+    pub transpose: Option<i8>,
+}
+
+/// Options of [`chord_diagram_svg`].
+#[derive(Clone, Debug, Default)]
+pub struct ChordDiagramOptions {
+    /// Song-level voicings, consulted before the built-in database.
+    pub defines: Vec<ChordDefine>,
+    /// `"vertical"` (default) or `"horizontal"`, case-insensitive.
+    pub orientation: Option<String>,
+    /// Render the smaller diagram.
+    pub compact: bool,
+}
+
+/// Options of [`diagram_pitches`].
+#[derive(Clone, Debug, Default)]
+pub struct DiagramPitchesOptions {
+    /// Song-level voicings, consulted before the built-in database.
+    pub defines: Vec<ChordDefine>,
+}
+
+/// Resolve the configuration and transposition of a [`RenderOptions`].
+fn resolve_options(
+    options: Option<RenderOptions>,
+) -> Result<(chordsketch_chordpro::config::Config, i8), ChordSketchError> {
+    let options = options.unwrap_or_default();
+    let config = binding_error::resolve_config(options.config.as_deref())?;
+    Ok((config, options.transpose.unwrap_or(0)))
+}
+
+fn define_pairs(defines: Vec<ChordDefine>) -> Vec<(String, String)> {
+    defines.into_iter().map(|d| (d.name, d.raw)).collect()
 }
 
 /// Forward each warning in a [`RenderResult`] to `eprintln!` and unwrap the output.
@@ -91,69 +127,104 @@ fn flush_warnings<T>(result: RenderResult<T>) -> T {
 /// Parse ChordPro input and render as plain text.
 ///
 /// The lenient parser produces a best-effort result even when the input
-/// contains errors: a line it cannot read is left out of the output.
+/// contains errors: a line it cannot read is left out of the output. Parse and
+/// render warnings are forwarded to stderr; [`render_text_with_warnings`] returns them instead.
 ///
-/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
-/// forwarded to stderr via `flush_warnings`.
+/// `options.transpose` accepts the full `i8` range. If the combined offset
+/// (option plus in-file directive) saturates it, the offset is clamped and a
+/// warning is emitted.
 ///
-/// # Parameters
+/// # Errors
 ///
-/// * `transpose` — semitone transposition offset applied on top of any
-///   in-file `{transpose}` directives. Accepts the full `i8` range
-///   (`-128..=127`); musically meaningful values are typically `-24..=24`
-///   (two octaves). If the combined offset (API value + in-file directive)
-///   saturates the `i8` range, it is clamped and a warning is emitted.
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_text(
+pub fn render_text(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<String, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_text::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_text::render_songs_with_warnings(songs, transpose, &config)
     })))
 }
 
 /// Parse ChordPro input and render as an HTML document.
 ///
 /// The lenient parser produces a best-effort result even when the input
-/// contains errors: a line it cannot read is left out of the output.
+/// contains errors: a line it cannot read is left out of the output. Parse and
+/// render warnings are forwarded to stderr; [`render_html_with_warnings`] returns them instead.
 ///
-/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
-/// forwarded to stderr via `flush_warnings`.
+/// `options.transpose` accepts the full `i8` range. If the combined offset
+/// (option plus in-file directive) saturates it, the offset is clamped and a
+/// warning is emitted.
 ///
-/// See [`parse_and_render_text`] for `transpose` parameter documentation.
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_html(
+pub fn render_html(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<String, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_html::render_songs_with_warnings(songs, transpose, &config)
     })))
 }
 
 /// Parse ChordPro input and render as a PDF document.
 ///
 /// The lenient parser produces a best-effort result even when the input
-/// contains errors: a line it cannot read is left out of the output.
+/// contains errors: a line it cannot read is left out of the output. Parse and
+/// render warnings are forwarded to stderr; [`render_pdf_with_warnings`] returns them instead.
 ///
-/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
-/// forwarded to stderr via `flush_warnings`.
+/// `options.transpose` accepts the full `i8` range. If the combined offset
+/// (option plus in-file directive) saturates it, the offset is clamped and a
+/// warning is emitted.
 ///
-/// See [`parse_and_render_text`] for `transpose` parameter documentation.
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_pdf(
+pub fn render_pdf(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<Vec<u8>, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose, &config)
+    })))
+}
+
+/// Parse ChordPro input and render as a body-only HTML fragment.
+///
+/// The returned string is just the `<article class="song">...</article>`
+/// markup, for hosts that supply their own document envelope. Pair with
+/// [`render_html_css`] to obtain the matching stylesheet.
+///
+/// The lenient parser produces a best-effort result even when the input
+/// contains errors: a line it cannot read is left out of the output. Parse and
+/// render warnings are forwarded to stderr; [`render_html_body_with_warnings`] returns them instead.
+///
+/// `options.transpose` accepts the full `i8` range. If the combined offset
+/// (option plus in-file directive) saturates it, the offset is clamped and a
+/// warning is emitted.
+///
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
+#[must_use = "callers must handle parse and render errors"]
+pub fn render_html_body(
+    input: String,
+    options: Option<RenderOptions>,
+) -> Result<String, ChordSketchError> {
+    let (config, transpose) = resolve_options(options)?;
+    Ok(flush_warnings(render_lenient(&input, |songs| {
+        chordsketch_render_html::render_songs_body_with_warnings(songs, transpose, &config)
     })))
 }
 
@@ -193,11 +264,9 @@ fn binding_warnings(
 
 /// Structured render result for text / HTML output.
 ///
-/// Returned by [`parse_and_render_text_with_warnings`] and
-/// [`parse_and_render_html_with_warnings`]. See #1827 for the
-/// cross-binding rationale; the plain `parse_and_render_*` variants
-/// forward warnings to stderr via `eprintln!`, which UniFFI-based
-/// consumers (Python, Swift, Kotlin, Ruby) cannot capture structurally.
+/// Returned by the `*_with_warnings` render functions; the plain render
+/// functions forward warnings to stderr instead, which UniFFI-based consumers
+/// (Python, Swift, Kotlin, Ruby) cannot capture structurally.
 #[derive(Debug)]
 pub struct TextRenderWithWarnings {
     /// Rendered text / HTML output.
@@ -217,20 +286,16 @@ pub struct PdfRenderWithWarnings {
     pub warnings: Vec<ChordSketchWarning>,
 }
 
-/// Parse ChordPro input, render as plain text, and return warnings
-/// alongside the output instead of forwarding them to stderr.
-///
-/// See [`parse_and_render_text`] for the parameter contract and
-/// [`TextRenderWithWarnings`] for the warnings contract.
+/// [`render_text`] together with the warnings, which are returned instead of
+/// being forwarded to stderr.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_text_with_warnings(
+pub fn render_text_with_warnings(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_text::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_text::render_songs_with_warnings(songs, transpose, &config)
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -238,19 +303,15 @@ pub fn parse_and_render_text_with_warnings(
     })
 }
 
-/// Parse ChordPro input, render as an HTML document, and return warnings
-/// alongside the output.
-///
-/// See [`parse_and_render_text_with_warnings`] for the warnings contract.
+/// [`render_html`] together with the warnings.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_html_with_warnings(
+pub fn render_html_with_warnings(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_html::render_songs_with_warnings(songs, transpose, &config)
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -258,19 +319,15 @@ pub fn parse_and_render_html_with_warnings(
     })
 }
 
-/// Parse ChordPro input, render as a PDF document, and return warnings
-/// alongside the byte stream.
-///
-/// See [`parse_and_render_text_with_warnings`] for the warnings contract.
+/// [`render_pdf`] together with the warnings.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_pdf_with_warnings(
+pub fn render_pdf_with_warnings(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<PdfRenderWithWarnings, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose, &config)
     });
     Ok(PdfRenderWithWarnings {
         output: result.output,
@@ -278,66 +335,15 @@ pub fn parse_and_render_pdf_with_warnings(
     })
 }
 
-/// Parse ChordPro input and render as a body-only HTML fragment.
-///
-/// Unlike [`parse_and_render_html`], the returned string is just the
-/// `<article class="song">...</article>` markup — no `<!DOCTYPE>`, `<html>`,
-/// `<head>`, `<title>`, or embedded `<style>` block. Use this from
-/// hosts that supply their own document envelope so the rendered
-/// chord-over-lyrics layout does not depend on HTML5's nested-document
-/// recovery rules — see #2279.
-///
-/// Pair with [`render_html_css`] to obtain the matching stylesheet.
-///
-/// Parse and render warnings are forwarded to stderr via `flush_warnings`. Use
-/// [`parse_and_render_html_body_with_warnings`] to capture them
-/// programmatically.
-///
-/// See [`parse_and_render_text`] for `transpose` parameter documentation.
-///
-/// # Errors
-///
-/// Returns [`ChordSketchError::InvalidConfig`] when `config_json` cannot
-/// be parsed.
+/// [`render_html_body`] together with the warnings.
 #[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_html_body(
+pub fn render_html_body_with_warnings(
     input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
-) -> Result<String, ChordSketchError> {
-    let config = resolve_config(config_json)?;
-    Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_body_with_warnings(
-            songs,
-            transpose.unwrap_or(0),
-            &config,
-        )
-    })))
-}
-
-/// Parse ChordPro input, render as a body-only HTML fragment, and return
-/// warnings alongside the output.
-///
-/// See [`parse_and_render_html_body`] for the body-only contract and
-/// [`parse_and_render_text_with_warnings`] for the warnings contract.
-///
-/// # Errors
-///
-/// Returns [`ChordSketchError::InvalidConfig`] when `config_json` cannot
-/// be parsed.
-#[must_use = "callers must handle parse and render errors"]
-pub fn parse_and_render_html_body_with_warnings(
-    input: String,
-    config_json: Option<String>,
-    transpose: Option<i8>,
+    options: Option<RenderOptions>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+    let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_body_with_warnings(
-            songs,
-            transpose.unwrap_or(0),
-            &config,
-        )
+        chordsketch_render_html::render_songs_body_with_warnings(songs, transpose, &config)
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -345,33 +351,68 @@ pub fn parse_and_render_html_body_with_warnings(
     })
 }
 
-/// Returns the canonical chord-over-lyrics CSS that
-/// [`parse_and_render_html`] embeds inside `<style>`.
-///
-/// Pair with [`parse_and_render_html_body`] when the consumer is
-/// supplying its own document envelope.
-#[must_use]
-pub fn render_html_css() -> String {
-    chordsketch_render_html::render_html_css()
-}
-
-/// Variant of [`render_html_css`] that honours `settings.wraplines` from
-/// the supplied config (R6.100.0). When `wraplines` is false, the `.line`
-/// rule emits `flex-wrap: nowrap` so chord/lyric runs preserve the source
-/// line structure instead of reflowing onto subsequent rows.
+/// Returns the chord-over-lyrics CSS that [`render_html`] embeds inside
+/// `<style>`. When `settings.wraplines` of the configuration is false, the
+/// `.line` rule emits `flex-wrap: nowrap` so chord/lyric runs keep the source
+/// line structure. `options.transpose` has no effect.
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::InvalidConfig`] when `config_json` cannot
-/// be parsed.
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
 #[must_use = "callers must handle render errors"]
-pub fn render_html_css_with_config_json(
-    config_json: Option<String>,
-) -> Result<String, ChordSketchError> {
-    let config = resolve_config(config_json)?;
+pub fn render_html_css(options: Option<RenderOptions>) -> Result<String, ChordSketchError> {
+    let (config, _) = resolve_options(options)?;
     Ok(chordsketch_render_html::render_html_css_with_config(
         &config,
     ))
+}
+
+/// Result of [`parse_chordpro_with_warnings`].
+#[derive(Debug)]
+pub struct ParseChordproResult {
+    /// The song AST as a JSON string.
+    pub ast: String,
+    /// Warnings of the parse.
+    pub warnings: Vec<ChordSketchWarning>,
+    /// The song's `{key}` after transposition; absent when unchanged.
+    pub transposed_key: Option<String>,
+}
+
+/// Parse ChordPro input into an AST JSON document.
+///
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
+#[must_use = "callers must handle parse errors"]
+pub fn parse_chordpro(
+    input: String,
+    options: Option<RenderOptions>,
+) -> Result<String, ChordSketchError> {
+    let (config, transpose) = resolve_options(options)?;
+    Ok(chordsketch_chordpro::json::parse_to_json(&input, &config, transpose).json)
+}
+
+/// [`parse_chordpro`] together with the warnings of the parse and the sounding
+/// key.
+///
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidConfig`] when `options.config` cannot be
+/// resolved.
+#[must_use = "callers must handle parse errors"]
+pub fn parse_chordpro_with_warnings(
+    input: String,
+    options: Option<RenderOptions>,
+) -> Result<ParseChordproResult, ChordSketchError> {
+    let (config, transpose) = resolve_options(options)?;
+    let parsed = chordsketch_chordpro::json::parse_to_json(&input, &config, transpose);
+    Ok(ParseChordproResult {
+        ast: parsed.json,
+        warnings: binding_warnings(parsed.warnings),
+        transposed_key: parsed.transposed_key,
+    })
 }
 
 /// A single validation issue reported by [`validate`].
@@ -439,14 +480,12 @@ pub fn chord_pitches(chord: String) -> Option<Vec<u8>> {
 /// Fretted instruments (`"guitar"`, `"ukulele"` / `"uke"`, `"charango"`) return one pitch
 /// per non-muted string in string (strum) order, keeping octave doublings;
 /// keyboard instruments (`"piano"`, `"keyboard"`, `"keys"`) return the
-/// highlighted keys. `defines` is the same `(name, raw)` list
-/// [`chord_diagram_svg_with_defines`] consults (ignored for keyboard, matching
-/// the SVG path). `frets_shown` is fixed at `5` to match the SVG path so a
-/// diagram and its audio resolve to the same voicing.
+/// highlighted keys. `options.defines` is the same list [`chord_diagram_svg`]
+/// consults (ignored for keyboard, matching the SVG path).
 ///
 /// The accepted instrument set is the core's
 /// [`chordsketch_chordpro::diagram_instrument`] set, shared with
-/// [`chord_diagram_svg_with_defines_orientation`], so the audio surface never
+/// [`chord_diagram_svg`], so the audio surface never
 /// sounds an instrument that has no drawable diagram on the same binding.
 /// Returns `Ok(None)` when no diagram is available for the chord.
 ///
@@ -458,10 +497,9 @@ pub fn chord_pitches(chord: String) -> Option<Vec<u8>> {
 pub fn diagram_pitches(
     chord: String,
     instrument: String,
-    defines: Vec<ChordDefine>,
+    options: Option<DiagramPitchesOptions>,
 ) -> Result<Option<Vec<u8>>, ChordSketchError> {
-    let defines_pairs: Vec<(String, String)> =
-        defines.into_iter().map(|d| (d.name, d.raw)).collect();
+    let defines_pairs = define_pairs(options.unwrap_or_default().defines);
     Ok(
         chordsketch_chordpro::diagram_instrument::pitches(&chord, &instrument, &defines_pairs)
             .map_err(BindingError::from)?,
@@ -540,128 +578,51 @@ pub fn key_tonic_triad(key: String) -> Option<Vec<u8>> {
     chordsketch_chordpro::key_tonic_triad(&key)
 }
 
-/// Look up an SVG chord diagram for the given chord name and
-/// instrument. Mirrors the WASM `chord_diagram_svg` export
-/// added in #2164 and the NAPI `chordDiagramSvg` export added
-/// in #2167.
+/// Look up an SVG chord diagram for the given chord name and instrument.
 ///
-/// `instrument` accepts (case-insensitive): `"guitar"`,
-/// `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases
-/// `"keyboard"`, `"keys"`). `chord` is a standard ChordPro
-/// chord name. Flat spellings are normalised to sharps via the
-/// same path the core voicing-database lookup uses.
+/// `instrument` accepts (case-insensitive): `"guitar"`, `"ukulele"` (alias
+/// `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`).
+/// Flat spellings are normalised to sharps by the voicing-database lookup.
+/// `options.defines` are consulted before the built-in voicings,
+/// `options.orientation` selects the layout (horizontal is reader view: high
+/// pitch on top) and `options.compact` renders the smaller diagram.
 ///
-/// Returns `Ok(Some(svg))` for known `(chord, instrument)`
-/// pairs, `Ok(None)` when the database has no entry, and
-/// `Err(ChordSketchError::UnknownInstrument)` when the instrument
-/// is not supported.
+/// Returns `Ok(None)` when there is no voicing for this `(chord, instrument)`
+/// pair.
 ///
 /// # Errors
 ///
-/// Returns [`ChordSketchError::UnknownInstrument`] when
-/// `instrument` is not one of the supported values.
+/// Returns [`ChordSketchError::UnknownInstrument`] when `instrument` is not
+/// one of the supported values and [`ChordSketchError::InvalidArgument`] for
+/// an unknown `options.orientation`.
 #[must_use = "callers must handle the unknown-instrument error"]
 pub fn chord_diagram_svg(
     chord: String,
     instrument: String,
-) -> Result<Option<String>, ChordSketchError> {
-    chord_diagram_svg_with_defines(chord, instrument, Vec::new())
-}
-
-/// Like [`chord_diagram_svg`], but consults song-level
-/// `{define}` voicings before falling back to the built-in
-/// voicing database. `defines` is a list of `(chord_name, raw)`
-/// tuples — `raw` is the directive body (e.g.
-/// `"base-fret 1 frets 3 3 0 0 1 3"`). Mirrors
-/// `chordsketch_chordpro::lookup_diagram`'s
-/// "song-level defines take priority" rule so user-defined
-/// chords show up here exactly like the Rust HTML renderer's
-/// `<section class="chord-diagrams">` block. Sister-site to
-/// the wasm `chordDiagramSvgWithDefines` and NAPI
-/// `chordDiagramSvgWithDefines` exports.
-///
-/// `defines` is bounded at parse time by the parser's
-/// `MAX_METADATA_ENTRIES = 1000` cap; callers constructing
-/// the list directly SHOULD stay under the same bound.
-///
-/// # Errors
-///
-/// Returns [`ChordSketchError::UnknownInstrument`] when
-/// `instrument` is not one of the supported values.
-#[must_use = "callers must handle the unknown-instrument error"]
-pub fn chord_diagram_svg_with_defines(
-    chord: String,
-    instrument: String,
-    defines: Vec<ChordDefine>,
-) -> Result<Option<String>, ChordSketchError> {
-    chord_diagram_svg_with_defines_orientation(chord, instrument, defines, None)
-}
-
-/// Variant of [`chord_diagram_svg`] that accepts a diagram orientation as
-/// an optional string (#2572).
-///
-/// `orientation` accepts `"vertical"` (default) or `"horizontal"`
-/// (case-insensitive). Horizontal mode is reader-view only
-/// (high pitch on top). `None` selects the default.
-///
-/// # Errors
-///
-/// Returns [`ChordSketchError::InvalidArgument`] for any other orientation
-/// string, and otherwise the same errors as [`chord_diagram_svg`].
-#[must_use = "callers must handle the unknown-instrument error"]
-pub fn chord_diagram_svg_with_orientation(
-    chord: String,
-    instrument: String,
-    orientation: Option<String>,
-) -> Result<Option<String>, ChordSketchError> {
-    chord_diagram_svg_with_defines_orientation(chord, instrument, Vec::new(), orientation)
-}
-
-/// Combination of [`chord_diagram_svg_with_defines`] and
-/// [`chord_diagram_svg_with_orientation`] (#2572) — the full FFI surface
-/// used by Swift / Kotlin / Ruby / Python consumers that need both song-
-/// level `{define}` overrides and the orientation knob.
-///
-/// # Errors
-///
-/// Returns [`ChordSketchError::InvalidArgument`] for an unrecognised
-/// `orientation`, and otherwise the same errors as
-/// [`chord_diagram_svg_with_defines`].
-#[must_use = "callers must handle the unknown-instrument error"]
-pub fn chord_diagram_svg_with_defines_orientation(
-    chord: String,
-    instrument: String,
-    defines: Vec<ChordDefine>,
-    orientation: Option<String>,
+    options: Option<ChordDiagramOptions>,
 ) -> Result<Option<String>, ChordSketchError> {
     use chordsketch_chordpro::chord_diagram::DiagramSize;
 
-    let defines_pairs: Vec<(String, String)> =
-        defines.into_iter().map(|d| (d.name, d.raw)).collect();
-    let orientation = binding_error::check_orientation(orientation.as_deref())?;
+    let options = options.unwrap_or_default();
+    let orientation = binding_error::check_orientation(options.orientation.as_deref())?;
+    let size = if options.compact {
+        DiagramSize::Compact
+    } else {
+        DiagramSize::Regular
+    };
     Ok(chordsketch_chordpro::diagram_instrument::render_svg(
         &chord,
         &instrument,
-        &defines_pairs,
+        &define_pairs(options.defines),
         orientation,
-        DiagramSize::Regular,
+        size,
     )
     .map_err(BindingError::from)?)
 }
 
-/// A single `{define: <name> <raw>}` voicing entry — the
-/// `(chord_name, raw)` tuple [`chord_diagram_svg_with_defines`]
-/// consults before falling back to the built-in voicing
-/// database. `raw` is the directive body (e.g.
-/// `"base-fret 1 frets 3 3 0 0 1 3"`), matching the same shape
-/// `chordsketch_chordpro::lookup_diagram` accepts.
-///
-/// Exposed as a UniFFI record so callers in Python / Swift /
-/// Kotlin / Ruby can build the list as a native struct array.
-/// (Declared in `chordsketch.udl`. The Rust struct definition
-/// matches the UDL `dictionary ChordDefine { string name; string
-/// raw; };` declaration — UniFFI's UDL-driven scaffolding
-/// expects the field names and types to line up exactly.)
+/// A single `{define: <name> <raw>}` voicing entry, consulted before the
+/// built-in voicing database. `raw` is the directive body (e.g.
+/// `"base-fret 1 frets 3 3 0 0 1 3"`).
 #[derive(Clone, Debug)]
 pub struct ChordDefine {
     /// Chord name (e.g. `"Gsus4"`, `"C#m7"`).
@@ -858,6 +819,56 @@ pub fn render_ireal_pdf(input: String) -> Result<Vec<u8>, ChordSketchError> {
     .map_err(|e| BindingError::render_failed("PDF", e))?)
 }
 
+/// Return the typography spans of a chord given as AST JSON, as a JSON string.
+///
+/// # Errors
+///
+/// Returns [`ChordSketchError::InvalidArgument`] when `chord_json` is not
+/// valid AST-shaped JSON.
+#[must_use = "callers must handle JSON-shape errors"]
+pub fn chord_typography(chord_json: String) -> Result<String, ChordSketchError> {
+    Ok(chordsketch_render_ireal::chord_typography_json(&chord_json)
+        .map_err(|e| BindingError::invalid_argument(format!("invalid chord JSON: {e}")))?)
+}
+
+/// A single directive-catalog entry returned by [`list_directives`].
+#[derive(Clone, Debug)]
+pub struct DirectiveInfo {
+    /// Canonical directive name.
+    pub name: String,
+    /// Recognised aliases.
+    pub aliases: Vec<String>,
+    /// `"none"`, `"freeform"` or `"enum"`.
+    pub value_kind: String,
+    /// Allowed values when `value_kind` is `"enum"`; empty otherwise.
+    pub values: Vec<String>,
+    /// One-line summary of the directive.
+    pub summary: String,
+}
+
+/// Return the ChordPro directive catalog.
+#[must_use]
+pub fn list_directives() -> Vec<DirectiveInfo> {
+    chordsketch_chordpro::directive_catalog::directives()
+        .iter()
+        .map(|d| DirectiveInfo {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
+        })
+        .collect()
+}
+
+/// Return the allowed values of an enum-valued directive (alias-aware), or
+/// `None` for other directives and unknown names.
+#[must_use]
+pub fn directive_value_options(name: String) -> Option<Vec<String>> {
+    chordsketch_chordpro::directive_catalog::directive_value_options(&name)
+        .map(|values| values.iter().map(|v| (*v).to_string()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,7 +877,7 @@ mod tests {
 
     #[test]
     fn test_render_text() {
-        let result = parse_and_render_text(MINIMAL_INPUT.to_string(), None, None);
+        let result = render_text(MINIMAL_INPUT.to_string(), None);
         assert!(result.is_ok());
         let text = result.unwrap();
         assert!(text.contains("Test"));
@@ -875,7 +886,7 @@ mod tests {
 
     #[test]
     fn test_render_html() {
-        let result = parse_and_render_html(MINIMAL_INPUT.to_string(), None, None);
+        let result = render_html(MINIMAL_INPUT.to_string(), None);
         assert!(result.is_ok());
         let html = result.unwrap();
         assert!(html.contains("Test"));
@@ -883,7 +894,7 @@ mod tests {
 
     #[test]
     fn test_render_pdf() {
-        let result = parse_and_render_pdf(MINIMAL_INPUT.to_string(), None, None);
+        let result = render_pdf(MINIMAL_INPUT.to_string(), None);
         assert!(result.is_ok());
         let bytes = result.unwrap();
         assert!(bytes.starts_with(b"%PDF"));
@@ -891,33 +902,48 @@ mod tests {
 
     #[test]
     fn test_render_with_transpose() {
-        let result = parse_and_render_text(MINIMAL_INPUT.to_string(), None, Some(2));
+        let result = render_text(
+            MINIMAL_INPUT.to_string(),
+            Some(RenderOptions {
+                transpose: Some(2),
+                ..RenderOptions::default()
+            }),
+        );
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_render_with_preset_config() {
-        let result =
-            parse_and_render_text(MINIMAL_INPUT.to_string(), Some("guitar".to_string()), None);
+        let result = render_text(
+            MINIMAL_INPUT.to_string(),
+            Some(RenderOptions {
+                config: Some("guitar".to_string()),
+                ..RenderOptions::default()
+            }),
+        );
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_render_with_rrjson_config() {
-        let result = parse_and_render_text(
+        let result = render_text(
             MINIMAL_INPUT.to_string(),
-            Some(r#"{ "settings": { "transpose": 2 } }"#.to_string()),
-            None,
+            Some(RenderOptions {
+                config: Some(r#"{ "settings": { "transpose": 2 } }"#.to_string()),
+                ..RenderOptions::default()
+            }),
         );
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_invalid_config() {
-        let result = parse_and_render_text(
+        let result = render_text(
             MINIMAL_INPUT.to_string(),
-            Some("{ invalid rrjson !!!".to_string()),
-            None,
+            Some(RenderOptions {
+                config: Some("{ invalid rrjson !!!".to_string()),
+                ..RenderOptions::default()
+            }),
         );
         assert!(result.is_err());
         match result.unwrap_err() {
@@ -959,7 +985,7 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_known_guitar() {
-        let svg = chord_diagram_svg("Am".to_string(), "guitar".to_string()).unwrap();
+        let svg = chord_diagram_svg("Am".to_string(), "guitar".to_string(), None).unwrap();
         let svg = svg.expect("Am should be in the built-in guitar voicing database");
         assert!(svg.contains("<svg"), "expected inline SVG, got: {svg}");
         assert!(svg.contains("Am"));
@@ -967,7 +993,7 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_known_piano() {
-        let svg = chord_diagram_svg("C".to_string(), "piano".to_string()).unwrap();
+        let svg = chord_diagram_svg("C".to_string(), "piano".to_string(), None).unwrap();
         let svg = svg.expect("C should be in the built-in piano voicing database");
         assert!(svg.contains("<svg"));
     }
@@ -977,13 +1003,13 @@ mod tests {
         // A chord name the database has no voicing for must return
         // `Ok(None)` rather than an error — hosts pattern-match on
         // the optional to render a "chord not found" fallback.
-        let svg = chord_diagram_svg("ZZZ7sus4".to_string(), "guitar".to_string()).unwrap();
+        let svg = chord_diagram_svg("ZZZ7sus4".to_string(), "guitar".to_string(), None).unwrap();
         assert!(svg.is_none());
     }
 
     #[test]
     fn test_chord_diagram_svg_unknown_instrument_errors() {
-        let err = chord_diagram_svg("C".to_string(), "theremin".to_string())
+        let err = chord_diagram_svg("C".to_string(), "theremin".to_string(), None)
             .expect_err("unsupported instrument should reject");
         match err {
             ChordSketchError::UnknownInstrument { reason } => {
@@ -996,19 +1022,26 @@ mod tests {
     #[test]
     fn test_chord_diagram_svg_instrument_aliases() {
         // `"uke"` should route through the same path as `"ukulele"`.
-        let svg = chord_diagram_svg("Am".to_string(), "uke".to_string()).unwrap();
+        let svg = chord_diagram_svg("Am".to_string(), "uke".to_string(), None).unwrap();
         assert!(svg.is_some());
         // `"keyboard"` should route through the piano branch.
-        let svg = chord_diagram_svg("C".to_string(), "keyboard".to_string()).unwrap();
+        let svg = chord_diagram_svg("C".to_string(), "keyboard".to_string(), None).unwrap();
         assert!(svg.is_some());
     }
 
+    fn oriented(orientation: &str) -> ChordDiagramOptions {
+        ChordDiagramOptions {
+            orientation: Some(orientation.to_string()),
+            ..ChordDiagramOptions::default()
+        }
+    }
+
     #[test]
-    fn chord_diagram_svg_with_orientation_horizontal_emits_horizontal_class() {
-        let svg = chord_diagram_svg_with_orientation(
+    fn chord_diagram_svg_orientation_horizontal_emits_horizontal_class() {
+        let svg = chord_diagram_svg(
             "Am".to_string(),
             "guitar".to_string(),
-            Some("horizontal".to_string()),
+            Some(oriented("horizontal")),
         )
         .unwrap()
         .expect("Am voicing should exist for guitar");
@@ -1019,25 +1052,26 @@ mod tests {
     }
 
     #[test]
-    fn chord_diagram_svg_with_orientation_defaults_to_vertical() {
-        // None orientation must match the legacy chord_diagram_svg output
-        // byte-for-byte so existing consumers see no change.
-        let legacy = chord_diagram_svg("Am".to_string(), "guitar".to_string())
+    fn chord_diagram_svg_orientation_defaults_to_vertical() {
+        let default = chord_diagram_svg("Am".to_string(), "guitar".to_string(), None)
             .unwrap()
             .unwrap();
-        let oriented =
-            chord_diagram_svg_with_orientation("Am".to_string(), "guitar".to_string(), None)
-                .unwrap()
-                .unwrap();
-        assert_eq!(legacy, oriented);
+        let vertical = chord_diagram_svg(
+            "Am".to_string(),
+            "guitar".to_string(),
+            Some(oriented("vertical")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(default, vertical);
     }
 
     #[test]
-    fn chord_diagram_svg_with_orientation_unknown_orientation_errors() {
-        let result = chord_diagram_svg_with_orientation(
+    fn chord_diagram_svg_unknown_orientation_errors() {
+        let result = chord_diagram_svg(
             "Am".to_string(),
             "guitar".to_string(),
-            Some("nonsense".to_string()),
+            Some(oriented("nonsense")),
         );
         assert!(
             matches!(result, Err(ChordSketchError::InvalidArgument { .. })),
@@ -1046,17 +1080,83 @@ mod tests {
     }
 
     #[test]
-    fn chord_diagram_svg_with_defines_orientation_passes_both_through() {
+    fn chord_diagram_svg_compact_differs_from_regular() {
+        let regular = chord_diagram_svg("Am".to_string(), "guitar".to_string(), None).unwrap();
+        let compact = chord_diagram_svg(
+            "Am".to_string(),
+            "guitar".to_string(),
+            Some(ChordDiagramOptions {
+                compact: true,
+                ..ChordDiagramOptions::default()
+            }),
+        )
+        .unwrap();
+        assert!(compact.is_some());
+        assert_ne!(regular, compact);
+    }
+
+    #[test]
+    fn parse_chordpro_returns_the_ast_and_the_transposed_key() {
+        let options = RenderOptions {
+            transpose: Some(2),
+            ..RenderOptions::default()
+        };
+        let result = parse_chordpro_with_warnings(
+            "{key: C}\n{capo: 99}\n[C]Hi".to_string(),
+            Some(options.clone()),
+        )
+        .unwrap();
+        assert_eq!(result.transposed_key.as_deref(), Some("D major"));
+        assert!(result.warnings.iter().any(|w| w.kind == "invalid-capo"));
+        assert_eq!(
+            parse_chordpro("{key: C}\n{capo: 99}\n[C]Hi".to_string(), Some(options)).unwrap(),
+            result.ast
+        );
+    }
+
+    #[test]
+    fn chord_typography_returns_spans_and_rejects_bad_json() {
+        let chord = r#"{"root":{"note":"C","accidental":"natural"},"quality":{"kind":"minor7"},"bass":null}"#;
+        assert!(
+            chord_typography(chord.to_string())
+                .unwrap()
+                .starts_with("{\"spans\":[")
+        );
+        assert!(matches!(
+            chord_typography("not json".to_string()),
+            Err(ChordSketchError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn directive_catalog_is_exposed() {
+        let diagrams = list_directives()
+            .into_iter()
+            .find(|d| d.name == "diagrams")
+            .expect("the catalog lists diagrams");
+        assert_eq!(diagrams.value_kind, "enum");
+        assert_eq!(
+            directive_value_options("diagrams".to_string()),
+            Some(diagrams.values)
+        );
+        assert_eq!(directive_value_options("title".to_string()), None);
+    }
+
+    #[test]
+    fn chord_diagram_svg_defines_and_orientation_pass_both_through() {
         // Combined surface honours both the song-level define and the
         // orientation knob.
-        let svg = chord_diagram_svg_with_defines_orientation(
+        let svg = chord_diagram_svg(
             "Bm".to_string(),
             "guitar".to_string(),
-            vec![ChordDefine {
-                name: "Bm".to_string(),
-                raw: "base-fret 2 frets 1 3 4 4 3 1".to_string(),
-            }],
-            Some("horizontal".to_string()),
+            Some(ChordDiagramOptions {
+                defines: vec![ChordDefine {
+                    name: "Bm".to_string(),
+                    raw: "base-fret 2 frets 1 3 4 4 3 1".to_string(),
+                }],
+                orientation: Some("horizontal".to_string()),
+                ..ChordDiagramOptions::default()
+            }),
         )
         .unwrap()
         .expect("custom Bm define should be resolved");
@@ -1071,7 +1171,7 @@ mod tests {
         // lenient parser still yields a song that can be rendered.
         // Callers who want diagnostics should call validate() separately.
         let input = "{title: Warn}\n[C]Hello [G\nWorld".to_string();
-        let result = parse_and_render_text(input.clone(), None, None);
+        let result = render_text(input.clone(), None);
         assert!(result.is_ok(), "render should succeed despite parse errors");
         let text = result.unwrap();
         assert!(text.contains("Warn"), "title should be rendered");
@@ -1087,7 +1187,7 @@ mod tests {
     #[test]
     fn test_roundtrip_text() {
         let input = "{title: Roundtrip Test}\n{subtitle: FFI}\n\n[Am]First [G]line\n[C]Second line";
-        let result = parse_and_render_text(input.to_string(), None, None);
+        let result = render_text(input.to_string(), None);
         assert!(result.is_ok());
         let text = result.unwrap();
         assert!(text.contains("Roundtrip Test"));
@@ -1098,7 +1198,7 @@ mod tests {
     #[test]
     fn test_roundtrip_html() {
         let input = "{title: Roundtrip Test}\n[Am]Hello [G]World";
-        let result = parse_and_render_html(input.to_string(), None, None);
+        let result = render_html(input.to_string(), None);
         assert!(result.is_ok());
         let html = result.unwrap();
         assert!(html.contains("Roundtrip Test"));
@@ -1108,7 +1208,7 @@ mod tests {
     #[test]
     fn test_roundtrip_pdf() {
         let input = "{title: PDF Roundtrip}\n[C]Test";
-        let result = parse_and_render_pdf(input.to_string(), None, None);
+        let result = render_pdf(input.to_string(), None);
         assert!(result.is_ok());
         let bytes = result.unwrap();
         assert!(!bytes.is_empty());
@@ -1120,10 +1220,10 @@ mod tests {
     #[test]
     fn test_with_warnings_renders_report_syntax_errors_with_their_position() {
         let input = "{title: T}\n[C]kept\n[G]lost [Am line".to_string();
-        let text = parse_and_render_text_with_warnings(input.clone(), None, None).unwrap();
-        let html = parse_and_render_html_with_warnings(input.clone(), None, None).unwrap();
-        let body = parse_and_render_html_body_with_warnings(input.clone(), None, None).unwrap();
-        let pdf = parse_and_render_pdf_with_warnings(input, None, None).unwrap();
+        let text = render_text_with_warnings(input.clone(), None).unwrap();
+        let html = render_html_with_warnings(input.clone(), None).unwrap();
+        let body = render_html_body_with_warnings(input.clone(), None).unwrap();
+        let pdf = render_pdf_with_warnings(input, None).unwrap();
         for warnings in [text.warnings, html.warnings, body.warnings, pdf.warnings] {
             let warning = warnings
                 .iter()
@@ -1135,8 +1235,7 @@ mod tests {
 
     #[test]
     fn test_render_text_with_warnings_returns_output() {
-        let result =
-            parse_and_render_text_with_warnings(MINIMAL_INPUT.to_string(), None, None).unwrap();
+        let result = render_text_with_warnings(MINIMAL_INPUT.to_string(), None).unwrap();
         assert!(result.output.contains("Test"));
         assert!(
             result.warnings.is_empty(),
@@ -1147,16 +1246,14 @@ mod tests {
 
     #[test]
     fn test_render_html_with_warnings_returns_html() {
-        let result =
-            parse_and_render_html_with_warnings(MINIMAL_INPUT.to_string(), None, None).unwrap();
+        let result = render_html_with_warnings(MINIMAL_INPUT.to_string(), None).unwrap();
         assert!(result.output.contains("<html") || result.output.contains("<!DOCTYPE"));
         assert!(result.warnings.is_empty());
     }
 
     #[test]
     fn test_render_pdf_with_warnings_returns_pdf_bytes() {
-        let result =
-            parse_and_render_pdf_with_warnings(MINIMAL_INPUT.to_string(), None, None).unwrap();
+        let result = render_pdf_with_warnings(MINIMAL_INPUT.to_string(), None).unwrap();
         assert!(result.output.starts_with(b"%PDF"));
         assert!(result.warnings.is_empty());
     }
@@ -1168,8 +1265,14 @@ mod tests {
         // emits a warning. Confirm the warning is captured as structured
         // data rather than silently vanishing to stderr.
         let input = "{title: T}\n{transpose: 100}\n[C]Hello";
-        let result =
-            parse_and_render_text_with_warnings(input.to_string(), None, Some(100)).unwrap();
+        let result = render_text_with_warnings(
+            input.to_string(),
+            Some(RenderOptions {
+                transpose: Some(100),
+                ..RenderOptions::default()
+            }),
+        )
+        .unwrap();
         assert!(
             !result.warnings.is_empty(),
             "expected at least one transpose-saturation warning; got {:?}",
@@ -1190,10 +1293,22 @@ mod tests {
         // Plumbing regression guard: the wrapper must forward `transpose`
         // to the renderer. A refactor that dropped the parameter would
         // pass test_render_text_with_warnings_returns_output but fail here.
-        let zero =
-            parse_and_render_text_with_warnings(MINIMAL_INPUT.to_string(), None, Some(0)).unwrap();
-        let shifted =
-            parse_and_render_text_with_warnings(MINIMAL_INPUT.to_string(), None, Some(2)).unwrap();
+        let zero = render_text_with_warnings(
+            MINIMAL_INPUT.to_string(),
+            Some(RenderOptions {
+                transpose: Some(0),
+                ..RenderOptions::default()
+            }),
+        )
+        .unwrap();
+        let shifted = render_text_with_warnings(
+            MINIMAL_INPUT.to_string(),
+            Some(RenderOptions {
+                transpose: Some(2),
+                ..RenderOptions::default()
+            }),
+        )
+        .unwrap();
         assert_ne!(
             zero.output, shifted.output,
             "transpose=2 must produce different output from transpose=0"
@@ -1202,13 +1317,14 @@ mod tests {
 
     #[test]
     fn test_render_text_with_warnings_honours_config_preset() {
-        // Plumbing regression guard for `config_json` — asserts preset
-        // resolution reaches the renderer, matching the `_with_options`
-        // entry point's contract.
-        let result = parse_and_render_text_with_warnings(
+        // Plumbing regression guard for `config` — asserts preset
+        // resolution reaches the renderer.
+        let result = render_text_with_warnings(
             MINIMAL_INPUT.to_string(),
-            Some("guitar".to_string()),
-            None,
+            Some(RenderOptions {
+                config: Some("guitar".to_string()),
+                ..RenderOptions::default()
+            }),
         );
         assert!(result.is_ok(), "guitar preset must resolve: {result:?}");
     }
@@ -1216,11 +1332,13 @@ mod tests {
     #[test]
     fn test_render_text_with_warnings_invalid_config_errors() {
         // Invalid config surfaces through the same `InvalidConfig` error
-        // variant as the plain `parse_and_render_text`.
-        let result = parse_and_render_text_with_warnings(
+        // variant as the plain `render_text`.
+        let result = render_text_with_warnings(
             MINIMAL_INPUT.to_string(),
-            Some("{ not valid rrjson".to_string()),
-            None,
+            Some(RenderOptions {
+                config: Some("{ not valid rrjson".to_string()),
+                ..RenderOptions::default()
+            }),
         );
         assert!(
             matches!(result, Err(ChordSketchError::InvalidConfig { .. })),
@@ -1453,11 +1571,11 @@ mod tests {
     fn test_diagram_pitches_sounds_the_drawn_shape() {
         // Guitar open C (x32010): the per-string voicing, not the block voicing.
         assert_eq!(
-            diagram_pitches("C".to_string(), "guitar".to_string(), Vec::new()).unwrap(),
+            diagram_pitches("C".to_string(), "guitar".to_string(), None).unwrap(),
             Some(vec![48, 52, 55, 60, 64]),
         );
         assert_eq!(
-            diagram_pitches("C".to_string(), "piano".to_string(), Vec::new()).unwrap(),
+            diagram_pitches("C".to_string(), "piano".to_string(), None).unwrap(),
             Some(vec![60, 64, 67]),
         );
         // A song {define} is honoured.
@@ -1466,26 +1584,26 @@ mod tests {
             raw: "base-fret 1 frets 0 3 2 0 1 0".to_string(),
         }];
         assert_eq!(
-            diagram_pitches("C".to_string(), "guitar".to_string(), defines).unwrap(),
+            diagram_pitches(
+                "C".to_string(),
+                "guitar".to_string(),
+                Some(DiagramPitchesOptions { defines })
+            )
+            .unwrap(),
             Some(vec![40, 48, 52, 55, 60, 64]),
         );
         assert_eq!(
-            diagram_pitches(
-                "XYZ-not-a-chord".to_string(),
-                "guitar".to_string(),
-                Vec::new()
-            )
-            .unwrap(),
+            diagram_pitches("XYZ-not-a-chord".to_string(), "guitar".to_string(), None).unwrap(),
             None,
         );
         // The audio surface accepts exactly the instruments the SVG surface
         // draws: a charango chord sounds, a typo is rejected.
         assert!(
-            diagram_pitches("C".to_string(), "charango".to_string(), Vec::new())
+            diagram_pitches("C".to_string(), "charango".to_string(), None)
                 .unwrap()
                 .is_some()
         );
-        let result = diagram_pitches("C".to_string(), "theremin".to_string(), Vec::new());
+        let result = diagram_pitches("C".to_string(), "theremin".to_string(), None);
         assert!(
             matches!(result, Err(ChordSketchError::UnknownInstrument { .. })),
             "expected UnknownInstrument; got {result:?}"
@@ -1494,7 +1612,7 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_charango_returns_a_diagram() {
-        let svg = chord_diagram_svg("C".to_string(), "Charango".to_string())
+        let svg = chord_diagram_svg("C".to_string(), "Charango".to_string(), None)
             .unwrap()
             .unwrap();
         assert!(svg.starts_with("<svg"), "{svg}");
@@ -1545,15 +1663,27 @@ mod tests {
     /// its error.
     fn call_shared_case(call: &str, args: &[serde_json::Value]) -> Option<ChordSketchError> {
         let text = |i: usize| args[i].as_str().expect("string argument").to_string();
-        let config = |i: usize| args[i]["config"].as_str().map(str::to_string);
+        let option = |i: usize, key: &str| args[i][key].as_str().map(str::to_string);
+        let render_options = |i: usize| {
+            Some(RenderOptions {
+                config: option(i, "config"),
+                ..RenderOptions::default()
+            })
+        };
         match call {
-            "renderTextWithOptions" => parse_and_render_text(text(0), config(1), None).err(),
-            "renderHtmlCssWithOptions" => render_html_css_with_config_json(config(0)).err(),
-            "chordDiagramSvg" => chord_diagram_svg(text(0), text(1)).err(),
-            "diagramPitches" => diagram_pitches(text(0), text(1), Vec::new()).err(),
-            "chordDiagramSvgWithOrientation" => {
-                chord_diagram_svg_with_orientation(text(0), text(1), Some(text(2))).err()
-            }
+            "renderText" => render_text(text(0), render_options(1)).err(),
+            "renderHtmlCss" => render_html_css(render_options(0)).err(),
+            "parseChordpro" => parse_chordpro(text(0), render_options(1)).err(),
+            "chordDiagramSvg" => chord_diagram_svg(
+                text(0),
+                text(1),
+                args.get(2).map(|_| ChordDiagramOptions {
+                    orientation: option(2, "orientation"),
+                    ..ChordDiagramOptions::default()
+                }),
+            )
+            .err(),
+            "diagramPitches" => diagram_pitches(text(0), text(1), None).err(),
             "convertIrealbToChordproText" => convert_irealb_to_chordpro_text(text(0)).err(),
             "renderIrealSvg" => render_ireal_svg(text(0)).err(),
             "parseIrealb" => parse_irealb(text(0)).err(),

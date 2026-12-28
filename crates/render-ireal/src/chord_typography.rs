@@ -20,6 +20,7 @@
 //! discipline; the typography layer consumes whatever the AST
 //! produces.
 
+use chordsketch_ireal::json::{FromJson, JsonError};
 use chordsketch_ireal::{Chord, ChordQuality, ChordRoot};
 
 /// Role of a typography span. The renderer maps each role to a
@@ -126,6 +127,50 @@ pub fn chord_to_typography(chord: &Chord) -> ChordTypography {
 /// accidental out lets the SVG renderer style it as a superscript
 /// glyph the way `editor-irealb.html` does, instead of treating
 /// the whole "F\u{266F}" string as one root span.
+/// Lay out the chord described by `chord_json` and return the spans as JSON.
+///
+/// `chord_json` is a chord as the iReal AST JSON writes it
+/// (`BarChord.chord`). The result is `{"spans":[{"kind":..,"text":..}]}`.
+///
+/// # Errors
+///
+/// Returns [`JsonError`] when `chord_json` is not such a chord.
+pub fn chord_typography_json(chord_json: &str) -> Result<String, JsonError> {
+    let value = chordsketch_ireal::json::parse_json(chord_json)?;
+    let typography = chord_to_typography(&Chord::from_json_value(&value)?);
+    let mut out = String::from("{\"spans\":[");
+    for (i, span) in typography.spans.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"kind\":\"");
+        out.push_str(span.kind.name());
+        out.push_str("\",\"text\":");
+        write_json_string(&span.text, &mut out);
+        out.push('}');
+    }
+    out.push_str("]}");
+    Ok(out)
+}
+
+fn write_json_string(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 fn push_letter_with_accidental(
     spans: &mut Vec<TypographySpan>,
     root: ChordRoot,
@@ -491,5 +536,15 @@ mod tests {
         // Three alterations: first line carries main+alt[0],
         // second line carries the rest joined together.
         assert_eq!(ext_for_custom("7b9#5b13"), "7\u{266D}9|\u{266F}5\u{266D}13");
+    }
+    #[test]
+    fn chord_typography_json_lists_each_span_with_its_kind() {
+        let chord = r#"{"root":{"note":"C","accidental":"natural"},"quality":{"kind":"minor7"},"bass":null}"#;
+        let json = super::chord_typography_json(chord).unwrap();
+        assert!(
+            json.starts_with("{\"spans\":[{\"kind\":\"Root\",\"text\":\"C\"}"),
+            "{json}"
+        );
+        assert!(super::chord_typography_json("not json").is_err());
     }
 }

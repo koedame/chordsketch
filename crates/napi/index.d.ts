@@ -14,15 +14,15 @@ export type ChordSketchErrorCode =
 /**
  * What a function throws when it rejects its input. Branch on `code`; the
  * wording of `message` may change between releases. An argument of the wrong
- * JavaScript type in a position that is not `options` or `defines` throws the
- * addon runtime's own error, with a different `code`.
+ * JavaScript type in a position that is not `options` throws the addon
+ * runtime's own error, with a different `code`.
  */
 export interface ChordSketchError extends Error {
   code: ChordSketchErrorCode;
 }
 
 /**
- * Rendering options accepted by the `*WithOptions` functions. A `null` or
+ * Options of the render and parse functions. A `null` or
  * `undefined` property selects the default. Any other key throws
  * `InvalidArgument`.
  */
@@ -39,6 +39,67 @@ export interface RenderOptions {
    * RRJSON configuration string. Anything else throws `InvalidConfig`.
    */
   config?: string | null;
+}
+
+/** A `{define}` voicing, consulted before the built-in voicing database. */
+export interface ChordDefine {
+  /** Chord name the voicing is for. */
+  name: string;
+  /** Body of the directive, e.g. `"base-fret 1 frets 3 3 0 0 1 3"`. */
+  raw: string;
+}
+
+/**
+ * Layout of a chord diagram. `"horizontal"` renders the Japanese tablature
+ * layout (nut on the left, reader view: high pitch on top). Matched
+ * case-insensitively.
+ */
+export type ChordDiagramOrientation = "vertical" | "horizontal";
+
+/**
+ * Options of {@link chordDiagramSvg}. A `null` or `undefined` property selects
+ * the default. Any other key throws `InvalidArgument`.
+ */
+export interface ChordDiagramOptions {
+  /** Song-level voicings. */
+  defines?: ChordDefine[] | null;
+  /** Defaults to `"vertical"`. */
+  orientation?: ChordDiagramOrientation | null;
+  /** Render the smaller diagram. Defaults to `false`. */
+  compact?: boolean | null;
+}
+
+/**
+ * Options of {@link diagramPitches}. A `null` or `undefined` property selects
+ * the default. Any other key throws `InvalidArgument`.
+ */
+export interface DiagramPitchesOptions {
+  /** Song-level voicings. */
+  defines?: ChordDefine[] | null;
+}
+
+/** Result of {@link parseChordproWithWarnings}. */
+export interface ParseChordproResult {
+  /** The song AST as a JSON string. */
+  ast: string;
+  /** Warnings of the parse. */
+  warnings: ChordSketchWarning[];
+  /** The song's `{key}` after transposition; absent when unchanged. */
+  transposedKey?: string;
+}
+
+/** A directive-catalog entry returned by {@link listDirectives}. */
+export interface DirectiveInfo {
+  /** Canonical directive name (e.g. `"diagrams"`, `"title"`). */
+  name: string;
+  /** Recognised aliases (e.g. `["t"]` for `title`). */
+  aliases: string[];
+  /** Shape of the value: none, free text, or one of `values`. */
+  valueKind: "none" | "freeform" | "enum";
+  /** Allowed values when `valueKind === "enum"`; empty otherwise. */
+  values: string[];
+  /** One-line summary of the directive. */
+  summary: string;
 }
 
 /**
@@ -91,8 +152,8 @@ export interface ChordSketchWarning {
 }
 
 /**
- * Structured render result returned by the `*WithWarnings` and
- * `*WithWarningsAndOptions` families (string outputs).
+ * Structured render result returned by the `*WithWarnings` family (string
+ * outputs).
  *
  * Mirrors the `TextRenderWithWarnings` struct in
  * `crates/napi/src/lib.rs`. Used by both the text and HTML render
@@ -130,126 +191,96 @@ export interface PdfRenderWithWarnings {
 export function version(): string;
 
 /** Renders the ChordPro source to plain text. */
-export function renderText(source: string): string;
-
-/**
- * Renders the ChordPro source to plain text with rendering options applied.
- */
-export function renderTextWithOptions(source: string, options: RenderOptions | null): string;
+export function renderText(input: string, options?: RenderOptions | null): string;
 
 /** Renders the ChordPro source to HTML. */
-export function renderHtml(source: string): string;
-
-/**
- * Renders the ChordPro source to HTML with rendering options applied.
- */
-export function renderHtmlWithOptions(source: string, options: RenderOptions | null): string;
+export function renderHtml(input: string, options?: RenderOptions | null): string;
 
 /** Renders the ChordPro source to a PDF document, returned as a Buffer. */
-export function renderPdf(source: string): Buffer;
-
-/**
- * Renders the ChordPro source to a PDF document with rendering options
- * applied.
- */
-export function renderPdfWithOptions(source: string, options: RenderOptions | null): Buffer;
+export function renderPdf(input: string, options?: RenderOptions | null): Buffer;
 
 /**
  * Renders to plain text, returning structured warnings alongside the
  * output. Use this when you need warning-driven UI; the plain
  * `renderText` forwards warnings to `process.stderr` instead.
  */
-export function renderTextWithWarnings(source: string): TextRenderWithWarnings;
+export function renderTextWithWarnings(
+  input: string,
+  options?: RenderOptions | null,
+): TextRenderWithWarnings;
 
 /**
  * Renders to HTML, returning structured warnings alongside the
  * output. See {@link renderTextWithWarnings} for the contract.
  */
-export function renderHtmlWithWarnings(source: string): TextRenderWithWarnings;
+export function renderHtmlWithWarnings(
+  input: string,
+  options?: RenderOptions | null,
+): TextRenderWithWarnings;
 
 /**
  * Renders to PDF, returning structured warnings alongside the
  * Buffer output. See {@link renderTextWithWarnings} for the contract.
  */
-export function renderPdfWithWarnings(source: string): PdfRenderWithWarnings;
-
-/**
- * Renders to plain text with rendering options applied, returning
- * structured warnings alongside the output.
- */
-export function renderTextWithWarningsAndOptions(
-  source: string,
-  options: RenderOptions | null,
-): TextRenderWithWarnings;
-
-/**
- * Renders to HTML with rendering options applied, returning
- * structured warnings alongside the output.
- */
-export function renderHtmlWithWarningsAndOptions(
-  source: string,
-  options: RenderOptions | null,
-): TextRenderWithWarnings;
-
-/**
- * Renders to PDF with rendering options applied, returning
- * structured warnings alongside the Buffer output.
- */
-export function renderPdfWithWarningsAndOptions(
-  source: string,
-  options: RenderOptions | null,
+export function renderPdfWithWarnings(
+  input: string,
+  options?: RenderOptions | null,
 ): PdfRenderWithWarnings;
 
 /**
  * Renders the ChordPro source to a body-only HTML fragment — just
  * the `<article class="song">...</article>` markup, with no `<!DOCTYPE>`,
  * `<html>`, `<head>`, `<title>`, or embedded `<style>`. Use this
- * from hosts that supply their own document envelope so the
- * chord-over-lyrics layout does not rely on HTML5's nested-document
- * recovery rules. Pair with {@link renderHtmlCss} for the matching
- * stylesheet (#2279).
+ * from hosts that supply their own document envelope. Pair with
+ * {@link renderHtmlCss} for the matching stylesheet.
  */
-export function renderHtmlBody(source: string): string;
-
-/**
- * Body-only counterpart to {@link renderHtmlWithOptions}.
- */
-export function renderHtmlBodyWithOptions(
-  source: string,
-  options: RenderOptions | null,
-): string;
+export function renderHtmlBody(input: string, options?: RenderOptions | null): string;
 
 /**
  * Body-only counterpart to {@link renderHtmlWithWarnings}; returns
  * the fragment alongside structured warnings.
  */
-export function renderHtmlBodyWithWarnings(source: string): TextRenderWithWarnings;
-
-/**
- * Body-only counterpart to {@link renderHtmlWithWarningsAndOptions}.
- */
-export function renderHtmlBodyWithWarningsAndOptions(
-  source: string,
-  options: RenderOptions | null,
+export function renderHtmlBodyWithWarnings(
+  input: string,
+  options?: RenderOptions | null,
 ): TextRenderWithWarnings;
 
 /**
- * Returns the canonical chord-over-lyrics CSS that
- * {@link renderHtml} / {@link renderHtmlWithOptions} embed inside
- * `<style>`. Pair with {@link renderHtmlBody} when supplying your
- * own document envelope (#2279).
+ * Returns the chord-over-lyrics CSS that {@link renderHtml} embeds inside
+ * `<style>`. When `settings.wraplines` of `options.config` is false, `.line`
+ * emits `flex-wrap: nowrap` so chord/lyric runs keep the source line
+ * structure.
  */
-export function renderHtmlCss(): string;
+export function renderHtmlCss(options?: RenderOptions | null): string;
 
 /**
- * Variant of {@link renderHtmlCss} that honours `settings.wraplines` from
- * `options.config`: when `wraplines` is false, `.line` emits
- * `flex-wrap: nowrap` so chord/lyric runs keep the source line structure.
- * Throws `InvalidConfig` when `options.config` cannot be resolved, and
- * `InvalidArgument` for the same option values the `*WithOptions` renderers
- * reject.
+ * Parses ChordPro source into an AST JSON document.
  */
-export function renderHtmlCssWithOptions(options: RenderOptions | null): string;
+export function parseChordpro(input: string, options?: RenderOptions | null): string;
+
+/**
+ * {@link parseChordpro} together with the warnings of the parse and the
+ * sounding key.
+ */
+export function parseChordproWithWarnings(
+  input: string,
+  options?: RenderOptions | null,
+): ParseChordproResult;
+
+/**
+ * Returns the typography spans of a chord given as AST JSON, as a JSON
+ * string. Throws `InvalidArgument` when `chordJson` is not AST-shaped JSON.
+ */
+export function chordTypography(chordJson: string): string;
+
+/** Returns the ChordPro directive catalog. */
+export function listDirectives(): DirectiveInfo[];
+
+/**
+ * Returns the allowed values of an enum-valued directive (alias-aware), or
+ * `null` for other directives and unknown names.
+ */
+export function directiveValueOptions(name: string): string[] | null;
 
 /**
  * Validates a ChordPro source document and returns a list of issues. An
@@ -258,86 +289,20 @@ export function renderHtmlCssWithOptions(options: RenderOptions | null): string;
 export function validate(source: string): ValidationError[];
 
 /**
- * Look up an SVG chord diagram for the given chord name and
- * instrument. Mirrors the WASM `chord_diagram_svg` export
- * (#2164).
+ * Looks up an SVG chord diagram for the chord name and instrument.
  *
- * `instrument` accepts (case-insensitive): `"guitar"`,
- * `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases
- * `"keyboard"`, `"keys"`). `chord` is a standard ChordPro
- * chord name.
+ * `instrument` accepts (case-insensitive): `"guitar"`, `"ukulele"` (alias
+ * `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`).
  *
- * Returns the inline SVG string, or `null` when the built-in
- * voicing database has no entry for this `(chord, instrument)`
- * pair. Throws `UnknownInstrument` when `instrument` is not one of the
- * supported values.
+ * Returns the inline SVG string, or `null` when neither `options.defines` nor
+ * the built-in voicing database has an entry for this `(chord, instrument)`
+ * pair. Throws `UnknownInstrument` for any other instrument and
+ * `InvalidArgument` for malformed `options`.
  */
-export function chordDiagramSvg(chord: string, instrument: string): string | null;
-
-/**
- * Variant of {@link chordDiagramSvg} that consults song-level
- * `{define}` voicings before falling back to the built-in voicing
- * database. `defines` is an array of `[name, raw]` tuples, where
- * `name` is the chord identifier and `raw` is the space-separated
- * property body of the directive (e.g. `"base-fret 1 frets 3 3 0 0
- * 1 3"`). Mirrors the WASM `chordDiagramSvgWithDefines` export and
- * the FFI `chord_diagram_svg_with_defines` UDL function.
- *
- * Returns the inline SVG string, or `null` when neither the
- * supplied defines nor the built-in voicing database has an entry
- * for this `(chord, instrument)` pair.
- *
- * Throws `UnknownInstrument` when `instrument` is not one of the
- * supported values, and `InvalidArgument` when `defines` is not a list of
- * two-string arrays.
- */
-export function chordDiagramSvgWithDefines(
+export function chordDiagramSvg(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]> | null,
-): string | null;
-
-/**
- * Layout orientation for the orientation-aware chord-diagram exports.
- *
- * `"horizontal"` renders the Japanese tablature layout (nut on the left,
- * reader-view — high pitch on top). The value is matched
- * case-insensitively; `null` / `undefined` select `"vertical"` and any other
- * string throws `InvalidArgument`. Mirrors the WASM `ChordDiagramOrientation`
- * type.
- */
-export type ChordDiagramOrientation = "vertical" | "horizontal";
-
-/**
- * Variant of {@link chordDiagramSvg} that renders the diagram in the
- * requested `orientation`. Mirrors the WASM `chordDiagramSvgWithOrientation`
- * export.
- *
- * Returns the inline SVG string, or `null` when the built-in voicing
- * database has no entry for this `(chord, instrument)` pair. Throws
- * `UnknownInstrument` when `instrument` is not one of the supported values
- * and `InvalidArgument` for an unknown `orientation`.
- */
-export function chordDiagramSvgWithOrientation(
-  chord: string,
-  instrument: string,
-  orientation?: ChordDiagramOrientation | null,
-): string | null;
-
-/**
- * Combination of {@link chordDiagramSvgWithDefines} and
- * {@link chordDiagramSvgWithOrientation}: consults song-level `{define}`
- * voicings first, then renders in the requested `orientation`. Mirrors the
- * WASM `chordDiagramSvgWithDefinesOrientation` export.
- *
- * Throws under the same conditions as {@link chordDiagramSvgWithDefines} and
- * {@link chordDiagramSvgWithOrientation}.
- */
-export function chordDiagramSvgWithDefinesOrientation(
-  chord: string,
-  instrument: string,
-  defines: Array<[string, string]> | null,
-  orientation?: ChordDiagramOrientation | null,
+  options?: ChordDiagramOptions | null,
 ): string | null;
 
 /**
@@ -356,25 +321,20 @@ export function chordPitches(chord: string): Buffer | null;
  * MIDI note numbers **sounded** by the chord diagram drawn for
  * `(chord, instrument)` — for auditioning a diagram as exactly the shape it
  * depicts, rather than the instrument-agnostic block voicing
- * {@link chordPitches} returns from the chord *name* (#2736). Mirrors the
- * WASM `diagramPitches` and FFI `diagram_pitches` exports.
+ * {@link chordPitches} returns from the chord *name*.
  *
- * Fretted instruments (`"guitar"`, `"ukulele"` / `"uke"`, `"charango"`) return one pitch
- * per non-muted string in string (strum) order, keeping octave doublings;
- * keyboard instruments (`"piano"`, `"keyboard"`, `"keys"`) return the
- * highlighted keys. `defines` is the same `[name, raw]` tuple list
- * {@link chordDiagramSvgWithDefines} accepts (ignored for keyboard, matching
- * the SVG path). The accepted instrument set is the same as
- * {@link chordDiagramSvgWithDefines}'s; `null` when no diagram is available
- * for the chord.
+ * Fretted instruments return one pitch per non-muted string in string (strum)
+ * order, keeping octave doublings; keyboard instruments return the
+ * highlighted keys. The accepted instrument set is the same as
+ * {@link chordDiagramSvg}'s; `null` when no diagram is available.
  *
  * Throws `UnknownInstrument` for any other instrument and `InvalidArgument`
- * when `defines` is not a list of two-string arrays.
+ * for malformed `options`.
  */
 export function diagramPitches(
   chord: string,
   instrument: string,
-  defines: Array<[string, string]> | null,
+  options?: DiagramPitchesOptions | null,
 ): Buffer | null;
 
 /**

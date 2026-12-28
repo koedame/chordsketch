@@ -43,7 +43,7 @@ describe("NAPI warning routing", () => {
     nodeFile = findNodeFile();
   });
 
-  test("renderTextWithOptions emits chordsketch:-prefixed warning to stderr on saturating transpose", () => {
+  test("renderText emits chordsketch:-prefixed warning to stderr on saturating transpose", () => {
     // Spawn a child process so we can capture stderr written by eprintln!.
     // A saturating transpose (source {transpose:100} + option transpose:100
     // = 200 > i8::MAX) reliably produces a "transpose ... clamped" warning.
@@ -53,7 +53,7 @@ describe("NAPI warning routing", () => {
         "-e",
         `
         const m = require(${JSON.stringify(nodeFile)});
-        const out = m.renderTextWithOptions(
+        const out = m.renderText(
           "{title: T}\\n{transpose: 100}\\n[C]Hello",
           { transpose: 100 }
         );
