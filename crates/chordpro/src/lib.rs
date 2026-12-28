@@ -78,7 +78,8 @@ pub use key::{ChurchMode, Key, KeyMode, parse_key};
 // call sites that use glob imports.
 pub use formatter::{FormatOptions, format as format_chordpro};
 pub use heuristic::{
-    InputFormat, PlainTextImporter, convert_plain_text, detect_format, song_to_chordpro,
+    InputFormat, PlainTextImporter, ThresholdError, convert_plain_text, detect_format,
+    song_to_chordpro,
 };
 pub use parser::{
     MultiParseResult, ParseError, ParseOptions, ParseResult, parse, parse_lenient,

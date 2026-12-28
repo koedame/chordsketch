@@ -95,6 +95,29 @@ pub struct PlainTextImporter {
     pub min_chord_tokens: usize,
 }
 
+/// A threshold that [`PlainTextImporter::with_thresholds`] does not accept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum ThresholdError {
+    /// `chord_threshold` is not in `[0.0, 1.0]`. Carries the value.
+    ChordThresholdOutOfRange(f64),
+    /// `min_chord_tokens` is `0`.
+    ZeroMinChordTokens,
+}
+
+impl std::fmt::Display for ThresholdError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ChordThresholdOutOfRange(value) => {
+                write!(f, "chord_threshold must be in [0.0, 1.0], got {value}")
+            }
+            Self::ZeroMinChordTokens => f.write_str("min_chord_tokens must be >= 1"),
+        }
+    }
+}
+
+impl std::error::Error for ThresholdError {}
+
 impl Default for PlainTextImporter {
     fn default() -> Self {
         Self {
@@ -111,14 +134,13 @@ impl PlainTextImporter {
         Self::default()
     }
 
-    /// Creates a new importer with explicit threshold values, returning an
-    /// error string if any value is out of its valid range.
+    /// Creates a new importer with explicit threshold values.
     ///
     /// # Errors
     ///
-    /// Returns `Err` if:
-    /// - `chord_threshold` is not in `[0.0, 1.0]`
-    /// - `min_chord_tokens` is `0`
+    /// - [`ThresholdError::ChordThresholdOutOfRange`] if `chord_threshold` is
+    ///   not in `[0.0, 1.0]`
+    /// - [`ThresholdError::ZeroMinChordTokens`] if `min_chord_tokens` is `0`
     ///
     /// # Examples
     ///
@@ -141,14 +163,15 @@ impl PlainTextImporter {
     /// assert!(PlainTextImporter::with_thresholds(0.5, 0).is_err());
     /// ```
     #[must_use = "this `Result` should be handled; use `.unwrap()` or `?` to obtain the configured importer"]
-    pub fn with_thresholds(chord_threshold: f64, min_chord_tokens: usize) -> Result<Self, String> {
+    pub fn with_thresholds(
+        chord_threshold: f64,
+        min_chord_tokens: usize,
+    ) -> Result<Self, ThresholdError> {
         if !(0.0..=1.0).contains(&chord_threshold) {
-            return Err(format!(
-                "chord_threshold must be in [0.0, 1.0], got {chord_threshold}"
-            ));
+            return Err(ThresholdError::ChordThresholdOutOfRange(chord_threshold));
         }
         if min_chord_tokens == 0 {
-            return Err("min_chord_tokens must be >= 1".to_string());
+            return Err(ThresholdError::ZeroMinChordTokens);
         }
         Ok(Self {
             chord_threshold,
@@ -1034,6 +1057,19 @@ pub fn song_to_chordpro(song: &Song) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_thresholds_says_which_value_is_out_of_range() {
+        let err = PlainTextImporter::with_thresholds(1.5, 2).unwrap_err();
+        assert_eq!(err, ThresholdError::ChordThresholdOutOfRange(1.5));
+        assert_eq!(
+            err.to_string(),
+            "chord_threshold must be in [0.0, 1.0], got 1.5"
+        );
+        let err = PlainTextImporter::with_thresholds(0.5, 0).unwrap_err();
+        assert_eq!(err, ThresholdError::ZeroMinChordTokens);
+        assert_eq!(err.to_string(), "min_chord_tokens must be >= 1");
+    }
 
     fn chord_names(line: &LyricsLine) -> Vec<Option<String>> {
         line.segments

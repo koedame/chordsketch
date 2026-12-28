@@ -478,11 +478,13 @@ fn canonicalize_key_directives(song: &mut chordsketch_chordpro::ast::Song) {
 ///      always returns an AST plus a warnings vector, so the only
 ///      `Err` paths are pre-parser preconditions enforced by
 ///      `parse_lenient_with_options` itself.
-///   2. `chordsketch_chordpro::internal::song_walk::transpose_walk`, applied AFTER
+///   2. `chordsketch_chordpro::selector::apply_selectors`, which leaves out what
+///      the configuration does not select, as the Rust renderers do.
+///   3. `chordsketch_chordpro::internal::song_walk::transpose_walk`, applied AFTER
 ///      parse, so capo, the requested transpose and the song's own
 ///      `{transpose}` directives reach the AST exactly as they reach the
 ///      Rust HTML / PDF / text renderers.
-///   3. `chordsketch_chordpro::json::ToJson::to_json_string` — the
+///   4. `chordsketch_chordpro::json::ToJson::to_json_string` — the
 ///      hand-rolled, zero-dep serialiser the
 ///      `@chordsketch/react` AST → JSX walker consumes.
 pub(crate) fn do_parse_chordpro(
@@ -491,11 +493,10 @@ pub(crate) fn do_parse_chordpro(
 ) -> Result<ParseChordproPayload, BindingError> {
     use chordsketch_chordpro::json::ToJson;
 
-    // The AST does not depend on the configuration, but a configuration the
-    // renderers would reject is rejected here too.
-    if let Some(opts) = options {
-        resolve_config_inner(opts)?;
-    }
+    let config = options
+        .map(resolve_config_inner)
+        .transpose()?
+        .unwrap_or_else(chordsketch_chordpro::config::Config::defaults);
 
     let parse_options = chordsketch_chordpro::ParseOptions::default();
     let parse_result = chordsketch_chordpro::parse_lenient_with_options(input, &parse_options);
@@ -505,7 +506,8 @@ pub(crate) fn do_parse_chordpro(
     // without aborting the render.
     let mut warnings: Vec<Warning> = parse_result.errors.iter().map(Warning::from).collect();
 
-    let mut song = parse_result.song;
+    let mut song =
+        chordsketch_chordpro::selector::apply_selectors(&parse_result.song, &config).into_owned();
     // Render the canonical key on the React surface too:
     // the editor textarea keeps whatever the user typed, but the AST the JSX
     // walker renders from carries the canonical spelling, so a `{key: Gm}` chip
@@ -517,10 +519,6 @@ pub(crate) fn do_parse_chordpro(
     // per-directive map) agrees.
     canonicalize_key_directives(&mut song);
     let cli_transpose = options.map(|o| o.transpose).unwrap_or(0);
-    let config = options
-        .map(resolve_config_inner)
-        .transpose()?
-        .unwrap_or_else(chordsketch_chordpro::config::Config::defaults);
     // Mirror the Rust renderers' validate_capo invocation so the
     // React preview surfaces the same "{capo} value N out of range"
     // diagnostic instead of going silent. The renderer code path emits this
@@ -619,7 +617,10 @@ pub(crate) fn do_convert_irealb_to_chordpro_text(
 
 /// Map a core conversion result onto the wasm surface.
 fn conversion_result(
-    result: Result<chordsketch_convert::strings::ConvertedText, String>,
+    result: Result<
+        chordsketch_convert::strings::ConvertedText,
+        chordsketch_convert::ConversionError,
+    >,
 ) -> Result<ConversionWithWarnings, BindingError> {
     result
         .map(|c| ConversionWithWarnings {
@@ -2140,6 +2141,65 @@ mod tests {
         assert!(do_directive_value_options("soc").is_none()); // alias of start_of_chorus (free-form)
         assert!(do_directive_value_options("title").is_none());
         assert!(do_directive_value_options("not-a-directive").is_none());
+    }
+
+    const WITH_SELECTORS: &str = "{title: T}\n{title-piano: For piano}\n\
+        {comment-piano: P}\n{ci-piano: I}\n{comment_box-piano: B}\n\
+        {start_of_chorus-piano}\n[C]keys\n{end_of_chorus}\n\
+        {comment-guitar: G}\nalways";
+    const AS_GUITAR: &str = "{title: T}\n#\n#\n#\n#\n#\n#\n#\n{comment: G}\nalways";
+    const AS_PIANO: &str = "{title: T}\n{title: For piano}\n\
+        {comment: P}\n{ci: I}\n{comment_box: B}\n\
+        {start_of_chorus}\n[C]keys\n{end_of_chorus}\n\
+        #\nalways";
+    const PIANO: &str = r#"{"instrument": {"type": "piano"}}"#;
+
+    fn options(config: Option<&str>) -> RenderOptions {
+        RenderOptions {
+            config: config.map(str::to_string),
+            ..RenderOptions::default()
+        }
+    }
+
+    #[test]
+    fn a_song_with_selectors_gives_the_ast_of_what_applies() {
+        for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let options = options(config);
+            let ast = |input: &str| do_parse_chordpro(input, Some(&options)).unwrap().0;
+            assert_eq!(ast(WITH_SELECTORS), ast(expected), "{config:?}");
+        }
+        let ast = |input: &str| do_parse_chordpro(input, None).unwrap().0;
+        assert_eq!(ast(WITH_SELECTORS), ast(AS_GUITAR));
+    }
+
+    #[test]
+    fn a_song_with_selectors_renders_what_applies() {
+        for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let config = resolve_config_inner(&options(config)).unwrap();
+            for render in [
+                chordsketch_render_text::render_songs_with_warnings,
+                chordsketch_render_html::render_songs_with_warnings,
+            ] {
+                assert_eq!(
+                    do_render_string(WITH_SELECTORS, &config, 0, render),
+                    do_render_string(expected, &config, 0, render)
+                );
+            }
+            #[cfg(feature = "png-pdf")]
+            assert!(
+                do_render_bytes(
+                    WITH_SELECTORS,
+                    &config,
+                    0,
+                    chordsketch_render_pdf::render_songs_with_warnings
+                ) == do_render_bytes(
+                    expected,
+                    &config,
+                    0,
+                    chordsketch_render_pdf::render_songs_with_warnings
+                )
+            );
+        }
     }
 }
 

@@ -35,6 +35,7 @@ use chordsketch_chordpro::internal::typography::{
     expand_tabs, tempo_marking_for, unicode_accidentals,
 };
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     Position, RenderResult,
@@ -832,6 +833,7 @@ fn render_one_song(
     image_dir: Option<&Path>,
 ) -> RenderResult<Vec<u8>> {
     let mut warnings = Vec::new();
+    let song = &*apply_selectors(song, config);
     // Apply song-level config overrides before creating the document.
     let song_overrides = song.config_overrides();
     let song_config;
@@ -953,6 +955,7 @@ pub fn render_songs_with_image_dirs(
     let mut toc_entries: Vec<(String, usize)> = Vec::new(); // (title, page_index)
 
     for (i, song) in songs.iter().enumerate() {
+        let song = &*apply_selectors(song, config);
         // Apply per-song config overrides (e.g. pdf.margins.*), always
         // resetting to the base-config margins first so that song N's
         // overrides do not bleed into song N+1. The margins are reset before

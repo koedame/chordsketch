@@ -453,15 +453,6 @@ fn main() -> ExitCode {
         all_songs.extend(result.results.into_iter().map(|r| r.song));
     }
 
-    // Apply selector filtering if an instrument or user is configured.
-    let selector_ctx = chordsketch_chordpro::selector::SelectorContext::from_config(&config);
-    if selector_ctx.instrument.is_some() || selector_ctx.user.is_some() {
-        all_songs = all_songs
-            .iter()
-            .map(|song| selector_ctx.filter_song(song))
-            .collect();
-    }
-
     /// Output produced by a renderer.
     enum Output {
         Text(String),

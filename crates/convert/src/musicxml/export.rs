@@ -20,8 +20,10 @@
 //! after import.
 
 use chordsketch_chordpro::ast::{Directive, DirectiveKind, Line, LyricsLine, LyricsSegment, Song};
+use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_chordpro::internal::song_walk::parse_transpose_value;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{Accidental, Note, Position, parse_chord, parse_key};
 
@@ -37,8 +39,14 @@ use crate::to_ireal::{capitalise_bass_note, directive_metadata, is_no_chord};
 /// The output is a well-formed XML document that can be opened by any
 /// MusicXML-compatible application (e.g., MuseScore, Finale, Sibelius).
 /// [`ConversionOutput::warnings`] lists what the document does not carry.
+///
+/// Selectors are applied with the default configuration and the song's own
+/// overrides. To convert for another instrument or user, filter the song with
+/// [`SelectorContext::filter_song`](chordsketch_chordpro::selector::SelectorContext::filter_song)
+/// first.
 #[must_use]
 pub fn to_musicxml(song: &Song) -> ConversionOutput<String> {
+    let song = &*apply_selectors(song, &Config::defaults());
     let mut warnings = Vec::new();
     let measures = build_measures(song, &mut warnings);
     warn_metadata_without_a_place(song, &mut warnings);

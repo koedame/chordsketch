@@ -56,6 +56,13 @@ pub enum ConfigError {
         /// The underlying parse error.
         source: rrjson::ParseError,
     },
+    /// A configuration passed as a string is neither the name of a built-in
+    /// preset nor valid RRJSON.
+    #[non_exhaustive]
+    Inline {
+        /// The underlying parse error.
+        source: rrjson::ParseError,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -63,6 +70,9 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Io { path, source } => write!(f, "{path}: {source}"),
             Self::Parse { path, source } => write!(f, "{path}: {source}"),
+            Self::Inline { source } => {
+                write!(f, "not a known preset and not valid RRJSON: {source}")
+            }
         }
     }
 }
@@ -71,7 +81,7 @@ impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Parse { source, .. } => Some(source),
+            Self::Parse { source, .. } | Self::Inline { source } => Some(source),
         }
     }
 }
@@ -297,17 +307,16 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// A caller-facing message when `spec` is neither a preset name nor valid
+    /// [`ConfigError::Inline`] when `spec` is neither a preset name nor valid
     /// RRJSON.
     #[must_use = "an invalid configuration must be reported to the caller"]
-    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, String> {
+    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, ConfigError> {
         let Some(name) = spec else {
             return Ok(Self::defaults());
         };
         match Self::preset(name) {
             Some(preset) => Ok(preset),
-            None => Self::parse(name)
-                .map_err(|e| format!("not a known preset and not valid RRJSON: {e}")),
+            None => Self::parse(name).map_err(|source| ConfigError::Inline { source }),
         }
     }
 
@@ -1958,9 +1967,12 @@ mod tests {
     #[test]
     fn preset_or_inline_reports_a_spec_that_is_neither_a_preset_nor_rrjson() {
         let err = Config::preset_or_inline(Some("{ not rrjson")).expect_err("must not resolve");
+        assert!(matches!(err, ConfigError::Inline { .. }), "{err:?}");
         assert!(
-            err.starts_with("not a known preset and not valid RRJSON: "),
+            err.to_string()
+                .starts_with("not a known preset and not valid RRJSON: "),
             "{err}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

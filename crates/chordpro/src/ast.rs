@@ -98,11 +98,18 @@ impl Song {
     /// - `format` is expanded using the chord's parsed components.
     ///
     /// Later definitions override earlier ones for the same chord name.
+    ///
+    /// Definitions with a selector are left to
+    /// [`SelectorContext::filter_song`](crate::selector::SelectorContext::filter_song),
+    /// which knows whether they apply.
     pub fn apply_define_displays(&mut self) {
         // First pass: collect chord name -> (display, format) mappings.
         let mut define_map: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-        for (kind, def) in self.definitions() {
-            if kind == DirectiveKind::Define && (def.display.is_some() || def.format.is_some()) {
+        for (directive, def) in self.definitions() {
+            if directive.kind == DirectiveKind::Define
+                && directive.selector.is_none()
+                && (def.display.is_some() || def.format.is_some())
+            {
                 if let Some(entry) = define_map.iter_mut().find(|(n, _, _)| *n == def.name) {
                     entry.1 = def.display;
                     entry.2 = def.format;
@@ -161,7 +168,7 @@ impl Song {
         definitions.resolve(value)
     }
 
-    fn definitions(&self) -> impl Iterator<Item = (DirectiveKind, ChordDefinition)> + '_ {
+    fn definitions(&self) -> impl Iterator<Item = (&Directive, ChordDefinition)> + '_ {
         let mut definitions = ChordDefinitions::default();
         self.lines.iter().filter_map(move |line| match line {
             Line::Directive(directive)
@@ -171,7 +178,7 @@ impl Song {
                 ) =>
             {
                 let value = directive.value.as_deref()?;
-                Some((directive.kind.clone(), definitions.resolve(value)))
+                Some((directive, definitions.resolve(value)))
             }
             _ => None,
         })
@@ -199,6 +206,25 @@ impl Song {
             }
         }
         result
+    }
+
+    /// Resolves the display names again for the chords that have a
+    /// definition, after the definitions that apply have changed.
+    pub(crate) fn reapply_define_displays(&mut self) {
+        let defined: std::collections::HashSet<String> =
+            self.definitions().map(|(_, def)| def.name).collect();
+        for line in &mut self.lines {
+            if let Line::Lyrics(lyrics) = line {
+                for segment in &mut lyrics.segments {
+                    if let Some(chord) = &mut segment.chord
+                        && defined.contains(&chord.name)
+                    {
+                        chord.display = None;
+                    }
+                }
+            }
+        }
+        self.apply_define_displays();
     }
 
     /// Returns the `display` names set by `{define}` / `{chord}` directives,

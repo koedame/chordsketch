@@ -136,6 +136,20 @@ custom section titled "Grille", not as a grid.
 Being parsed is not the same as being rendered the way Perl renders it. The
 sections below describe where the output differs.
 
+## Selectors
+
+ChordSketch selects directives by instrument, user and metadata as described
+in [Selector Filtering](configuration.md#selector-filtering), with these
+differences:
+
+- `user.name` has no default. Perl sets it from the name of the operating
+  system account; ChordSketch renders the same song the same way for everyone
+  unless the configuration names a user.
+- A `{+config.instrument.type}` directive applies to the whole song. Perl
+  applies it from the line it is written on.
+- `{+config.user.name}` is ignored in a song; the active user comes from the
+  configuration only.
+
 ## Output formats and configuration
 
 - Perl ChordPro can also produce ChordPro, JSON, LaTeX, Markdown, MMA and

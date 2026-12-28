@@ -13,9 +13,11 @@
 use chordsketch_chordpro::ast::{
     Chord, Directive, DirectiveKind, Line, LyricsLine, Metadata, Song,
 };
+use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_chordpro::internal::parser::Parser;
 use chordsketch_chordpro::internal::song_walk::{TransposeStack, parse_transpose_value};
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     Accidental as ChordProAccidental, ChordQuality as ChordProQuality, KeyMode as ChordProKeyMode,
@@ -44,6 +46,7 @@ use crate::{ConversionError, ConversionOutput};
 /// [`ConversionError::InvalidSource`] without a breaking change.
 #[must_use = "callers must handle conversion errors"]
 pub fn convert(source: &Song) -> Result<ConversionOutput<IrealSong>, ConversionError> {
+    let source = &*apply_selectors(source, &Config::defaults());
     let mut warnings = Vec::new();
     let mut ireal = IrealSong::new();
 

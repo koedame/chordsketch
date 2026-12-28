@@ -49,6 +49,7 @@ use chordsketch_chordpro::internal::song_walk::{
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     Position, RenderResult,
@@ -200,6 +201,7 @@ pub fn render_song_with_warnings(
     config: &Config,
 ) -> RenderResult<String> {
     let mut warnings = Vec::new();
+    let song = &*apply_selectors(song, config);
     let title = song.metadata.title.as_deref().unwrap_or("Untitled");
     let mut html = String::new();
     let _ = write!(
@@ -227,6 +229,7 @@ fn render_song_body_into(
     html: &mut String,
     warnings: &mut Vec<Warning>,
 ) {
+    let song = &*apply_selectors(song, config);
     // Built from the caller's config, before the song-level overrides below.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
     let transpose_at_top = transpose.clone();
@@ -926,8 +929,9 @@ pub fn render_songs_with_warnings(
     }
     // Use the first song's title for the document
     let mut html = String::new();
-    let title = songs
-        .first()
+    let first = songs.first().map(|song| apply_selectors(song, config));
+    let title = first
+        .as_ref()
         .and_then(|s| s.metadata.title.as_deref())
         .unwrap_or("Untitled");
     let _ = write!(
@@ -936,7 +940,7 @@ pub fn render_songs_with_warnings(
         escape(title)
     );
     html.push_str("<style>\n");
-    html.push_str(&css_for_wraplines(songs.first().map_or_else(
+    html.push_str(&css_for_wraplines(first.as_ref().map_or_else(
         || read_wraplines(config),
         |s| song_wraplines(s, config),
     )));

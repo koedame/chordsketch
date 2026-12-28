@@ -1402,4 +1402,44 @@ mod tests {
             );
         }
     }
+
+    const WITH_SELECTORS: &str = "{title: T}\n{title-piano: For piano}\n\
+        {comment-piano: P}\n{ci-piano: I}\n{comment_box-piano: B}\n\
+        {start_of_chorus-piano}\n[C]keys\n{end_of_chorus}\n\
+        {comment-guitar: G}\nalways";
+    const AS_GUITAR: &str = "{title: T}\n#\n#\n#\n#\n#\n#\n#\n{comment: G}\nalways";
+    const AS_PIANO: &str = "{title: T}\n{title: For piano}\n\
+        {comment: P}\n{ci: I}\n{comment_box: B}\n\
+        {start_of_chorus}\n[C]keys\n{end_of_chorus}\n\
+        #\nalways";
+    const PIANO: &str = r#"{"instrument": {"type": "piano"}}"#;
+
+    #[test]
+    fn a_song_with_selectors_renders_what_applies() {
+        for (spec, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let config = chordsketch_chordpro::config::Config::preset_or_inline(spec).unwrap();
+            for render in [
+                chordsketch_render_text::render_songs_with_warnings,
+                chordsketch_render_html::render_songs_with_warnings,
+            ] {
+                assert_eq!(
+                    do_render_string(WITH_SELECTORS, &config, 0, render),
+                    do_render_string(expected, &config, 0, render)
+                );
+            }
+            assert!(
+                do_render_bytes(
+                    WITH_SELECTORS,
+                    &config,
+                    0,
+                    chordsketch_render_pdf::render_songs_with_warnings
+                ) == do_render_bytes(
+                    expected,
+                    &config,
+                    0,
+                    chordsketch_render_pdf::render_songs_with_warnings
+                )
+            );
+        }
+    }
 }

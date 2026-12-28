@@ -87,6 +87,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `instrument.description`, `tuning` and `diagrams.strings`. Setting one still
   does nothing, so output does not change. A song that overrides an `html.`,
   `chords.`, `metadata.` or `tuning` key with `{+config.…}` now gets a warning.
+- **Breaking: selectors are applied by every renderer and by the React
+  preview.** Only the CLI applied them, and only when an instrument or user
+  was configured. Text, HTML and PDF output from the CLI and from every
+  package, the AST that `@chordsketch/wasm` and `useChordproAst` return, and
+  the iReal Pro and MusicXML conversions now follow ChordPro: the instrument
+  is `guitar` unless configured, so `{comment-piano: …}` or a
+  `{start_of_chorus-piano}` section no longer appears by default; `!`
+  reverses a selector; a selector may name a metadata item of the song; and
+  `{+config.instrument.type: …}` in a song selects its directives. A section
+  name with a hyphen, such as `{start_of_pre-chorus}`, reads as a selector and
+  is now left out; write it with an underscore. See
+  [the v0.12 migration guide](docs/migration/v0.12.md#selectors).
+- **Breaking: `SelectorContext` takes the song's metadata.**
+  `SelectorContext::matches` and `matches_directive` have a `&Metadata`
+  argument, `from_config` gives `guitar` when no instrument is set, and
+  `filter_song` returns a song with the same number of lines, in which ignored
+  lines are empty source comments and kept directives have no selector.
+  `selector::apply_selectors` filters a song the way the renderers do.
+- **Breaking: functions that returned a `String` error return a type.**
+  `Config::preset_or_inline` returns `ConfigError` (new `Inline` variant),
+  `PlainTextImporter::with_thresholds` returns the new `ThresholdError`, and
+  `chordsketch_convert::strings::chordpro_text_to_irealb` and
+  `irealb_to_chordpro_text` return `ConversionError` (new `IrealParse`
+  variant). The messages are unchanged, also in the bindings. See
+  [the migration guide](docs/migration/v0.12.md#errors-are-types).
 - **Breaking: `diagrams.instrument` is now `instrument.type`.** One key sets
   the instrument, for chord diagrams as well as for selectors. The old name is
   no longer read. See

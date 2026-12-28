@@ -14,6 +14,11 @@ use crate::{ConversionError, ConversionOutput};
 /// counterpart); every drop is reported as a `Warning`
 /// with `WarningKind::LossyDrop`.
 ///
+/// Selectors are applied with the default configuration and the song's own
+/// overrides. To convert for another instrument or user, filter the song with
+/// [`SelectorContext::filter_song`](chordsketch_chordpro::selector::SelectorContext::filter_song)
+/// first.
+///
 /// # Errors
 ///
 /// The current mapping never returns `Err` — every well-formed

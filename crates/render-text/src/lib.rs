@@ -17,6 +17,7 @@ use chordsketch_chordpro::internal::song_walk::{
 };
 use chordsketch_chordpro::internal::typography::{self, tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     RenderResult,
@@ -99,6 +100,7 @@ fn render_song_impl(
     config: &Config,
     warnings: &mut Vec<Warning>,
 ) -> String {
+    let song = &*apply_selectors(song, config);
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     // The effective config is used for diagram instrument selection and
     // strict-mode validation (validate_strict_key), consistent with the
