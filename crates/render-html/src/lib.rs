@@ -771,6 +771,7 @@ fn render_song_body_into(
                 chorus.record(line);
                 html.push_str("<div class=\"empty-line\" aria-hidden=\"true\"></div>\n");
             }
+            _ => {}
         }
     }
 
@@ -1490,9 +1491,9 @@ fn render_lyrics(
 
         let _ = write!(html, "<span class=\"lyrics\"{text_attr}>");
         if segment.has_markup() {
-            render_spans(&segment.spans, html);
+            render_spans(segment.spans(), html);
         } else {
-            html.push_str(&escape(&segment.text));
+            html.push_str(&escape(segment.text()));
         }
         html.push_str("</span>");
 
@@ -1544,6 +1545,7 @@ fn render_spans(spans: &[TextSpan], html: &mut String) {
                 render_spans(children, html);
                 html.push_str("</span>");
             }
+            _ => html.push_str(&escape(&span.plain_text())),
         }
     }
 }
@@ -2508,6 +2510,9 @@ fn render_comment(style: CommentStyle, text: &str, css: &str, html: &mut String)
                 "<p class=\"comment comment--highlight\"{attr}><mark>{}</mark></p>",
                 escape(text)
             );
+        }
+        _ => {
+            let _ = writeln!(html, "<p class=\"comment\">{}</p>", escape(text));
         }
     }
 }

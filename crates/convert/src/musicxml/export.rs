@@ -19,7 +19,7 @@
 //! as whole notes. Applications that require real note durations must add them
 //! after import.
 
-use chordsketch_chordpro::ast::{Directive, DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::ast::{Directive, DirectiveKind, Line, LyricsLine, LyricsSegment, Song};
 use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_chordpro::internal::song_walk::parse_transpose_value;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
@@ -265,6 +265,7 @@ fn build_measures(song: &Song, warnings: &mut Vec<Warning>) -> Vec<Measure> {
             },
             Line::Comment(_, _) => had_comment = true,
             Line::Empty | Line::SourceComment(_) => {}
+            _ => {}
         }
     }
 
@@ -455,14 +456,14 @@ fn build_notes(lyrics: &LyricsLine, warnings: &mut Vec<Warning>) -> Vec<ExportNo
             chord_to_musicxml(chord.display_name(), segment.position, warnings)
         });
 
-        let mut text = segment.text.trim().to_string();
+        let mut text = segment.text().trim().to_string();
         let mut syllabic = "single";
         if !text.is_empty() {
             let next = segments[i + 1..]
                 .iter()
-                .map(|s| s.text.as_str())
+                .map(LyricsSegment::text)
                 .find(|t| !t.is_empty());
-            let mut joins_next = !segment.text.ends_with(char::is_whitespace)
+            let mut joins_next = !segment.text().ends_with(char::is_whitespace)
                 && next.is_some_and(|t| !t.starts_with(char::is_whitespace));
             if next.is_none()
                 && let Some(stem) = text.strip_suffix('-')
@@ -1020,7 +1021,7 @@ fn xml_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chordsketch_chordpro::ast::{Chord, LyricsLine, LyricsSegment};
+    use chordsketch_chordpro::ast::{Chord, LyricsLine};
 
     fn simple_song() -> Song {
         let mut song = Song::new();

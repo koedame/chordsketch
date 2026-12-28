@@ -26,6 +26,7 @@ use crate::ops;
 
 /// Arguments for the tools that take nothing but ChordPro source.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SourceParams {
     /// ChordPro source text (the contents of a `.cho` / `.chopro` /
     /// `.chordpro` file), not a path to one.
@@ -34,6 +35,7 @@ pub struct SourceParams {
 
 /// Arguments for `render_chordpro`.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenderParams {
     /// ChordPro source text, not a path to a file.
     pub source: String,
@@ -50,6 +52,7 @@ pub struct RenderParams {
 
 /// Arguments for `chord_diagram_svg`.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ChordDiagramParams {
     /// Chord name, as it would appear between brackets in ChordPro
     /// (`Am`, `G7(13)`, `F#m7b5`).

@@ -347,8 +347,11 @@ fn collect_measure_segments(
     // The hyphen marks a word broken at the end of a line; inside a line the
     // two halves are written together.
     for i in continuing {
-        if result[i + 1..].iter().any(|s| !s.text.is_empty()) && result[i].text.ends_with('-') {
-            result[i].text.pop();
+        if result[i + 1..].iter().any(|s| !s.text().is_empty())
+            && let Some(stem) = result[i].text().strip_suffix('-')
+        {
+            let stem = stem.to_string();
+            result[i].set_text(stem);
         }
     }
 
@@ -741,16 +744,10 @@ mod tests {
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
             assert_eq!(ll.segments.len(), 2);
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("C")
-            );
-            assert!(ll.segments[0].text.contains("Hello"));
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("G")
-            );
-            assert!(ll.segments[1].text.contains("world"));
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("C"));
+            assert!(ll.segments[0].text().contains("Hello"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("G"));
+            assert!(ll.segments[1].text().contains("world"));
         }
     }
 
@@ -787,14 +784,8 @@ mod tests {
             .collect();
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("F#m")
-            );
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("Bb")
-            );
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("F#m"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("Bb"));
         }
     }
 
@@ -833,7 +824,7 @@ mod tests {
             // the pre-#1870/#1879 double-space output `"Amazing  / 'Twas "`
             // and silently missed the regression. See the unit-level
             // sibling test `collect_lyric_text_multi_verse_single_single_no_double_space`.
-            assert_eq!(ll.segments[0].text, "Amazing / 'Twas ");
+            assert_eq!(ll.segments[0].text(), "Amazing / 'Twas ");
         }
     }
 

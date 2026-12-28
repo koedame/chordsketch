@@ -60,6 +60,7 @@ impl AsRef<str> for ErrorCode {
 
 /// A rejected binding call.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BindingError {
     /// The kind of failure. Callers branch on this.
     pub code: ErrorCode,

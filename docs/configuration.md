@@ -108,6 +108,10 @@ names none. Equivalent to `--define instrument.type=<INSTRUMENT>`.
 chordsketch --instrument ukulele -f html song.cho -o song.html
 ```
 
+The option accepts `guitar`, `ukulele`, `uke`, `charango`, `piano`,
+`keyboard` and `keys`. For a selector with another name, use
+`--define instrument.type=<NAME>`.
+
 ## Configuration Sections
 
 These are all the keys ChordSketch reads. A key that is not listed here

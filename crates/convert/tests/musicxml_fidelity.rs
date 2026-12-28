@@ -26,7 +26,7 @@ fn chord_names(song: &Song) -> Vec<String> {
         })
         .flatten()
         .filter_map(|segment| segment.chord.as_ref())
-        .map(|chord| chord.name.clone())
+        .map(|chord| chord.name().to_string())
         .collect()
 }
 

@@ -13,6 +13,7 @@ use crate::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// A converted string and the warnings raised on the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConvertedText {
     /// The converted output.
     pub output: String,

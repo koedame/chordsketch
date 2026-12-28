@@ -26,7 +26,7 @@ fn chord_names(song: &Song) -> Vec<String> {
         })
         .flatten()
         .filter_map(|segment| segment.chord.as_ref())
-        .map(|chord| chord.name.clone())
+        .map(|chord| chord.name().to_string())
         .collect()
 }
 
@@ -115,8 +115,8 @@ fn a_mid_song_time_change_does_not_replace_the_opening_time() {
     );
     assert_eq!(
         (
-            reread.time_signature.numerator,
-            reread.time_signature.denominator
+            reread.time_signature.numerator(),
+            reread.time_signature.denominator()
         ),
         (4, 4)
     );
@@ -139,6 +139,6 @@ fn ireal_to_chord_chart_text_keeps_title_and_composer() {
 #[test]
 fn a_minor_key_set_by_directive_keeps_its_root() {
     let (reread, _, _) = through_url("{key: Dm}\n[Dm]la\n");
-    assert_eq!(reread.key_signature.root.note, 'D');
+    assert_eq!(reread.key_signature.root.note(), 'D');
     assert_eq!(reread.key_signature.mode, KeyMode::Minor);
 }

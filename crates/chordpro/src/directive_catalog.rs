@@ -17,6 +17,7 @@
 
 /// The value a directive accepts after its colon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DirectiveValueKind {
     /// Value-less directive (e.g. `{new_page}`, `{soc}`).
     None,
@@ -26,8 +27,32 @@ pub enum DirectiveValueKind {
     Enum(&'static [&'static str]),
 }
 
+impl DirectiveValueKind {
+    /// The kind's name as tools and language bindings report it: `none`,
+    /// `freeform` or `enum`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::FreeForm => "freeform",
+            Self::Enum(_) => "enum",
+        }
+    }
+
+    /// The values the directive accepts. Empty unless the kind is
+    /// [`Self::Enum`].
+    #[must_use]
+    pub const fn values(self) -> &'static [&'static str] {
+        match self {
+            Self::Enum(values) => values,
+            Self::None | Self::FreeForm => &[],
+        }
+    }
+}
+
 /// One directive's catalog entry.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct DirectiveInfo {
     /// Canonical directive name (what `from_name` canonicalises to).
     pub name: &'static str,
