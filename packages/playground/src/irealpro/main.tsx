@@ -97,6 +97,7 @@ interface Bar {
   chords: BarChord[];
   ending: number | null;
   symbol: string | null;
+  time_signature?: TimeSignature;
   /** Mirrors the wasm AST's `repeat_previous` flag — set by the
    * parser when the URL contained a `Kcl` or `x` token. */
   repeat_previous?: boolean;

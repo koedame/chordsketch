@@ -12,8 +12,7 @@
 //!
 //! # Stability
 //!
-//! Pre-1.0. Mid-chart time-signature changes (#2054 deferred AST
-//! scope), pickup-bar half-cell layout, and multi-bar repeat
+//! Pre-1.0. Pickup-bar half-cell layout and multi-bar repeat
 //! brackets are NOT modelled yet — every bar receives one
 //! full-width cell. The follow-up issues #2057 / #2059 / #2062
 //! refine the cell content; this engine owns only the cell

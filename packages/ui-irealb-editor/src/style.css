@@ -712,3 +712,10 @@
   outline: none;
   box-shadow: 0 0 0 2px var(--ink-0), 0 0 0 4px var(--crimson-500);
 }
+
+.irealb-editor__bar-meter {
+  margin-right: 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-1000);
+}

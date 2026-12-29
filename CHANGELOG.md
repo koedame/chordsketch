@@ -80,7 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: an iReal bar can change the time signature.**
   `chordsketch_ireal::Bar` has a `time_signature` field, and `IrealSong`'s
   `time_signature` is now the one the chart opens with instead of the last one
-  in it. See the [v0.12 migration guide](docs/migration/v0.12.md#time-changes-in-ireal-charts).
+  in it. The chart SVG, `<IrealBarGrid>`, the iReal editor grid and the
+  playground chart now draw each change at the bar where it happens. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#time-changes-in-ireal-charts).
 - **Breaking: chord diagram data changed with the diagram fixes below.**
   `DiagramData::from_raw*` returns `None` for a shape past fret 24 instead of
   clamping it, `DiagramData::fingers` holds a letter finger as its ASCII code

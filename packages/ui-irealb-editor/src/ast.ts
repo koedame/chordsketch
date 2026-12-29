@@ -192,6 +192,8 @@ export interface Bar {
   chords: BarChord[];
   ending: number | null;
   symbol: MusicalSymbol | null;
+  /** Set on the bar where the time signature changes. */
+  time_signature?: TimeSignature;
 }
 
 /** Section label. The named variants (`verse`, `intro`) carry no
