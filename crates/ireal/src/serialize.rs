@@ -187,7 +187,7 @@ pub fn serialize_open_protocol_collection(songs: &[IrealSong], name: Option<&str
     }
     if let Some(n) = name {
         body.push('=');
-        body.push_str(n);
+        body.push_str(&n.replace('=', "\u{FF1D}"));
     }
     let encoded = percent_encode_open_protocol(&body);
     let mut url = String::with_capacity(encoded.len() + 12);
