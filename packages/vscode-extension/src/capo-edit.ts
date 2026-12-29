@@ -122,6 +122,23 @@ function sourceDirectives(source: string): SourceDirective[] {
   return found;
 }
 
+/** `{new_song}` / `{ns}`, matched the way the core splits a source into songs. */
+const NEW_SONG_RE = /^\{\s*(?:new_song|ns)\s*(?::.*)?\}$/i;
+
+/** The text of each song of `source` and the 1-indexed line it starts on. */
+function sourceSongs(source: string): { text: string; firstLine: number }[] {
+  const lines = source.split('\n');
+  const songs: { text: string; firstLine: number }[] = [];
+  let start = 0;
+  lines.forEach((line, i) => {
+    if (!NEW_SONG_RE.test(line.trim())) return;
+    songs.push({ text: lines.slice(start, i).join('\n'), firstLine: start + 1 });
+    start = i + 1;
+  });
+  songs.push({ text: lines.slice(start).join('\n'), firstLine: start + 1 });
+  return songs;
+}
+
 const DEFAULT_INSTRUMENT = 'guitar';
 
 interface SelectedDirective extends SourceDirective {
@@ -173,12 +190,9 @@ function resolveSelectors(song: readonly SourceDirective[]): SelectedDirective[]
 }
 
 function directivesBySong(source: string): SelectedDirective[][] {
-  const songs: SourceDirective[][] = [[]];
-  for (const d of sourceDirectives(source)) {
-    if (!d.isMeta && (d.name === 'new_song' || d.name === 'ns')) songs.push([]);
-    else songs[songs.length - 1]!.push(d);
-  }
-  return songs.map(resolveSelectors);
+  return sourceSongs(source).map(({ text, firstLine }) =>
+    resolveSelectors(sourceDirectives(text)).map((d) => ({ ...d, line: d.line + firstLine - 1 })),
+  );
 }
 
 /** The `{capo}` directives that apply in the last song that has one; the

@@ -17,7 +17,7 @@ describe('parseIrealSectionLabel', () => {
     const wasm = await import('@chordsketch/wasm');
     if (typeof wasm.default === 'function') await wasm.default();
     const song = JSON.parse(wasm.parseIrealb('irealb://T=C==S=C==1r34LbKcu7[*AC|Z==0=0'));
-    for (const typed of ['Chorus', 'Outro', 'bridge', 'Vamp', 'interlude', 'サビ', '🎸x', '7', 'ß']) {
+    for (const typed of ['Chorus', 'Outro', 'bridge', 'Vamp', 'interlude', 'Ωmega', '🎸x', '7', 'ß']) {
       const label = parseIrealSectionLabel(typed);
       song.songs[0].sections[0].label = label;
       const read = JSON.parse(wasm.parseIrealb(wasm.serializeIrealb(JSON.stringify(song))));

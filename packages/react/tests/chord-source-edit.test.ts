@@ -1650,6 +1650,12 @@ describe('activeKeyAtLine', () => {
     expect(activeKeyAtLine(src, 6)).toBe('D');
   });
 
+  test('a tab left open in one song does not hide the key and capo of the next', () => {
+    const src = '{key: G}\n{sot}\n{new_song}\n{key: D}\n{capo: 2}\n[D]z';
+    expect(activeKeyAtLine(src, 6)).toBe('D');
+    expect(readCapo(src)).toBe(2);
+  });
+
   test('clamps an out-of-range line to the document', () => {
     expect(activeKeyAtLine('{key: G}\n[G]x', 99)).toBe('G');
   });

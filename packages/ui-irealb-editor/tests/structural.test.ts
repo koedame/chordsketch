@@ -116,7 +116,7 @@ describe('parseSectionLabel', () => {
     expect(parseSectionLabel('chorus')).toEqual({ kind: 'letter', value: 'C' });
     expect(parseSectionLabel('Vamp')).toEqual({ kind: 'verse' });
     expect(parseSectionLabel('interlude')).toEqual({ kind: 'intro' });
-    expect(parseSectionLabel('サビ')).toEqual({ kind: 'custom', value: 'サ' });
+    expect(parseSectionLabel('Ωmega')).toEqual({ kind: 'custom', value: 'Ω' });
     expect(parseSectionLabel('AB')).toEqual({ kind: 'letter', value: 'A' });
   });
 
