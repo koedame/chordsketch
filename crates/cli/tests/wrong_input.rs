@@ -73,6 +73,7 @@ fn a_missing_file_next_to_ireal_input_exits_66_and_the_chart_is_written() {
         .stdout(predicate::str::contains("<svg "));
 }
 
+#[cfg(unix)]
 #[test]
 fn ireal_input_from_a_pipe_is_detected() {
     bare()
