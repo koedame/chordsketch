@@ -38,9 +38,9 @@ use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    Position, RenderResult,
+    Position, RenderError, RenderOptions, RenderResult,
     internal::render_result::{
-        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        push_warning, render_source, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
     },
 };
@@ -771,59 +771,42 @@ const MAX_IMAGE_PIXELS: u32 = 10_000;
 /// Prevents memory exhaustion from documents with many large image directives.
 const MAX_IMAGES: usize = 1_000;
 
-/// Maximum number of warnings the renderer accumulates per render pass.
-/// Re-exported from `chordsketch-chordpro::render_result` so callers can
-/// keep importing `chordsketch_render_pdf::MAX_WARNINGS` unchanged
-/// (issue #1874).
-pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Render a [`Song`] AST to PDF bytes.
+/// Render a ChordPro source to PDF bytes.
 ///
-/// Returns a complete PDF document as `Vec<u8>` using built-in Helvetica
-/// fonts. No external font files are required.
+/// Every song of the source (split at `{new_song}`) is rendered, as
+/// [`render_songs`] does. A line the parser cannot read is left out of the
+/// document, and the warnings start with one `parse-error` for each; see
+/// [`RenderResult::has_parse_errors`].
 ///
-/// The `{chorus}` directive recalls the most recently defined chorus section,
-/// re-rendering its content with a "Chorus" label.
+/// [`RenderOptions::image_dirs`] holds the folder of the source: its first
+/// entry is used for the `{image}` directives of every song.
 ///
-/// Long songs automatically flow across multiple pages. The `{new_page}` and
-/// `{new_physical_page}` directives trigger explicit page breaks.
-#[must_use]
-pub fn render_song(song: &Song) -> Vec<u8> {
-    render_song_with_transpose(song, 0, &Config::defaults())
-}
-
-/// Render a [`Song`] AST to PDF bytes with an additional CLI transposition offset.
+/// ```
+/// use chordsketch_chordpro::RenderOptions;
 ///
-/// The `cli_transpose` parameter is added to any in-file `{transpose}` directive
-/// values, allowing the CLI `--transpose` flag to combine with in-file directives.
+/// let result = chordsketch_render_pdf::render("[G]Hello", &RenderOptions::new())?;
+/// assert!(result.output.starts_with(b"%PDF"));
+/// # Ok::<(), chordsketch_chordpro::RenderError>(())
+/// ```
 ///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_song_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_song_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> Vec<u8> {
-    let result = render_song_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render a [`Song`] AST to PDF bytes, returning warnings programmatically.
+/// # Errors
 ///
-/// This is the structured variant of [`render_song_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<Vec<u8>> {
-    render_one_song(song, cli_transpose, config, None)
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<Vec<u8>>, RenderError> {
+    render_source(input, |songs| match options.image_dirs.first() {
+        Some(dir) => render_songs(
+            songs,
+            &options
+                .clone()
+                .with_image_dirs(vec![dir.clone(); songs.len()]),
+        ),
+        None => render_songs(songs, options),
+    })
 }
 
 fn render_one_song(
@@ -856,31 +839,6 @@ fn render_one_song(
     RenderResult::with_warnings(doc.build_pdf(), warnings)
 }
 
-/// Render multiple [`Song`]s into a single multi-page PDF document.
-///
-/// Each song starts on a new page.
-#[must_use]
-pub fn render_songs(songs: &[Song]) -> Vec<u8> {
-    render_songs_with_transpose(songs, 0, &Config::defaults())
-}
-
-/// Render multiple [`Song`]s into a single PDF with transposition.
-///
-/// Each song starts on a new page (except the first). When there are two or
-/// more songs, a Table of Contents page is prepended with song titles and
-/// page numbers.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_songs_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_songs_with_transpose(songs: &[Song], cli_transpose: i8, config: &Config) -> Vec<u8> {
-    let result = render_songs_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
 /// Push a `(title, page)` tuple into the ToC entry list, skipping the
 /// candidate when it equals the previous entry (adjacent-only dedup).
 ///
@@ -897,47 +855,26 @@ fn push_toc_entry(entries: &mut Vec<(String, usize)>, title: String, page: usize
     }
 }
 
-/// Render multiple [`Song`]s into a single PDF, returning warnings programmatically.
+/// Render parsed songs into one PDF document.
 ///
-/// This is the structured variant of [`render_songs_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
+/// The fonts are built in or bundled; no external font files are needed. Long
+/// songs flow across pages, `{new_page}` and `{new_physical_page}` break
+/// them, and `{chorus}` draws the most recently defined chorus again. Each
+/// song starts on a new page, and two or more songs get a table of contents
+/// in front.
+///
+/// No songs give no bytes. Relative `{image}` sources are read from
+/// [`RenderOptions::image_dirs`].
 ///
 /// # PDF `/Title` metadata
 ///
-/// When `songs.len() >= 2`, the produced PDF intentionally omits the `/Info`
-/// dictionary. chordsketch has no songbook abstraction, so there is no
-/// aggregate title to embed, and defaulting `/Title` to the first song's
-/// `{title}` would silently lie in viewers' title bars (and would change
-/// when songs are reordered). Upstream ChordPro R6.101.0's "if any" clause
-/// authorises omission when no songbook title exists.
-///
-/// When `songs.len() == 1`, delegates to [`render_song_with_warnings`],
-/// which does emit `/Title` from the single song's `{title}`. When
-/// `songs.len() == 0`, returns an empty result with no PDF bytes (and
-/// therefore no `/Info` either).
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<Vec<u8>> {
-    render_songs_with_image_dirs(songs, &[], cli_transpose, config)
-}
-
-/// Like [`render_songs_with_warnings`], with the directory the `{image}`
-/// sources of each song are relative to.
-///
-/// `image_dirs[i]` belongs to `songs[i]`. A song without one reads its images
-/// relative to the working directory. Absolute sources and `..` are refused
-/// either way.
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_image_dirs(
-    songs: &[Song],
-    image_dirs: &[PathBuf],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<Vec<u8>> {
+/// A single song with a `{title}` sets the document's `/Title`. With two or
+/// more songs the `/Info` dictionary is left out: there is no songbook title
+/// to use, and the first song's title would be wrong in a viewer's title bar.
+/// Upstream ChordPro R6.101.0 allows leaving it out.
+pub fn render_songs(songs: &[Song], options: &RenderOptions) -> RenderResult<Vec<u8>> {
+    let (cli_transpose, config) = (options.transpose, &options.config);
+    let image_dirs = options.image_dirs.as_slice();
     let mut warnings = Vec::new();
 
     if songs.len() <= 1 {
@@ -1056,9 +993,8 @@ pub fn render_songs_with_image_dirs(
 
 /// Render a single song's content into an existing [`PdfDocument`].
 ///
-/// This is the shared implementation used by both [`render_song_with_transpose`]
-/// and [`render_songs_with_transpose`]. It does not call `build_pdf`; the caller
-/// is responsible for finalising the document.
+/// Shared by the single-song and the multi-song path of [`render_songs`]. It
+/// does not call `build_pdf`; the caller finalises the document.
 fn render_song_into_doc(
     song: &Song,
     mut transpose: SongTranspose,
@@ -1482,13 +1418,6 @@ fn render_song_into_doc(
         push_warning(warnings, warning);
     }
     doc.source_line = None;
-}
-
-/// Parse and render a ChordPro source string to PDF bytes.
-#[must_use = "parse errors should be handled"]
-pub fn try_render(input: &str) -> Result<Vec<u8>, chordsketch_chordpro::ParseError> {
-    let song = chordsketch_chordpro::parse(input)?;
-    Ok(render_song(&song))
 }
 
 // ---------------------------------------------------------------------------
@@ -4601,7 +4530,11 @@ fn fmt_f32(v: f32) -> String {
 // ===========================================================================
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{render_song, render_song_with_warnings};
     use super::*;
 
     #[test]
@@ -4690,16 +4623,17 @@ mod tests {
     }
 
     #[test]
-    fn test_try_render_success() {
-        let result = try_render("{title: Test}\n[G]Hello");
-        assert!(result.is_ok());
-        assert!(result.unwrap().starts_with(b"%PDF"));
+    fn test_render_success() {
+        let result = crate::render("{title: Test}\n[G]Hello", &RenderOptions::new())
+            .expect("within the size limit");
+        assert!(result.output.starts_with(b"%PDF"));
     }
 
     #[test]
-    fn test_try_render_error() {
-        let result = try_render("{unclosed");
-        assert!(result.is_err());
+    fn test_render_error() {
+        let result =
+            crate::render("{unclosed", &RenderOptions::new()).expect("within the size limit");
+        assert!(result.has_parse_errors());
     }
 
     #[test]
@@ -5209,7 +5143,7 @@ Sing along
 
 #[cfg(test)]
 mod comment_style_tests {
-    use super::*;
+    use super::test_support::render_song;
 
     #[test]
     fn test_comment_normal_renders_text() {
@@ -5267,6 +5201,7 @@ mod comment_style_tests {
 
 #[cfg(test)]
 mod transpose_tests {
+    use super::test_support::{render_song, render_song_with_transpose, render_song_with_warnings};
     use super::*;
 
     #[test]
@@ -5491,6 +5426,7 @@ mod transpose_tests {
 
 #[cfg(test)]
 mod delegate_tests {
+    use super::test_support::{render_song, render_song_with_warnings};
     use super::*;
 
     #[test]
@@ -5721,6 +5657,7 @@ mod delegate_tests {
 
 #[cfg(test)]
 mod inline_markup_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -5834,6 +5771,7 @@ mod inline_markup_tests {
 
 #[cfg(test)]
 mod formatting_directive_tests {
+    use super::test_support::{render_song, render_song_with_warnings};
     use super::*;
 
     #[test]
@@ -6078,6 +6016,7 @@ mod formatting_directive_tests {
 
 #[cfg(test)]
 mod multipage_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -6273,6 +6212,7 @@ Verse text\n\
 
 #[cfg(test)]
 mod column_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -6531,7 +6471,7 @@ mod column_tests {
     #[test]
     fn test_render_songs_single() {
         let songs = chordsketch_chordpro::parse_multi("{title: Only}\n[Am]Hello").unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
         // Single song: output should match render_song
@@ -6544,7 +6484,7 @@ mod column_tests {
             "{title: Song A}\n[Am]Hello\n{new_song}\n{title: Song B}\n[G]World",
         )
         .unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
         let content = String::from_utf8_lossy(&bytes);
@@ -6562,7 +6502,7 @@ mod column_tests {
         let songs =
             chordsketch_chordpro::parse_multi("{title: S1}\n[C]Do\n{new_song}\n{title: S2}\n[G]Re")
                 .unwrap();
-        let bytes = render_songs_with_transpose(&songs, 2, &Config::defaults());
+        let bytes = render_songs(&songs, &RenderOptions::new().with_transpose(2)).output;
         let content = String::from_utf8_lossy(&bytes);
         // C+2=D, G+2=A — both transposed chords should appear
         assert!(content.contains("(D)"));
@@ -6588,6 +6528,7 @@ mod column_tests {
 
 #[cfg(test)]
 mod toc_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -6596,7 +6537,7 @@ mod toc_tests {
             "{title: First}\nLyrics 1\n{new_song}\n{title: Second}\nLyrics 2",
         )
         .unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         let content = String::from_utf8_lossy(&bytes);
         assert!(content.contains("Table of Contents"));
         assert!(content.contains("First"));
@@ -6617,7 +6558,7 @@ mod toc_tests {
             "{title: Song A}\nA\n{new_song}\n{title: Song B}\nB\n{new_song}\n{title: Song C}\nC",
         )
         .unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         let content = String::from_utf8_lossy(&bytes);
         // ToC is 1 page, then Song A=page 2, Song B=page 3, Song C=page 4
         assert!(content.contains("/Count 4"));
@@ -6629,7 +6570,7 @@ mod toc_tests {
         let songs =
             chordsketch_chordpro::parse_multi("{title: A}\nText\n{new_song}\n{title: B}\nText")
                 .unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
     }
@@ -6645,7 +6586,7 @@ mod toc_tests {
             r#"{ "pdf": { "margintop": 100, "marginbottom": 100, "marginleft": 100, "marginright": 100 } }"#,
         )
         .unwrap();
-        let bytes = render_songs_with_transpose(&songs, 0, &config);
+        let bytes = render_songs(&songs, &RenderOptions::new().with_config(config)).output;
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
         let content = String::from_utf8_lossy(&bytes);
@@ -6717,7 +6658,7 @@ mod toc_tests {
             "{title: Song A}\nこんにちは\n{new_song}\n{title: Song B}\n日本語",
         )
         .unwrap();
-        let bytes = render_songs(&songs);
+        let bytes = render_songs(&songs, &RenderOptions::new()).output;
         let content = String::from_utf8_lossy(&bytes);
         // CID font chain must be present.
         assert!(
@@ -6739,6 +6680,7 @@ mod toc_tests {
 
 #[cfg(test)]
 mod chord_diagram_pdf_tests {
+    use super::test_support::{render_song, render_song_with_transpose};
     use super::*;
 
     #[test]
@@ -7124,7 +7066,9 @@ mod chord_diagram_pdf_tests {
 
 #[cfg(test)]
 mod jpeg_tests {
+    use super::test_support::{render_song, render_song_with_transpose, render_song_with_warnings};
     use super::*;
+    use chordsketch_chordpro::warning::MAX_WARNINGS;
 
     /// Build a minimal valid JPEG byte sequence with a SOF0 marker.
     ///
@@ -8155,7 +8099,7 @@ mod jpeg_tests {
             "{title: A}\n{+config.pdf.margins.top: 200}\nHello\n{new_song}\n{title: B}\nWorld",
         )
         .unwrap();
-        let pdf = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
+        let pdf = render_songs(&songs, &RenderOptions::new()).output;
         let at_override = format!("56 {} Td", fmt_f32(PAGE_H - 200.0));
         let at_base = format!("56 {} Td", fmt_f32(PAGE_H - MARGIN_TOP));
         let ops = td_operators(&pdf);
@@ -8176,7 +8120,7 @@ mod jpeg_tests {
             "{title: A}\nHello\n{new_song}\n{title: B}\n{+config.pdf.margins.top: 200}\nWorld",
         )
         .unwrap();
-        let pdf = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
+        let pdf = render_songs(&songs, &RenderOptions::new()).output;
         let at_override = format!("56 {} Td", fmt_f32(PAGE_H - 200.0));
         let ops = td_operators(&pdf);
         assert!(
@@ -8531,7 +8475,7 @@ mod png_tests {
     #[test]
     fn test_render_songs_with_warnings_empty_slice() {
         let songs: Vec<chordsketch_chordpro::ast::Song> = Vec::new();
-        let result = render_songs_with_warnings(&songs, 0, &Config::defaults());
+        let result = render_songs(&songs, &RenderOptions::new());
         // Should not panic and should return empty output.
         assert!(result.output.is_empty());
     }
@@ -8539,6 +8483,7 @@ mod png_tests {
 
 #[cfg(test)]
 mod info_title_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -8677,7 +8622,7 @@ mod info_title_tests {
         let input = "{title: One}\n\nfirst body\n\n{new_song}\n{title: Two}\n\nsecond body\n";
         let songs = chordsketch_chordpro::parse_multi(input).expect("parse_multi");
         assert!(songs.len() >= 2, "expected multi-song parse");
-        let pdf = render_songs(&songs);
+        let pdf = render_songs(&songs, &RenderOptions::new()).output;
         let s = String::from_utf8_lossy(&pdf);
         assert!(
             !s.contains("/Info "),
@@ -8691,6 +8636,7 @@ mod png_transparency_tests;
 
 #[cfg(test)]
 mod configured_transpose_tests {
+    use super::test_support::render_song_with_transpose;
     use super::*;
 
     #[test]

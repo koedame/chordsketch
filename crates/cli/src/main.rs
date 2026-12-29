@@ -461,31 +461,27 @@ fn main() -> ExitCode {
         Binary(Vec<u8>),
     }
 
-    let transpose = cli.transpose.unwrap_or(0);
+    let options = chordsketch_chordpro::RenderOptions::new()
+        .with_transpose(cli.transpose.unwrap_or(0))
+        .with_config(config)
+        .with_image_dirs(image_dirs);
     let output = match format {
         Format::Pdf => {
-            let result = chordsketch_render_pdf::render_songs_with_image_dirs(
-                &all_songs,
-                &image_dirs,
-                transpose,
-                &config,
-            );
+            let result = chordsketch_render_pdf::render_songs(&all_songs, &options);
             for w in &result.warnings {
                 emit_warning(cli.warnings_json, "render", w);
             }
             Output::Binary(result.output)
         }
         Format::Text => {
-            let result =
-                chordsketch_render_text::render_songs_with_warnings(&all_songs, transpose, &config);
+            let result = chordsketch_render_text::render_songs(&all_songs, &options);
             for w in &result.warnings {
                 emit_warning(cli.warnings_json, "render", w);
             }
             Output::Text(result.output)
         }
         Format::Html => {
-            let result =
-                chordsketch_render_html::render_songs_with_warnings(&all_songs, transpose, &config);
+            let result = chordsketch_render_html::render_songs(&all_songs, &options);
             for w in &result.warnings {
                 emit_warning(cli.warnings_json, "render", w);
             }

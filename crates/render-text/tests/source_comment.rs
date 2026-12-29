@@ -1,4 +1,10 @@
-use chordsketch_render_text::render;
+use chordsketch_chordpro::RenderOptions;
+
+fn render(input: &str) -> String {
+    chordsketch_render_text::render(input, &RenderOptions::new())
+        .expect("within the size limit")
+        .output
+}
 
 #[test]
 fn when_a_line_starts_with_a_hash_it_is_not_printed() {

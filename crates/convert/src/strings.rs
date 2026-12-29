@@ -7,7 +7,7 @@
 //! behaviour: the same steps, the same warnings and the same failure reasons.
 
 use crate::ConversionError;
-use chordsketch_chordpro::config::Config;
+use chordsketch_chordpro::RenderOptions;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 
 use crate::{chordpro_to_ireal, ireal_to_chordpro};
@@ -71,10 +71,9 @@ pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, ConversionE
 pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, ConversionError> {
     let ireal = chordsketch_ireal::parse(input)?;
     let converted = ireal_to_chordpro(&ireal)?;
-    let rendered = chordsketch_render_text::render_song_with_warnings(
-        &converted.output,
-        0,
-        &Config::defaults(),
+    let rendered = chordsketch_render_text::render_songs(
+        std::slice::from_ref(&converted.output),
+        &RenderOptions::new(),
     );
     let mut warnings = converted.warnings;
     warnings.extend(rendered.warnings);

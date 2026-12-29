@@ -274,8 +274,7 @@ fn render_string_inner(
     opts: RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> chordsketch_chordpro::RenderResult<String>,
 ) -> Result<String, JsValue> {
     let config = resolve_config(&opts)?;
@@ -292,8 +291,7 @@ fn render_bytes_inner(
     opts: RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<Vec<u8>, JsValue> {
     let config = resolve_config(&opts)?;
@@ -321,7 +319,7 @@ pub fn render_html(
     render_string_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_html::render_songs_with_warnings,
+        chordsketch_render_html::render_songs,
     )
 }
 
@@ -341,7 +339,7 @@ pub fn render_text(
     render_string_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_text::render_songs_with_warnings,
+        chordsketch_render_text::render_songs,
     )
 }
 
@@ -368,7 +366,7 @@ pub fn render_pdf(
     render_bytes_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_pdf::render_songs_with_warnings,
+        chordsketch_render_pdf::render_songs,
     )
 }
 
@@ -398,7 +396,7 @@ pub fn render_html_body(
     render_string_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_html::render_songs_body_with_warnings,
+        chordsketch_render_html::render_songs_body,
     )
 }
 
@@ -424,9 +422,7 @@ pub fn render_html_css(
 ) -> Result<String, JsValue> {
     let opts = parse_options(options)?;
     let config = resolve_config(&opts)?;
-    Ok(chordsketch_render_html::render_html_css_with_config(
-        &config,
-    ))
+    Ok(chordsketch_render_html::css(&config))
 }
 
 /// Structured render result returned by the `*_with_warnings` family.
@@ -457,8 +453,7 @@ fn render_string_with_warnings_inner(
     opts: RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> chordsketch_chordpro::RenderResult<String>,
 ) -> Result<JsValue, JsValue> {
     let (output, warnings) =
@@ -488,8 +483,7 @@ fn render_bytes_with_warnings_inner(
     opts: RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<JsValue, JsValue> {
     let (bytes, warnings) =
@@ -508,8 +502,7 @@ fn render_bytes_with_warnings_inner(
     opts: RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> chordsketch_chordpro::RenderResult<Vec<u8>>,
 ) -> Result<JsValue, JsValue> {
     // On native test targets, js_sys types are unavailable. Fall back to
@@ -547,7 +540,7 @@ pub fn render_html_with_warnings(
     render_string_with_warnings_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_html::render_songs_with_warnings,
+        chordsketch_render_html::render_songs,
     )
 }
 
@@ -567,7 +560,7 @@ pub fn render_text_with_warnings(
     render_string_with_warnings_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_text::render_songs_with_warnings,
+        chordsketch_render_text::render_songs,
     )
 }
 
@@ -590,7 +583,7 @@ pub fn render_pdf_with_warnings(
     render_bytes_with_warnings_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_pdf::render_songs_with_warnings,
+        chordsketch_render_pdf::render_songs,
     )
 }
 
@@ -612,7 +605,7 @@ pub fn render_html_body_with_warnings(
     render_string_with_warnings_inner(
         input,
         parse_options(options)?,
-        chordsketch_render_html::render_songs_body_with_warnings,
+        chordsketch_render_html::render_songs_body,
     )
 }
 

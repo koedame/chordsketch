@@ -3,6 +3,11 @@ use std::fmt;
 use crate::parser::ParseError;
 use crate::token::Position;
 
+/// The largest number of warnings one render pass keeps. The next one is
+/// replaced by a single [`WarningKind::Truncated`] warning and the rest are
+/// dropped.
+pub const MAX_WARNINGS: usize = 1000;
+
 macro_rules! warning_kinds {
     ($($variant:ident => $name:literal,)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -113,6 +113,15 @@ fn define_pairs(defines: Vec<ChordDefine>) -> Vec<(String, String)> {
     defines.into_iter().map(|d| (d.name, d.raw)).collect()
 }
 
+fn core_options(
+    config: &chordsketch_chordpro::config::Config,
+    transpose: i8,
+) -> chordsketch_chordpro::RenderOptions {
+    chordsketch_chordpro::RenderOptions::new()
+        .with_transpose(transpose)
+        .with_config(config.clone())
+}
+
 /// Forward each warning in a [`RenderResult`] to `eprintln!` and unwrap the output.
 ///
 /// UniFFI-based consumers (Python, Swift, Kotlin, Ruby) receive output via their
@@ -145,7 +154,7 @@ pub fn render_text(
 ) -> Result<String, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_text::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_text::render_songs(songs, &core_options(&config, transpose))
     })))
 }
 
@@ -170,7 +179,7 @@ pub fn render_html(
 ) -> Result<String, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_html::render_songs(songs, &core_options(&config, transpose))
     })))
 }
 
@@ -195,7 +204,7 @@ pub fn render_pdf(
 ) -> Result<Vec<u8>, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_pdf::render_songs(songs, &core_options(&config, transpose))
     })))
 }
 
@@ -224,7 +233,7 @@ pub fn render_html_body(
 ) -> Result<String, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     Ok(flush_warnings(render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_body_with_warnings(songs, transpose, &config)
+        chordsketch_render_html::render_songs_body(songs, &core_options(&config, transpose))
     })))
 }
 
@@ -295,7 +304,7 @@ pub fn render_text_with_warnings(
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_text::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_text::render_songs(songs, &core_options(&config, transpose))
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -311,7 +320,7 @@ pub fn render_html_with_warnings(
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_html::render_songs(songs, &core_options(&config, transpose))
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -327,7 +336,7 @@ pub fn render_pdf_with_warnings(
 ) -> Result<PdfRenderWithWarnings, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose, &config)
+        chordsketch_render_pdf::render_songs(songs, &core_options(&config, transpose))
     });
     Ok(PdfRenderWithWarnings {
         output: result.output,
@@ -343,7 +352,7 @@ pub fn render_html_body_with_warnings(
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let (config, transpose) = resolve_options(options)?;
     let result = render_lenient(&input, |songs| {
-        chordsketch_render_html::render_songs_body_with_warnings(songs, transpose, &config)
+        chordsketch_render_html::render_songs_body(songs, &core_options(&config, transpose))
     });
     Ok(TextRenderWithWarnings {
         output: result.output,
@@ -363,9 +372,7 @@ pub fn render_html_body_with_warnings(
 #[must_use = "callers must handle render errors"]
 pub fn render_html_css(options: Option<RenderOptions>) -> Result<String, ChordSketchError> {
     let (config, _) = resolve_options(options)?;
-    Ok(chordsketch_render_html::render_html_css_with_config(
-        &config,
-    ))
+    Ok(chordsketch_render_html::css(&config))
 }
 
 /// Result of [`parse_chordpro_with_warnings`].
@@ -688,7 +695,7 @@ fn conversion_result(
 ///
 /// Pipeline: [`chordsketch_ireal::parse`] →
 /// [`chordsketch_convert::ireal_to_chordpro`] →
-/// [`chordsketch_render_text::render_song_with_warnings`].
+/// [`chordsketch_render_text::render_songs`].
 ///
 /// The output is the rendered text representation of the
 /// converted song, not raw ChordPro source — there is no

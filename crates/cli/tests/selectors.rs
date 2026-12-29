@@ -4,7 +4,7 @@
 
 use assert_cmd::Command;
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::{parse, parse_multi_lenient};
+use chordsketch_chordpro::{RenderOptions, parse, parse_multi_lenient};
 use std::io::Write;
 use tempfile::NamedTempFile;
 
@@ -106,16 +106,16 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-fn config_of(spec: Option<&str>) -> Config {
-    Config::preset_or_inline(spec).unwrap()
+fn options_of(spec: Option<&str>) -> RenderOptions {
+    RenderOptions::new().with_config(Config::preset_or_inline(spec).unwrap())
 }
 
 #[test]
 fn when_a_song_has_selectors_the_text_renderer_applies_them() {
     for case in cases() {
-        let config = config_of(case.config);
+        let options = options_of(case.config);
         let render = |source: &str| {
-            chordsketch_render_text::render_song_with_transpose(&parse(source).unwrap(), 0, &config)
+            chordsketch_render_text::render_songs(&[parse(source).unwrap()], &options).output
         };
         assert_eq!(
             render(&case.source),
@@ -129,13 +129,12 @@ fn when_a_song_has_selectors_the_text_renderer_applies_them() {
 #[test]
 fn when_a_song_has_selectors_the_html_renderer_applies_them() {
     for case in cases() {
-        let config = config_of(case.config);
-        let song = |source: &str| parse(source).unwrap();
-        let document = |source: &str| {
-            chordsketch_render_html::render_song_with_transpose(&song(source), 0, &config)
-        };
+        let options = options_of(case.config);
+        let songs = |source: &str| [parse(source).unwrap()];
+        let document =
+            |source: &str| chordsketch_render_html::render_songs(&songs(source), &options).output;
         let body = |source: &str| {
-            chordsketch_render_html::render_song_body_with_transpose(&song(source), 0, &config)
+            chordsketch_render_html::render_songs_body(&songs(source), &options).output
         };
         assert_eq!(
             document(&case.source),
@@ -150,9 +149,9 @@ fn when_a_song_has_selectors_the_html_renderer_applies_them() {
 #[test]
 fn when_a_song_has_selectors_the_pdf_renderer_applies_them() {
     for case in cases() {
-        let config = config_of(case.config);
+        let options = options_of(case.config);
         let render = |source: &str| {
-            chordsketch_render_pdf::render_song_with_transpose(&parse(source).unwrap(), 0, &config)
+            chordsketch_render_pdf::render_songs(&[parse(source).unwrap()], &options).output
         };
         assert!(
             render(&case.source) == render(&case.expected),
@@ -173,17 +172,18 @@ fn when_one_song_of_several_overrides_the_instrument_only_it_is_affected() {
     };
     let source = both(&format!("{PIANO_OVERRIDE}{SOURCE}"), SOURCE);
     let expected = both(&format!("{PIANO_OVERRIDE}{FOR_PIANO}"), FOR_GUITAR);
+    let options = RenderOptions::new();
     assert_eq!(
-        chordsketch_render_text::render_songs(&source),
-        chordsketch_render_text::render_songs(&expected)
+        chordsketch_render_text::render_songs(&source, &options).output,
+        chordsketch_render_text::render_songs(&expected, &options).output
     );
     assert_eq!(
-        chordsketch_render_html::render_songs(&source),
-        chordsketch_render_html::render_songs(&expected)
+        chordsketch_render_html::render_songs(&source, &options).output,
+        chordsketch_render_html::render_songs(&expected, &options).output
     );
     assert!(
-        chordsketch_render_pdf::render_songs(&source)
-            == chordsketch_render_pdf::render_songs(&expected)
+        chordsketch_render_pdf::render_songs(&source, &options).output
+            == chordsketch_render_pdf::render_songs(&expected, &options).output
     );
 }
 

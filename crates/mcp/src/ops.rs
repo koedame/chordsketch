@@ -18,7 +18,7 @@ use std::fmt;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::json::ToJson;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
-use chordsketch_chordpro::{ParseOptions, Position};
+use chordsketch_chordpro::{ParseOptions, Position, RenderOptions};
 
 /// Maximum accepted size of a `source` argument, in bytes.
 ///
@@ -212,15 +212,11 @@ pub struct DirectiveInfo {
 /// that shows the chart without them shows a silently shortened song.
 #[must_use]
 pub fn render(source: &str, format: RenderFormat, transpose: i8) -> Rendered {
-    let config = render_config();
+    let options = render_options().with_transpose(transpose);
     let songs = parse_songs(source);
     let result = match format {
-        RenderFormat::Text => {
-            chordsketch_render_text::render_songs_with_warnings(&songs, transpose, &config)
-        }
-        RenderFormat::Html => {
-            chordsketch_render_html::render_songs_with_warnings(&songs, transpose, &config)
-        }
+        RenderFormat::Text => chordsketch_render_text::render_songs(&songs, &options),
+        RenderFormat::Html => chordsketch_render_html::render_songs(&songs, &options),
     };
     let mut warnings: Vec<Warning> = diagnostics(source)
         .iter()
@@ -235,13 +231,13 @@ pub fn render(source: &str, format: RenderFormat, transpose: i8) -> Rendered {
     }
 }
 
-/// The configuration every render uses.
+/// The options every render starts from.
 ///
 /// External notation tools are always off here: the source comes from a
 /// client that may have fetched it from anywhere, and those tools run code
 /// embedded in the notation.
-fn render_config() -> Config {
-    Config::defaults().without_delegates()
+fn render_options() -> RenderOptions {
+    RenderOptions::new().with_config(Config::defaults().without_delegates())
 }
 
 /// Parses ChordPro source into one syntax tree per song.
@@ -282,11 +278,7 @@ pub fn validate(source: &str) -> Validation {
     // The renderer is what raises semantic warnings, so validation runs
     // one: the text renderer, because it is the cheapest of the three
     // and every warning is raised before any format-specific work.
-    let rendered = chordsketch_render_text::render_songs_with_warnings(
-        &parse_songs(source),
-        0,
-        &render_config(),
-    );
+    let rendered = chordsketch_render_text::render_songs(&parse_songs(source), &render_options());
     Validation {
         errors: diagnostics(source),
         warnings: rendered.warnings.into_iter().map(Into::into).collect(),
@@ -397,7 +389,7 @@ mod tests {
 
     #[test]
     fn rendering_never_enables_an_external_notation_tool() {
-        let config = render_config();
+        let config = render_options().config;
         for &delegate in chordsketch_chordpro::config::Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),

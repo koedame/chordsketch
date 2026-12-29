@@ -2,10 +2,10 @@
 //!
 //! Converts a parsed ChordPro AST into either a self-contained HTML5 document
 //! (with embedded CSS) or a body-only `<article class="song">` fragment suitable
-//! for embedding in a host document. Use [`render_song`] / [`render_songs`]
-//! for the full-document API and [`render_song_body`] / [`render_songs_body`]
-//! for the fragment API. Pair the latter with [`render_html_css`] to obtain
-//! the matching stylesheet.
+//! for embedding in a host document. Use [`render`] / [`render_songs`] for the
+//! full-document API and [`render_body`] / [`render_songs_body`] for the
+//! fragment API. Pair the latter with [`css`] to obtain the matching
+//! stylesheet.
 //!
 //! # Security
 //!
@@ -52,18 +52,12 @@ use chordsketch_chordpro::notation::NotationKind;
 use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    Position, RenderResult,
+    Position, RenderError, RenderOptions, RenderResult,
     internal::render_result::{
-        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        push_warning, render_source, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
     },
 };
-
-/// Maximum number of warnings the renderer accumulates per render pass.
-/// Re-exported from `chordsketch-chordpro::render_result` so callers can
-/// keep importing `chordsketch_render_html::MAX_WARNINGS` unchanged
-/// (issue #1874).
-pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 
 /// Maximum number of CSS columns allowed.
 /// Matches `MAX_COLUMNS` in the PDF renderer.
@@ -160,46 +154,72 @@ impl FormattingState {
     }
 }
 
-/// Render a [`Song`] AST to an HTML5 document string.
+/// Render a ChordPro source to a complete HTML5 document.
 ///
-/// The output is a complete `<!DOCTYPE html>` document with embedded CSS
-/// that positions chords above their corresponding lyrics.
+/// Every song of the source (split at `{new_song}`) is rendered, as
+/// [`render_songs`] does. A line the parser cannot read is left out of the
+/// document, and the warnings start with one `parse-error` for each; see
+/// [`RenderResult::has_parse_errors`].
 ///
-/// The `{chorus}` directive recalls the most recently defined chorus section.
-/// Recalled chorus content is wrapped in `<div class="chorus-recall">` and
-/// includes the full chorus body.
-#[must_use]
-pub fn render_song(song: &Song) -> String {
-    render_song_with_transpose(song, 0, &Config::defaults())
+/// ```
+/// use chordsketch_chordpro::RenderOptions;
+///
+/// let result = chordsketch_render_html::render("[G]Hello", &RenderOptions::new())?;
+/// assert!(result.output.starts_with("<!DOCTYPE html>"));
+/// # Ok::<(), chordsketch_chordpro::RenderError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<String>, RenderError> {
+    render_source(input, |songs| render_songs(songs, options))
 }
 
-/// Render a [`Song`] AST to an HTML5 document with an additional CLI transposition offset.
+/// Render parsed songs into a single HTML5 document.
 ///
-/// The `cli_transpose` parameter is added to any in-file `{transpose}` directive
-/// values, allowing the CLI `--transpose` flag to combine with in-file directives.
+/// The output is a `<!DOCTYPE html>` document with embedded CSS that
+/// positions chords above their lyrics. The document takes the title of the
+/// first song and `<hr class="song-separator">` separates the songs. No songs
+/// give an empty string.
 ///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_song_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_song_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> String {
-    let result = render_song_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
+/// The `{chorus}` directive recalls the most recently defined chorus section,
+/// wrapped in `<div class="chorus-recall">`.
+pub fn render_songs(songs: &[Song], options: &RenderOptions) -> RenderResult<String> {
+    let (transpose, config) = (options.transpose, &options.config);
+    if let [song] = songs {
+        return render_song_document(song, transpose, config);
     }
-    result.output
+    let mut warnings = Vec::new();
+    let Some(first) = songs.first() else {
+        return RenderResult::with_warnings(String::new(), warnings);
+    };
+    // Use the first song's title for the document
+    let mut html = String::new();
+    let first = apply_selectors(first, config);
+    let title = first.metadata.title.as_deref().unwrap_or("Untitled");
+    let _ = write!(
+        html,
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n",
+        escape(title)
+    );
+    html.push_str("<style>\n");
+    html.push_str(&css_for_wraplines(song_wraplines(&first, config)));
+    html.push_str("</style>\n</head>\n<body>\n");
+
+    for (i, song) in songs.iter().enumerate() {
+        if i > 0 {
+            html.push_str("<hr class=\"song-separator\">\n");
+        }
+        render_song_body_into(song, transpose, config, &mut html, &mut warnings);
+    }
+
+    html.push_str("</body>\n</html>\n");
+    RenderResult::with_warnings(html, warnings)
 }
 
-/// Render a [`Song`] AST to an HTML5 document, returning warnings programmatically.
-///
-/// This is the structured variant of [`render_song_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
+fn render_song_document(song: &Song, cli_transpose: i8, config: &Config) -> RenderResult<String> {
     let mut warnings = Vec::new();
     let song = &*apply_selectors(song, config);
     let title = song.metadata.title.as_deref().unwrap_or("Untitled");
@@ -880,220 +900,58 @@ fn render_song_body_into(
     html.push_str("</article>\n");
 }
 
-/// Render multiple [`Song`]s into a single HTML5 document.
-#[must_use]
-pub fn render_songs(songs: &[Song]) -> String {
-    render_songs_with_transpose(songs, 0, &Config::defaults())
+/// Render a ChordPro source to the body of [`render`]'s document: one
+/// `<article class="song">` per song, without `<!DOCTYPE>`, `<html>`,
+/// `<head>` or `<style>`.
+///
+/// For a host that supplies its own document (a WebView, a desktop shell, a
+/// static site) and takes the stylesheet from [`css`]. Warnings are those of
+/// [`render`].
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+pub fn render_body(
+    input: &str,
+    options: &RenderOptions,
+) -> Result<RenderResult<String>, RenderError> {
+    render_source(input, |songs| render_songs_body(songs, options))
 }
 
-/// Render multiple [`Song`]s into a single HTML5 document with transposition.
+/// Render parsed songs to a body-only HTML fragment.
 ///
-/// When there is only one song, this is identical to [`render_song_with_transpose`].
-/// For multiple songs, the document uses the first song's title and separates
-/// each song with an `<hr class="song-separator">`.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_songs_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_songs_with_transpose(songs: &[Song], cli_transpose: i8, config: &Config) -> String {
-    let result = render_songs_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render multiple [`Song`]s into a single HTML5 document, returning warnings
-/// programmatically.
-///
-/// This is the structured variant of [`render_songs_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
+/// Songs are separated with `<hr class="song-separator">`, as in
+/// [`render_songs`]. See [`render_body`] for what the fragment leaves out.
+pub fn render_songs_body(songs: &[Song], options: &RenderOptions) -> RenderResult<String> {
     let mut warnings = Vec::new();
-    if songs.len() <= 1 {
-        let output = songs
-            .first()
-            .map(|s| {
-                let r = render_song_with_warnings(s, cli_transpose, config);
-                warnings = r.warnings;
-                r.output
-            })
-            .unwrap_or_default();
-        return RenderResult::with_warnings(output, warnings);
-    }
-    // Use the first song's title for the document
-    let mut html = String::new();
-    let first = songs.first().map(|song| apply_selectors(song, config));
-    let title = first
-        .as_ref()
-        .and_then(|s| s.metadata.title.as_deref())
-        .unwrap_or("Untitled");
-    let _ = write!(
-        html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n",
-        escape(title)
-    );
-    html.push_str("<style>\n");
-    html.push_str(&css_for_wraplines(first.as_ref().map_or_else(
-        || read_wraplines(config),
-        |s| song_wraplines(s, config),
-    )));
-    html.push_str("</style>\n</head>\n<body>\n");
-
-    for (i, song) in songs.iter().enumerate() {
-        if i > 0 {
-            html.push_str("<hr class=\"song-separator\">\n");
-        }
-        render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
-    }
-
-    html.push_str("</body>\n</html>\n");
-    RenderResult::with_warnings(html, warnings)
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment.
-///
-/// Unlike [`render_song`], this returns just the `<article class="song">...</article>`
-/// markup — no `<!DOCTYPE>`, `<html>`, `<head>`, `<title>`, or embedded
-/// `<style>` block. Use this when the consumer is going to wrap the output
-/// in its own document (e.g. a VS Code WebView, a Tauri shell, or a static
-/// site generator) and supply CSS separately via [`render_html_css`].
-///
-/// Background: prior to #2279 the only public API was the full-document
-/// variants, which forced consumers to either accept a complete HTML
-/// document where they wanted a fragment, or to reimplement body
-/// rendering. The latter produced sister-site drift across the playground,
-/// the desktop shell, and the VS Code preview (each with its own bespoke
-/// `wrapHtml`-style helper). The body-only family closes that gap.
-#[must_use]
-pub fn render_song_body(song: &Song) -> String {
-    render_song_body_with_transpose(song, 0, &Config::defaults())
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment with a CLI
-/// transposition offset.
-///
-/// See [`render_song_body`] for the contract. Warnings are printed to
-/// stderr via `eprintln!`; use [`render_song_body_with_warnings`] to
-/// capture them programmatically.
-#[must_use]
-pub fn render_song_body_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> String {
-    let result = render_song_body_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment, returning warnings
-/// programmatically.
-///
-/// This is the structured variant of [`render_song_body_with_transpose`].
-/// See [`render_song_body`] for the contract.
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_body_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
-    let mut warnings = Vec::new();
-    let mut html = String::new();
-    render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
-    RenderResult::with_warnings(html, warnings)
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment.
-///
-/// Songs are separated with `<hr class="song-separator">`, matching the
-/// inline separator used by [`render_songs`]. See [`render_song_body`]
-/// for the contract.
-#[must_use]
-pub fn render_songs_body(songs: &[Song]) -> String {
-    render_songs_body_with_transpose(songs, 0, &Config::defaults())
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment with
-/// transposition.
-///
-/// See [`render_songs_body`] for the contract. Warnings are printed to
-/// stderr via `eprintln!`; use [`render_songs_body_with_warnings`] to
-/// capture them programmatically.
-#[must_use]
-pub fn render_songs_body_with_transpose(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> String {
-    let result = render_songs_body_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment, returning
-/// warnings programmatically.
-///
-/// See [`render_songs_body`] for the contract.
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_body_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
-    let mut warnings = Vec::new();
-    if songs.len() <= 1 {
-        let output = songs
-            .first()
-            .map(|s| {
-                let r = render_song_body_with_warnings(s, cli_transpose, config);
-                warnings = r.warnings;
-                r.output
-            })
-            .unwrap_or_default();
-        return RenderResult::with_warnings(output, warnings);
-    }
     let mut html = String::new();
     for (i, song) in songs.iter().enumerate() {
         if i > 0 {
             html.push_str("<hr class=\"song-separator\">\n");
         }
-        render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
+        render_song_body_into(
+            song,
+            options.transpose,
+            &options.config,
+            &mut html,
+            &mut warnings,
+        );
     }
     RenderResult::with_warnings(html, warnings)
 }
 
-/// The canonical chord-over-lyrics CSS that the full-document renderers
-/// embed inside `<style>`.
+/// The chord-over-lyrics stylesheet that a full document embeds in `<style>`,
+/// for use with [`render_body`] and [`render_songs_body`].
 ///
-/// Returns the default-configuration variant (`flex-wrap: wrap` on the
-/// `.line` rule, matching `settings.wraplines: true`). To obtain the CSS
-/// for a non-default `settings.wraplines`, call
-/// [`render_html_css_with_config`] instead.
-///
-/// Pair this with [`render_song_body`] / [`render_songs_body`] when the
-/// consumer is supplying its own document envelope: inline the returned
-/// string inside a `<style>` block, ship it as a separate file referenced
-/// via `<link rel="stylesheet">`, or merge it into the host's existing
-/// stylesheet. The contract is byte-stable; consumers can hash the result
-/// for cache-busting filenames.
+/// When `settings.wraplines` is false, the `.line` rule emits
+/// `flex-wrap: nowrap`, so chord and lyric runs wider than the viewport keep
+/// the source line structure instead of reflowing. Only `config` is read: a
+/// `{+config.settings.wraplines}` override inside a song changes the
+/// stylesheet of a full document, not this one. The result is byte-stable,
+/// so it can be hashed for cache-busting file names.
 #[must_use]
-pub fn render_html_css() -> String {
-    css_for_wraplines(true)
-}
-
-/// Variant of [`render_html_css`] that honours `settings.wraplines` from
-/// the supplied config (R6.100.0). When `wraplines` is false, the `.line`
-/// rule emits `flex-wrap: nowrap` so chord/lyric runs that exceed the
-/// viewport width preserve the source line structure instead of reflowing.
-#[must_use]
-pub fn render_html_css_with_config(config: &Config) -> String {
+pub fn css(config: &Config) -> String {
     css_for_wraplines(read_wraplines(config))
 }
 
@@ -1132,33 +990,6 @@ fn css_for_wraplines(wraplines: bool) -> String {
         "__LINE_FLEX_WRAP__",
         if wraplines { "wrap" } else { "nowrap" },
     )
-}
-
-/// Parse a ChordPro source string and render it to HTML.
-///
-/// Returns `Ok(html)` on success, or the [`chordsketch_chordpro::ParseError`] if
-/// the input cannot be parsed.
-#[must_use = "parse errors should be handled"]
-pub fn try_render(input: &str) -> Result<String, chordsketch_chordpro::ParseError> {
-    let song = chordsketch_chordpro::parse(input)?;
-    Ok(render_song(&song))
-}
-
-/// Parse a ChordPro source string and render it to HTML.
-///
-/// Convenience wrapper that converts parse errors to a string.
-/// Use [`try_render`] if you need error handling.
-#[must_use]
-pub fn render(input: &str) -> String {
-    match try_render(input) {
-        Ok(html) => html,
-        Err(e) => format!(
-            "<!DOCTYPE html><html><body><pre>Parse error at line {} column {}: {}</pre></body></html>\n",
-            e.line(),
-            e.column(),
-            escape(&e.message)
-        ),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1623,7 +1454,7 @@ fn sanitize_css_class(s: &str) -> String {
 /// Render a directive as HTML (dispatches to section open/close/other).
 ///
 /// StartOfChorus, EndOfChorus, and Chorus are handled directly in
-/// `render_song` for chorus-recall state tracking.
+/// `render_song_body_into` for chorus-recall state tracking.
 fn render_directive_inner(
     directive: &chordsketch_chordpro::ast::Directive,
     fmt_state: &FormattingState,
@@ -2526,7 +2357,14 @@ fn render_comment(style: CommentStyle, text: &str, css: &str, html: &mut String)
 // ===========================================================================
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{
+        render, render_song, render_song_body, render_song_with_transpose,
+        render_song_with_warnings,
+    };
     use super::*;
 
     // `unicode_accidentals_*` tests moved to
@@ -2818,7 +2656,7 @@ mod tests {
         assert!(body.contains("<h1>Sample</h1>"));
         // The `chord-block` flex layout is what positions chords above
         // lyrics; body-only consumers will provide the CSS via
-        // `render_html_css()` but the markup itself must still emit
+        // `css()` but the markup itself must still emit
         // the class names.
         assert!(body.contains("class=\"chord-block\""));
     }
@@ -2859,7 +2697,7 @@ mod tests {
         // surfaces here as a hard test failure rather than a silent
         // visual regression in every host that uses the body-only
         // family.
-        let css = render_html_css();
+        let css = css(&Config::defaults());
         assert!(css.contains(".chord-block"));
         assert!(css.contains(".chord "));
         assert!(css.contains(".lyrics"));
@@ -2879,7 +2717,7 @@ mod tests {
     #[test]
     fn test_wraplines_default_is_wrap() {
         // No setting → default true → wrap.
-        let css = render_html_css_with_config(&Config::defaults());
+        let css = css(&Config::defaults());
         assert!(
             css.contains(".line { display: flex; flex-wrap: wrap;"),
             "default settings.wraplines must emit flex-wrap: wrap; got: {css}"
@@ -2901,7 +2739,7 @@ mod tests {
         let cfg = Config::defaults()
             .with_define("settings.wraplines=false")
             .unwrap();
-        let css = render_html_css_with_config(&cfg);
+        let css = css(&cfg);
         assert!(
             css.contains(".line { display: flex; flex-wrap: nowrap;"),
             "settings.wraplines=false must emit flex-wrap: nowrap; got: {css}"
@@ -2916,7 +2754,7 @@ mod tests {
     #[test]
     fn test_wraplines_full_document_embeds_configured_value() {
         // The full-document renderer must embed the same CSS that
-        // render_html_css_with_config returns for the same config.
+        // css returns for the same config.
         let cfg = Config::defaults()
             .with_define("settings.wraplines=false")
             .unwrap();
@@ -2946,7 +2784,7 @@ mod tests {
             "{title: a}\n{+config.settings.wraplines: false}\n[C]Hi\n{new_song}\n{title: b}\n[D]Yo",
         )
         .unwrap();
-        let full = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
+        let full = render_songs(&songs, &RenderOptions::new()).output;
         assert!(
             full.contains(".line { display: flex; flex-wrap: nowrap;"),
             "the shared CSS follows the first song's effective settings.wraplines, \
@@ -2959,10 +2797,7 @@ mod tests {
         let cfg = Config::defaults()
             .with_define("settings.wraplines=true")
             .unwrap();
-        assert_eq!(
-            render_html_css_with_config(&cfg),
-            render_html_css_with_config(&Config::defaults())
-        );
+        assert_eq!(css(&cfg), css(&Config::defaults()));
     }
 
     #[test]
@@ -2971,14 +2806,14 @@ mod tests {
             chordsketch_chordpro::parse_multi_lenient("{title: A}\n{new_song}\n{title: B}");
         let songs: Vec<_> = parsed.results.into_iter().map(|r| r.song).collect();
         assert_eq!(songs.len(), 2, "expected two songs in the parsed output");
-        let body = render_songs_body(&songs);
+        let body = render_songs_body(&songs, &RenderOptions::new()).output;
         assert!(body.contains("<hr class=\"song-separator\">"));
         assert!(!body.contains("<!DOCTYPE"));
     }
 
     #[test]
     fn test_render_songs_body_empty_input() {
-        let body = render_songs_body(&[]);
+        let body = render_songs_body(&[], &RenderOptions::new()).output;
         assert!(body.is_empty());
     }
 
@@ -3066,15 +2901,17 @@ mod tests {
     }
 
     #[test]
-    fn test_try_render_success() {
-        let result = try_render("{title: Test}");
-        assert!(result.is_ok());
+    fn test_render_success() {
+        let result =
+            crate::render("{title: Test}", &RenderOptions::new()).expect("within the size limit");
+        assert!(!result.has_parse_errors());
     }
 
     #[test]
-    fn test_try_render_error() {
-        let result = try_render("{unclosed");
-        assert!(result.is_err());
+    fn test_render_error() {
+        let result =
+            crate::render("{unclosed", &RenderOptions::new()).expect("within the size limit");
+        assert!(result.has_parse_errors());
     }
 
     #[test]
@@ -3382,7 +3219,11 @@ mod tests {
 
 #[cfg(test)]
 mod transpose_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
+    use chordsketch_chordpro::warning::MAX_WARNINGS;
 
     #[test]
     fn test_transpose_directive_up_2() {
@@ -4979,6 +4820,9 @@ Verse text\n\
 
 #[cfg(test)]
 mod delegate_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
 
     #[test]
@@ -5390,7 +5234,7 @@ mod delegate_tests {
     #[test]
     fn test_render_songs_single() {
         let songs = chordsketch_chordpro::parse_multi("{title: Only}").unwrap();
-        let html = render_songs(&songs);
+        let html = render_songs(&songs, &RenderOptions::new()).output;
         // Single song: should be identical to render_song
         assert_eq!(html, render_song(&songs[0]));
     }
@@ -5401,7 +5245,7 @@ mod delegate_tests {
             "{title: Song A}\n[Am]Hello\n{new_song}\n{title: Song B}\n[G]World",
         )
         .unwrap();
-        let html = render_songs(&songs);
+        let html = render_songs(&songs, &RenderOptions::new()).output;
         // Document title from first song
         assert!(html.contains("<title>Song A</title>"));
         // Both songs present
@@ -5465,7 +5309,7 @@ mod delegate_tests {
         let songs =
             chordsketch_chordpro::parse_multi("{title: S1}\n[C]Do\n{new_song}\n{title: S2}\n[G]Re")
                 .unwrap();
-        let html = render_songs_with_transpose(&songs, 2, &Config::defaults());
+        let html = render_songs(&songs, &RenderOptions::new().with_transpose(2)).output;
         // C+2=D, G+2=A
         assert!(html.contains(">D<"));
         assert!(html.contains(">A<"));
@@ -5794,6 +5638,7 @@ mod delegate_tests {
 
 #[cfg(test)]
 mod configured_transpose_tests {
+    use super::test_support::render_song_with_transpose;
     use super::*;
 
     #[test]

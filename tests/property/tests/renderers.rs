@@ -3,7 +3,7 @@
 
 mod common;
 
-use chordsketch_chordpro::parse_lenient;
+use chordsketch_chordpro::{RenderOptions, parse_lenient};
 use common::chordpro_text;
 use proptest::prelude::*;
 
@@ -44,6 +44,12 @@ fn hostile_svg() -> impl Strategy<Value = String> {
     prop::collection::vec(piece, 0..24).prop_map(|v| v.concat())
 }
 
+fn html_document(input: &str) -> String {
+    chordsketch_render_html::render(input, &RenderOptions::new())
+        .expect("within the size limit")
+        .output
+}
+
 fn svg_song(svg: &str) -> String {
     format!("{{title: T}}\n{{start_of_svg}}\n{svg}\n{{end_of_svg}}\n")
 }
@@ -54,9 +60,10 @@ proptest! {
     /// Rendering returns for every input, in every renderer.
     #[test]
     fn rendering_arbitrary_text_never_panics(input in chordpro_text()) {
-        let _ = chordsketch_render_text::render(&input);
-        let _ = chordsketch_render_html::render(&input);
-        let _ = chordsketch_render_pdf::try_render(&input);
+        let options = RenderOptions::new();
+        let _ = chordsketch_render_text::render(&input, &options);
+        let _ = chordsketch_render_html::render(&input, &options);
+        let _ = chordsketch_render_pdf::render(&input, &options);
     }
 
     /// A transpose directive with any value, combined with any CLI offset,
@@ -65,10 +72,11 @@ proptest! {
     #[test]
     fn transpose_directive_with_any_value_renders(value in "[ -~]{0,8}", cli in any::<i8>()) {
         let song = parse_lenient(&format!("{{transpose: {value}}}\n[C]la [Am7/G]la\n")).song;
-        let config = chordsketch_chordpro::config::Config::defaults();
-        let _ = chordsketch_render_text::render_song_with_warnings(&song, cli, &config);
-        let _ = chordsketch_render_html::render_song_with_warnings(&song, cli, &config);
-        let _ = chordsketch_render_pdf::render_song_with_warnings(&song, cli, &config);
+        let songs = std::slice::from_ref(&song);
+        let options = RenderOptions::new().with_transpose(cli);
+        let _ = chordsketch_render_text::render_songs(songs, &options);
+        let _ = chordsketch_render_html::render_songs(songs, &options);
+        let _ = chordsketch_render_pdf::render_songs(songs, &options);
     }
 
     /// The three renderers agree on whether a `{transpose}` value is worth a
@@ -76,10 +84,11 @@ proptest! {
     #[test]
     fn renderers_agree_on_transpose_warnings(value in "[ -~]{0,6}") {
         let song = parse_lenient(&format!("{{transpose: {value}}}\n[C]la\n")).song;
-        let config = chordsketch_chordpro::config::Config::defaults();
-        let text = !chordsketch_render_text::render_song_with_warnings(&song, 0, &config).warnings.is_empty();
-        let html = !chordsketch_render_html::render_song_with_warnings(&song, 0, &config).warnings.is_empty();
-        let pdf = !chordsketch_render_pdf::render_song_with_warnings(&song, 0, &config).warnings.is_empty();
+        let songs = std::slice::from_ref(&song);
+        let options = RenderOptions::new();
+        let text = !chordsketch_render_text::render_songs(songs, &options).warnings.is_empty();
+        let html = !chordsketch_render_html::render_songs(songs, &options).warnings.is_empty();
+        let pdf = !chordsketch_render_pdf::render_songs(songs, &options).warnings.is_empty();
         prop_assert_eq!(text, html);
         prop_assert_eq!(html, pdf);
     }
@@ -89,7 +98,7 @@ proptest! {
     /// spaced or entity-encoded.
     #[test]
     fn html_output_has_no_active_content_from_svg_sections(svg in hostile_svg()) {
-        let html = chordsketch_render_html::render(&svg_song(&svg)).to_ascii_lowercase();
+        let html = html_document(&svg_song(&svg)).to_ascii_lowercase();
         prop_assert!(!html.contains("<script"), "script in {html}");
         prop_assert!(!html.contains("javascript:"), "script URL in {html}");
         for handler in ["onload", "onclick", "onerror", "onmouseover"] {
@@ -105,7 +114,7 @@ proptest! {
     /// write as ChordPro reaches the HTML body.
     #[test]
     fn html_escapes_angle_brackets_in_titles_and_lyrics(text in "[a-z<>&\"' /=]{1,30}") {
-        let html = chordsketch_render_html::render(&format!("{{title: {text}}}\n[C]{text}\n"));
+        let html = html_document(&format!("{{title: {text}}}\n[C]{text}\n"));
         prop_assert!(!html.contains("<script"));
         prop_assert!(!html.to_ascii_lowercase().contains("<img"));
     }
@@ -117,7 +126,9 @@ proptest! {
         before in "[a-z\u{3042}-\u{3093}]{1,6}",
         after in "[a-z\u{3042}-\u{3093}]{1,6}",
     ) {
-        let text = chordsketch_render_text::render(&format!("{before}[C]{after}\n"));
+        let text = chordsketch_render_text::render(&format!("{before}[C]{after}\n"), &RenderOptions::new())
+            .expect("within the size limit")
+            .output;
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         let [chords, lyrics] = lines[..] else {
             return Err(TestCaseError::fail(format!("expected two lines: {text:?}")));
@@ -136,7 +147,7 @@ proptest! {
             .collect::<Vec<_>>()
             .join(&format!("{{new_song}}{eol}"));
         let songs = chordsketch_chordpro::parse_multi_lenient(&input).into_songs();
-        let text = chordsketch_render_text::render_songs(&songs);
+        let text = chordsketch_render_text::render_songs(&songs, &RenderOptions::new()).output;
         prop_assert!(!text.contains("\n\n\n\n"), "{text:?}");
     }
 
@@ -144,7 +155,9 @@ proptest! {
     /// any text, including multi-byte text (1763f0eb).
     #[test]
     fn pdf_stream_lengths_match_their_content(input in chordpro_text()) {
-        let Ok(pdf) = chordsketch_render_pdf::try_render(&input) else { return Ok(()); };
+        let pdf = chordsketch_render_pdf::render(&input, &RenderOptions::new())
+            .expect("within the size limit")
+            .output;
         let find = |from: usize, needle: &[u8]| {
             pdf[from..].windows(needle.len()).position(|w| w == needle).map(|i| from + i)
         };

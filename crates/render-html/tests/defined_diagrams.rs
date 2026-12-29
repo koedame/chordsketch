@@ -1,7 +1,10 @@
+use chordsketch_chordpro::RenderOptions;
 use chordsketch_render_html::render;
 
 fn diagrams(source: &str) -> usize {
-    render(source)
+    render(source, &RenderOptions::new())
+        .expect("within the size limit")
+        .output
         .matches("<figure class=\"chord-diagram-container\">")
         .count()
 }
