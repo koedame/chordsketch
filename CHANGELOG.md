@@ -529,6 +529,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI: converting several files keeps them apart.** When a file did not end
   in a newline, `convert` put `{new_song}` on the same line as its last text.
 
+- **HTML output: `{columns}` inside a section keeps the page intact.** The
+  column block was opened inside the section and closed after it, so the tags
+  did not nest and everything after the section fell out of the columns or
+  into the wrong one. The section is now continued inside the new columns,
+  without repeating its heading.
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the
   title, and the text after `{columns: 1}` was drawn over the first column.
