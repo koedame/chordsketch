@@ -135,10 +135,10 @@ reduced to major / minor with `WarningKind::Approximated`; a key that
 cannot be read, and every key after the first, drop with
 `WarningKind::LossyDrop`.
 
-### `=` in title, composer or style
+### `=` in text
 
 `=` separates the fields of an iReal URL, so it is written as the
-full-width `＝`.
+full-width `＝` in the title, the composer, the style and the chart.
 
 ### Section labels
 

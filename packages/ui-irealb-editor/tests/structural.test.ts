@@ -111,14 +111,13 @@ describe('parseSectionLabel', () => {
     expect(parseSectionLabel('INTRO')).toEqual({ kind: 'intro' });
   });
 
-  test('arbitrary text -> Custom variant', () => {
-    expect(parseSectionLabel('Pre-Chorus')).toEqual({
-      kind: 'custom',
-      value: 'Pre-Chorus',
-    });
-    expect(parseSectionLabel('chorus')).toEqual({ kind: 'custom', value: 'chorus' });
-    expect(parseSectionLabel('Outro')).toEqual({ kind: 'custom', value: 'Outro' });
-    expect(parseSectionLabel('Bridge')).toEqual({ kind: 'custom', value: 'Bridge' });
+  test('longer text -> the first character, all that a URL stores', () => {
+    expect(parseSectionLabel('Pre-Chorus')).toEqual({ kind: 'letter', value: 'P' });
+    expect(parseSectionLabel('chorus')).toEqual({ kind: 'letter', value: 'C' });
+    expect(parseSectionLabel('Vamp')).toEqual({ kind: 'verse' });
+    expect(parseSectionLabel('interlude')).toEqual({ kind: 'intro' });
+    expect(parseSectionLabel('サビ')).toEqual({ kind: 'custom', value: 'サ' });
+    expect(parseSectionLabel('AB')).toEqual({ kind: 'letter', value: 'A' });
   });
 
   test('empty / whitespace -> null (cancellation)', () => {
@@ -132,13 +131,6 @@ describe('parseSectionLabel', () => {
     // label rather than the intended Letter variant.
     expect(parseSectionLabel('a')).toEqual({ kind: 'letter', value: 'A' });
     expect(parseSectionLabel('z')).toEqual({ kind: 'letter', value: 'Z' });
-  });
-
-  test('multi-letter all-caps falls into Custom (not Letter)', () => {
-    // The Letter variant is for single uppercase letters only;
-    // "AB" is not a valid jazz-form label, so it round-trips as
-    // a Custom value rather than getting silently truncated.
-    expect(parseSectionLabel('AB')).toEqual({ kind: 'custom', value: 'AB' });
   });
 });
 

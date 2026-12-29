@@ -1,7 +1,10 @@
 //! The versioned JSON document the language bindings exchange.
 
 use chordsketch_ireal::json::{DocumentError, collection_from_json, collection_to_json};
-use chordsketch_ireal::{IrealSong, irealbook_serialize, parse_collection, serialize_collection};
+use chordsketch_ireal::{
+    Bar, IrealSong, Section, SectionLabel, StaffText, irealb_serialize, irealbook_serialize, parse,
+    parse_collection, serialize_collection, serialize_open_protocol,
+};
 
 fn song(title: &str) -> IrealSong {
     let mut song = IrealSong::new();
@@ -83,6 +86,29 @@ fn a_playlist_name_with_equals_signs_does_not_split_the_collection() {
     let (songs, name) = parse_collection(&url).unwrap();
     assert_eq!(songs.len(), 2);
     assert_eq!(name.as_deref(), Some("x\u{FF1D}\u{FF1D}\u{FF1D}y"));
+}
+
+#[test]
+fn an_equals_sign_in_the_chart_or_the_title_does_not_lose_the_song() {
+    let mut song = song("x=y");
+    let mut bar = Bar::new();
+    bar.staff_texts.push(StaffText::plain("a=b"));
+    let mut section = Section::new(SectionLabel::Custom("=x".to_string()));
+    section.bars.push(bar);
+    song.sections.push(section);
+    for url in [irealb_serialize(&song), serialize_open_protocol(&song)] {
+        let read = parse(&url).unwrap();
+        assert_eq!(read.title, "x\u{FF1D}y", "{url}");
+        assert_eq!(read.sections.len(), 1, "{url}");
+        assert_eq!(
+            read.sections[0].label,
+            SectionLabel::Custom("\u{FF1D}".to_string())
+        );
+        assert_eq!(
+            read.sections[0].bars[0].staff_texts,
+            vec![StaffText::plain("a\u{FF1D}b")]
+        );
+    }
 }
 
 #[test]

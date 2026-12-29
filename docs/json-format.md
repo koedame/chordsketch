@@ -258,7 +258,7 @@ URL otherwise.
   at least one song.
 - Members the format does not define are ignored, and they do not survive
   the round trip.
-- The parser accepts integers only.
+- The parser accepts integers only, also in members it ignores.
 - The document is limited to 64 MiB and 128 levels of nesting.
 
 ## Chord typography document

@@ -205,30 +205,18 @@ pub fn serialize_open_protocol_collection(songs: &[IrealSong], name: Option<&str
 /// the same placeholders as the `irealb://` export path so a
 /// 6-field count is preserved.
 fn serialize_open_protocol_body(song: &IrealSong) -> String {
-    let title: &str = if song.title.trim().is_empty() {
-        TITLE_PLACEHOLDER
-    } else {
-        &song.title
-    };
-    let composer = match song.composer.as_deref() {
-        Some(s) if !s.trim().is_empty() => s,
-        _ => COMPOSER_PLACEHOLDER,
-    };
-    let style = match song.style.as_deref() {
-        Some(s) if !s.trim().is_empty() => s,
-        _ => STYLE_PLACEHOLDER,
-    };
+    let [title, composer, style] = serialize_text_fields(song);
     let key = serialize_key(song.key_signature);
     let timesig = serialize_time_signature_packed(song.time_signature);
     let music = serialize_open_protocol_music(song);
     let mut body = String::with_capacity(
         title.len() + composer.len() + style.len() + key.len() + timesig.len() + music.len() + 5,
     );
-    body.push_str(title);
+    body.push_str(&title);
     body.push('=');
-    body.push_str(composer);
+    body.push_str(&composer);
     body.push('=');
-    body.push_str(style);
+    body.push_str(&style);
     body.push('=');
     body.push_str(&key);
     body.push('=');
@@ -362,7 +350,7 @@ const TITLE_PLACEHOLDER: &str = "Untitled";
 const COMPOSER_PLACEHOLDER: &str = "Composer Unknown";
 const STYLE_PLACEHOLDER: &str = "Medium Swing";
 
-fn serialize_song_body(song: &IrealSong) -> String {
+fn serialize_text_fields(song: &IrealSong) -> [String; 3] {
     let title: &str = if song.title.trim().is_empty() {
         TITLE_PLACEHOLDER
     } else {
@@ -376,8 +364,11 @@ fn serialize_song_body(song: &IrealSong) -> String {
         Some(s) if !s.trim().is_empty() => s,
         _ => STYLE_PLACEHOLDER,
     };
-    let [title, composer, style] =
-        [title, composer, style].map(|field| field.replace('=', "\u{FF1D}"));
+    [title, composer, style].map(|field| field.replace('=', "\u{FF1D}"))
+}
+
+fn serialize_song_body(song: &IrealSong) -> String {
+    let [title, composer, style] = serialize_text_fields(song);
     let key = serialize_key(song.key_signature);
     let music = serialize_music(song);
     // iReal stores `0` to mean "no tempo recorded", and
@@ -708,7 +699,7 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
             serialize_ending(&mut chart, end);
         }
     }
-    chart
+    chart.replace('=', "\u{FF1D}")
 }
 
 fn serialize_time_signature(out: &mut String, ts: TimeSignature) {

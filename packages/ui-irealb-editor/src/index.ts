@@ -695,7 +695,7 @@ function sectionLabelEquals(a: SectionLabel | null, b: SectionLabel | null): boo
 function defaultPromptSectionLabel(current: SectionLabel | null): SectionLabel | null {
   const seed = current !== null ? formatSectionLabelForPrompt(current) : 'A';
   const reply = window.prompt(
-    'Section label (A–Z, Verse, Intro, or any text):',
+    'Section label (A–Z, Verse, Intro, or one other character):',
     seed,
   );
   if (reply === null) return null;
@@ -722,25 +722,17 @@ function formatSectionLabelForPrompt(label: SectionLabel): string {
   }
 }
 
-/** Parse a free-text section label into the closest `SectionLabel`
- * variant. Empty input is treated as cancellation (returns `null`).
- * Single A–Z letter (case-insensitive, normalised to uppercase) ->
- * `Letter`; named variants (`verse`/`intro`, case-insensitive) map to their dedicated variant; anything else
- * falls into `Custom` so unusual labels survive the round trip. */
+/** Parse a free-text section label into the `SectionLabel` that an
+ * `irealb://` URL gives back. A URL stores one character per label, so
+ * only the first one counts (`V` is a verse and `I` an intro), and the
+ * editor shows what is saved. Empty input is treated as cancellation
+ * (returns `null`). */
 export function parseSectionLabel(s: string): SectionLabel | null {
-  const trimmed = s.trim();
-  if (trimmed === '') return null;
-  if (trimmed.length === 1) {
-    const upper = trimmed.toUpperCase();
-    if (upper >= 'A' && upper <= 'Z') {
-      return { kind: 'letter', value: upper };
-    }
-  }
-  switch (trimmed.toLowerCase()) {
-    case 'verse':
-      return { kind: 'verse' };
-    case 'intro':
-      return { kind: 'intro' };
-  }
-  return { kind: 'custom', value: trimmed };
+  const [first] = s.trim();
+  if (first === undefined) return null;
+  if (!/^[a-z]$/i.test(first)) return { kind: 'custom', value: first };
+  const letter = first.toUpperCase();
+  if (letter === 'V') return { kind: 'verse' };
+  if (letter === 'I') return { kind: 'intro' };
+  return { kind: 'letter', value: letter };
 }

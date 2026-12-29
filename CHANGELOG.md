@@ -300,8 +300,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Naming a section Chorus, Outro or Bridge in the iReal Pro editors keeps the
-  chart valid; `serializeIrealb` rejected it.
+- Naming a section Chorus, Outro or Bridge in the iReal Pro editors labels it
+  with its first letter, the only part an `irealb://` URL can store;
+  `serializeIrealb` rejected the chart.
+- An `=` in the chart (a section label, a staff text or a chord) no longer
+  produces an iReal Pro URL that reads back without its bars, and
+  `serialize_open_protocol` accepts one in the title, composer and style. It
+  is written as the full-width `＝`.
 - `serializeIrealb` reads `\u` surrogate pairs, which Python's `json.dumps`
   writes for emoji and other characters outside the Basic Multilingual Plane.
 - Formatting no longer rewrites lines inside verbatim sections, lowercases
