@@ -34,7 +34,8 @@
 
 use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::binding_error::{self, BindingError};
-use chordsketch_chordpro::warning::{Warning, WarningKind};
+use chordsketch_chordpro::internal::render_result::render_lenient;
+use chordsketch_chordpro::warning::Warning;
 use serde::Serialize;
 
 pub mod bindings;
@@ -92,8 +93,9 @@ pub(crate) fn do_render_string(
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
 ) -> String {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, transpose, config)
+    }))
 }
 
 /// Parse input and render songs to bytes (PDF). See [`do_render_string`].
@@ -113,8 +115,9 @@ pub(crate) fn do_render_bytes(
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<Vec<u8>>,
 ) -> Vec<u8> {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, transpose, config)
+    }))
 }
 
 /// Pure-Rust core for the `*_with_warnings` family: parse + render +
@@ -130,8 +133,7 @@ pub(crate) fn render_string_with_warnings_core(
     ) -> RenderResult<String>,
 ) -> Result<(String, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = render_fn(&songs, opts.transpose, &config);
+    let result = render_lenient(input, |songs| render_fn(songs, opts.transpose, &config));
     Ok((result.output, result.warnings))
 }
 
@@ -151,8 +153,7 @@ pub(crate) fn render_bytes_with_warnings_core(
     ) -> RenderResult<Vec<u8>>,
 ) -> Result<(Vec<u8>, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = render_fn(&songs, opts.transpose, &config);
+    let result = render_lenient(input, |songs| render_fn(songs, opts.transpose, &config));
     Ok((result.output, result.warnings))
 }
 
@@ -512,11 +513,7 @@ pub(crate) fn do_parse_chordpro(
     // the structural recovery happens inline. Surface them to the
     // React preview as `warnings` so they ride alongside the AST
     // without aborting the render.
-    let mut warnings: Vec<Warning> = parse_result
-        .errors
-        .iter()
-        .map(|e| Warning::new(WarningKind::ParseError, e.to_string()).at(e.span.start))
-        .collect();
+    let mut warnings: Vec<Warning> = parse_result.errors.iter().map(Warning::from).collect();
 
     let mut song = parse_result.song;
     // Render the canonical key on the React surface too:
@@ -552,6 +549,7 @@ pub(crate) fn do_parse_chordpro(
     // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
     // loaded from elsewhere may carry them.
     chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
+    chordsketch_chordpro::internal::song_walk::unclosed_sections(&song, &mut warnings);
     let transpose_at_top = chordsketch_chordpro::internal::song_walk::SongTranspose::new(
         &song,
         &config,
@@ -781,7 +779,10 @@ mod tests {
             .and_then(|rest| rest.split(';').next())
             .expect("bindings.rs declares the WarningKind union");
         let listed: Vec<&str> = union.split('\'').skip(1).step_by(2).collect();
-        let known: Vec<&str> = WarningKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        let known: Vec<&str> = chordsketch_chordpro::warning::WarningKind::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect();
         assert_eq!(listed, known);
     }
 
@@ -800,6 +801,14 @@ mod tests {
                 .all(|field| *field == "warnings: ChordSketchWarning[];"),
             "{fields:?}"
         );
+    }
+
+    #[test]
+    fn an_unclosed_block_is_reported_to_the_ast_consumer() {
+        let (_, warnings, _) = do_parse_chordpro("{start_of_svg}\n[C]kept", None).unwrap();
+        let payload = warning_payloads(warnings);
+        assert_eq!(payload[0].kind, "unclosed-section");
+        assert_eq!(payload[0].line, Some(1));
     }
 
     #[test]
@@ -976,6 +985,32 @@ mod tests {
              ParseResults; got {} (regression would surface as 1, not 2+)",
             errors.len()
         );
+    }
+
+    #[test]
+    fn test_with_warnings_cores_report_syntax_errors_with_their_position() {
+        let input = "{title: T}\n[C]kept\n[G]lost [Am line";
+        let opts = RenderOptions::default();
+        let (_, text) = render_string_with_warnings_core(
+            input,
+            &opts,
+            chordsketch_render_text::render_songs_with_warnings,
+        )
+        .unwrap();
+        let (_, pdf) = render_bytes_with_warnings_core(
+            input,
+            &opts,
+            chordsketch_render_pdf::render_songs_with_warnings,
+        )
+        .unwrap();
+        for warnings in [text, pdf] {
+            let position = warnings
+                .iter()
+                .find(|w| w.kind == chordsketch_chordpro::warning::WarningKind::ParseError)
+                .and_then(|w| w.position)
+                .expect("a parse-error warning with a position");
+            assert_eq!((position.line, position.column), (3, 9));
+        }
     }
 
     // -- *_with_warnings captures structured output (#1827) ----------------

@@ -37,6 +37,24 @@ pub fn push_warning(warnings: &mut Vec<Warning>, warning: Warning) {
     }
 }
 
+/// Parses `input` leniently and renders every song in it, reporting each
+/// line the parser had to drop ahead of the renderer's own warnings.
+pub fn render_lenient<T>(
+    input: &str,
+    render: impl FnOnce(&[Song]) -> RenderResult<T>,
+) -> RenderResult<T> {
+    let parsed = crate::parser::parse_multi_lenient(input);
+    let mut warnings = Vec::new();
+    for error in parsed.results.iter().flat_map(|result| &result.errors) {
+        push_warning(&mut warnings, Warning::from(error));
+    }
+    let rendered = render(&parsed.into_songs());
+    for warning in rendered.warnings {
+        push_warning(&mut warnings, warning);
+    }
+    RenderResult::with_warnings(rendered.output, warnings)
+}
+
 fn find_directive(
     song: &Song,
     from: usize,

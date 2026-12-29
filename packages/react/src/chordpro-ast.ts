@@ -59,6 +59,8 @@ export type ChordproLine =
   | { kind: 'lyrics'; value: ChordproLyricsLine }
   | { kind: 'directive'; value: ChordproDirective }
   | { kind: 'comment'; style: ChordproCommentStyle; text: string }
+  /** A `#` comment in the source. Never displayed. */
+  | { kind: 'sourceComment'; text: string }
   | { kind: 'empty' };
 
 export type ChordproCommentStyle = 'normal' | 'italic' | 'boxed' | 'highlight';

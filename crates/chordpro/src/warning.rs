@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::parser::ParseError;
 use crate::token::Position;
 
 macro_rules! warning_kinds {
@@ -35,8 +36,12 @@ warning_kinds! {
     TransposeClamped => "transpose-clamped",
     ChorusRecallLimit => "chorus-recall-limit",
     UnsupportedNotation => "unsupported-notation",
+    UndrawableDiagram => "undrawable-diagram",
     DelegateFailed => "delegate-failed",
     RejectedImage => "rejected-image",
+    UnreadableImage => "unreadable-image",
+    MissingGlyph => "missing-glyph",
+    UnclosedSection => "unclosed-section",
     InvalidSetting => "invalid-setting",
     ConfigUnreadable => "config-unreadable",
     ConfigInvalid => "config-invalid",
@@ -78,6 +83,12 @@ impl Warning {
     pub fn at(mut self, position: impl Into<Option<Position>>) -> Self {
         self.position = position.into();
         self
+    }
+}
+
+impl From<&ParseError> for Warning {
+    fn from(error: &ParseError) -> Self {
+        Self::new(WarningKind::ParseError, error.to_string()).at(error.span.start)
     }
 }
 

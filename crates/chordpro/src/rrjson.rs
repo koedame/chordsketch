@@ -288,7 +288,7 @@ pub fn parse_rrjson(input: &str) -> Result<Value, ParseError> {
 /// Returns a [`ParseError`] if the input is malformed.
 #[must_use = "parse errors should not be silently discarded"]
 pub fn parse_rrjson_with_warnings(input: &str) -> Result<ParseResult, ParseError> {
-    let mut parser = Parser::new(input);
+    let mut parser = Parser::new(input.strip_prefix('\u{feff}').unwrap_or(input));
     parser.skip_ws_and_comments()?;
 
     // RRJSON: if the input doesn't start with '{' or '[', treat it as

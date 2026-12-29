@@ -1,8 +1,8 @@
 namespace chordsketch {
     /// Parse ChordPro input and render as plain text.
     ///
-    /// Parse warnings are silently discarded. Call `validate()` to retrieve
-    /// diagnostics if needed.
+    /// A line that cannot be read is left out of the output and reported as a
+    /// warning on stderr. Call `validate()` to retrieve it as data.
     ///
     /// - `input`: ChordPro source text
     /// - `config_json`: optional RRJSON configuration string or preset name
@@ -13,15 +13,15 @@ namespace chordsketch {
 
     /// Parse ChordPro input and render as an HTML document.
     ///
-    /// Parse warnings are silently discarded. Call `validate()` to retrieve
-    /// diagnostics if needed.
+    /// A line that cannot be read is left out of the output and reported as a
+    /// warning on stderr. Call `validate()` to retrieve it as data.
     [Throws=ChordSketchError]
     string parse_and_render_html(string input, string? config_json, i8? transpose);
 
     /// Parse ChordPro input and render as a PDF document.
     ///
-    /// Parse warnings are silently discarded. Call `validate()` to retrieve
-    /// diagnostics if needed.
+    /// A line that cannot be read is left out of the output and reported as a
+    /// warning on stderr. Call `validate()` to retrieve it as data.
     [Throws=ChordSketchError]
     bytes parse_and_render_pdf(string input, string? config_json, i8? transpose);
 
@@ -86,7 +86,7 @@ namespace chordsketch {
     /// records. Returns an empty list if the input is valid.
     ///
     /// Call this before or after rendering to surface parse diagnostics
-    /// that the render functions silently discard. Each entry carries a
+    /// that make the render functions leave a line out. Each entry carries a
     /// one-based `line`, one-based `column`, and a human-readable message.
     sequence<ValidationError> validate(string input);
 

@@ -8,7 +8,7 @@
 //! `None`) are left unchanged — only their raw `name` is preserved.
 
 use crate::ast::{Chord, ChordDefinition, Directive, DirectiveKind, Line, LyricsSegment, Song};
-use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::chord::{Accidental, ChordDetail, ChordQuality, Note, respell_chord};
 use crate::formatting::BodySection;
 use crate::grid::transpose_grid_row;
 
@@ -211,7 +211,7 @@ pub fn transpose_chord(chord: &Chord, semitones: i8) -> Chord {
     match &chord.detail {
         Some(detail) => {
             let new_detail = transpose_detail(detail, semitones);
-            let new_name = new_detail.to_string();
+            let new_name = respell_chord(&chord.name, &new_detail);
             Chord {
                 name: new_name,
                 detail: Some(new_detail),
@@ -237,7 +237,7 @@ pub fn transpose_chord_with_style(chord: &Chord, semitones: i8, prefer_flat: boo
     match &chord.detail {
         Some(detail) => {
             let new_detail = transpose_detail_with_style(detail, semitones, prefer_flat);
-            let new_name = new_detail.to_string();
+            let new_name = respell_chord(&chord.name, &new_detail);
             Chord {
                 name: new_name,
                 detail: Some(new_detail),

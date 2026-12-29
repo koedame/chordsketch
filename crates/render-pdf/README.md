@@ -31,7 +31,8 @@ std::fs::write("output.pdf", &pdf_bytes).unwrap();
 - Multi-column layout
 - Song information under the title: artist, composer, lyricist, arranger,
   capo, duration, album, year and copyright
-- Image embedding
+- Image embedding (JPEG and PNG)
+- Long lines wrap between words, with each chord kept above its syllable
 - Size and color directives (`{textsize}`, `{chordcolour}`, …). Font names are
   not applied: the text is drawn in Helvetica and Courier
 

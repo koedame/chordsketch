@@ -127,6 +127,16 @@ fn convert_to_musicxml_with_several_inputs_exits_2() {
 // --- 65: the input data is wrong ---
 
 #[test]
+fn converting_two_songs_to_one_musicxml_file_exits_65() {
+    chordsketch()
+        .args(["convert", "--to", "musicxml", "-"])
+        .write_stdin("{title: A}\n[C]one\n{new_song}\n{title: B}\n[G]two\n")
+        .assert()
+        .code(65)
+        .stdout("");
+}
+
+#[test]
 fn a_chordpro_parse_error_exits_65() {
     chordsketch().arg(fixture("invalid.cho")).assert().code(65);
 }

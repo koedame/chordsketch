@@ -778,6 +778,7 @@ fn parse_chord_chart_with_header_ts(
 ) -> Result<ChordChart, ParseError> {
     let mut state = ChartParseState::new();
     state.time_signature = header_ts;
+    state.initial_time_signature = header_ts;
     let mut rest = input;
     while let Some(c) = rest.chars().next() {
         // Pre-skip whitespace.
@@ -1135,6 +1136,8 @@ struct ChartParseState {
     in_alternate: bool,
     last_chord: Option<String>,
     time_signature: TimeSignature,
+    initial_time_signature: TimeSignature,
+    pending_time_signature: Option<TimeSignature>,
     /// Display size applied to every subsequently-emitted chord
     /// until the next `s` / `l` marker. Persists across bar
     /// boundaries — the spec's "all the following chord symbols
@@ -1165,6 +1168,12 @@ impl ChartParseState {
             // running state so an explicit `<a+b>` is needed
             // before the next bar inherits a non-default feel.
             self.current_beat_grouping = None;
+        }
+        let at_start = self.current_section.is_none() && self.current_bar.chords.is_empty();
+        if at_start {
+            self.initial_time_signature = ts;
+        } else if ts != self.time_signature {
+            self.pending_time_signature = Some(ts);
         }
         self.time_signature = ts;
     }
@@ -1508,6 +1517,7 @@ impl ChartParseState {
         let section = self
             .current_section
             .get_or_insert_with(|| Section::new(SectionLabel::Letter('A')));
+        self.current_bar.time_signature = self.pending_time_signature.take();
         section.bars.push(std::mem::take(&mut self.current_bar));
     }
 
@@ -1517,7 +1527,7 @@ impl ChartParseState {
         }
         ChordChart {
             sections: self.sections,
-            time_signature: self.time_signature,
+            time_signature: self.initial_time_signature,
         }
     }
 }

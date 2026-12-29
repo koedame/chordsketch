@@ -72,6 +72,7 @@ fn build_basic_song() -> IrealSong {
         staff_texts: Vec::new(),
         system_break_space: 0,
         beat_grouping_override: None,
+        time_signature: None,
     };
     IrealSong {
         title: "Sample Chart".into(),

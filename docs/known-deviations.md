@@ -157,6 +157,15 @@ sections below describe where the output differs.
   plain text and PDF show the label and leave the body out with a note. In the
   HTML run above, Perl failed on the corpus files that use these tools.
 
+## Chord diagrams
+
+- `copy` of a chord that the song does not define takes ChordSketch's built-in
+  voicing, which can differ from upstream's.
+- A defined shape that does not fit the grid moves the diagram up the neck, or
+  adds rows when open strings or a wide shape prevent that. Shapes past fret 24
+  are not drawn.
+- A chord name that ChordSketch only partly understands gets no diagram.
+
 ## Font, size and colour directives
 
 | Directives | HTML and React | PDF | Text |
@@ -286,6 +295,12 @@ side of the circle of fifths that the transposed `{key}` is on (`Eb`, `Ab`,
 spells the same chords with sharps (`D#`, `G#`, `A#`). The pitches are the
 same. An `s` or `f` after the value (`{transpose: 3s}`) picks the spelling in
 both programs.
+
+### Line Continuation
+
+A line ending in `\` is joined with the next one. Perl does this everywhere.
+ChordSketch leaves verbatim sections (tab, grid, textblock and the delegate
+environments) as written, so a `\` in ASCII art or ABC source is kept.
 
 ### Delegate Blocks
 

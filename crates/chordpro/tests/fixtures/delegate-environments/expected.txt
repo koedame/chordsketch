@@ -45,7 +45,12 @@ Song {
                         text: "X:1",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 2,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -58,7 +63,12 @@ Song {
                         text: "T:Test",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 3,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -71,7 +81,12 @@ Song {
                         text: "M:4/4",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -84,7 +99,12 @@ Song {
                         text: "K:G",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 5,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -97,7 +117,12 @@ Song {
                         text: "|:GABc|d2d2:|",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 6,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -138,7 +163,12 @@ Song {
                         text: "\\relative c' { c4 d e f | g1 }",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 9,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -179,7 +209,12 @@ Song {
                         text: "<svg><circle cx=\"50\" cy=\"50\" r=\"40\"/></svg>",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 12,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -220,7 +255,12 @@ Song {
                         text: "This is [verbatim] text with {braces} and [brackets].",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 15,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -233,7 +273,12 @@ Song {
                         text: "No chord parsing here.",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 16,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -274,7 +319,12 @@ Song {
                         text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 19,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -287,7 +337,12 @@ Song {
                         text: "<score-partwise version=\"4.0\">",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 20,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -300,7 +355,12 @@ Song {
                         text: "  <part-list><score-part id=\"P1\"><part-name>Music</part-name></score-part></part-list>",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 21,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -313,7 +373,12 @@ Song {
                         text: "  <part id=\"P1\"><measure number=\"1\"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 22,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -326,7 +391,12 @@ Song {
                         text: "</score-partwise>",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 23,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },

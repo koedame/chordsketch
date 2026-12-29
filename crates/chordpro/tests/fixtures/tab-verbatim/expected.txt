@@ -45,7 +45,12 @@ Song {
                         text: "e|---[0]---|",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 2,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -58,7 +63,12 @@ Song {
                         text: "B|---1-----|",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 3,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },
@@ -71,7 +81,12 @@ Song {
                         text: "{some directive}",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },

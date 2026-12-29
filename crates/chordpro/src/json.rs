@@ -303,6 +303,10 @@ impl ToJson for Line {
                 out.push_str(",\"text\":");
                 write_str(out, text);
             }
+            Line::SourceComment(text) => {
+                out.push_str("\"kind\":\"sourceComment\",\"text\":");
+                write_str(out, text);
+            }
             Line::Empty => {
                 out.push_str("\"kind\":\"empty\"");
             }

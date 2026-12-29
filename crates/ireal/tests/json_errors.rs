@@ -465,6 +465,7 @@ fn full_song_round_trips_through_deserializer() {
         staff_texts: Vec::new(),
         system_break_space: 0,
         beat_grouping_override: None,
+        time_signature: None,
     };
     let mut song = IrealSong::new();
     song.title = "T".to_string();
@@ -633,6 +634,7 @@ fn bar_system_break_space_nonzero_round_trips_through_json() {
         staff_texts: Vec::new(),
         system_break_space: 2,
         beat_grouping_override: None,
+        time_signature: None,
     };
     let json = bar.to_json_string();
     // The field must be emitted when non-zero.
@@ -849,6 +851,7 @@ fn beat_grouping_override_some_serialises_and_round_trips_through_json() {
         staff_texts: Vec::new(),
         system_break_space: 0,
         beat_grouping_override: Some(grouping),
+        time_signature: None,
     };
     let json = bar.to_json_string();
     // The field must be emitted when `Some`.
@@ -1060,6 +1063,7 @@ fn from_json_staff_text_round_trip_preserves_every_variant() {
         ],
         system_break_space: 0,
         beat_grouping_override: None,
+        time_signature: None,
     };
     let json = bar.to_json_string();
     let parsed = Bar::from_json_str(&json).expect("round trip must succeed");

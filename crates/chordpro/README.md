@@ -56,9 +56,13 @@ server use the same kind names.
 | `invalid-transpose` | `InvalidTranspose` | A `{transpose}` value cannot be read |
 | `transpose-clamped` | `TransposeClamped` | The combined transposition is out of range |
 | `chorus-recall-limit` | `ChorusRecallLimit` | A song recalls the chorus too many times |
+| `undrawable-diagram` | `UndrawableDiagram` | A chord gets no diagram, or its definition is ignored |
 | `unsupported-notation` | `UnsupportedNotation` | The renderer cannot draw a notation block and omits it |
 | `delegate-failed` | `DelegateFailed` | An external notation tool failed |
 | `rejected-image` | `RejectedImage` | An `{image}` source is refused |
+| `unreadable-image` | `UnreadableImage` | An `{image}` file cannot be read or is not a supported image |
+| `missing-glyph` | `MissingGlyph` | No font of the PDF renderer can draw a character |
+| `unclosed-section` | `UnclosedSection` | A section has no end directive |
 | `invalid-setting` | `InvalidSetting` | A setting has an unusable value and the default applies |
 | `config-unreadable` | `ConfigUnreadable` | A configuration file cannot be read |
 | `config-invalid` | `ConfigInvalid` | A configuration file or value cannot be parsed or applied |

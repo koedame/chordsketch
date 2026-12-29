@@ -285,6 +285,10 @@ impl ToJson for Bar {
             out.push_str(",\"beat_grouping_override\":");
             grouping.to_json(out);
         }
+        if let Some(time) = &self.time_signature {
+            out.push_str(",\"time_signature\":");
+            time.to_json(out);
+        }
         out.push('}');
     }
 }
@@ -1440,6 +1444,10 @@ impl FromJson for Bar {
             Some(v) => Some(BeatGrouping::from_json_value(v)?),
             None => None,
         };
+        let time_signature = match value.get_optional("time_signature") {
+            Some(v) => Some(TimeSignature::from_json_value(v)?),
+            None => None,
+        };
         Ok(Self {
             start,
             end,
@@ -1451,6 +1459,7 @@ impl FromJson for Bar {
             staff_texts,
             system_break_space,
             beat_grouping_override,
+            time_signature,
         })
     }
 }

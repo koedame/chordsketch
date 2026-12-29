@@ -4668,6 +4668,8 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
       );
       return;
     }
+    case 'sourceComment':
+      return;
     case 'comment':
       pushElement(ctx, renderComment(
         line.style,

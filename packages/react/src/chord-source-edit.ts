@@ -426,14 +426,16 @@ export function caretInsideWrittenBracket(
  * passes over are skipped — the inserted bracket sits AFTER
  * any prior brackets at the same lyric position.
  *
- * Out-of-range offsets clamp to line end. Malformed brackets
+ * Out-of-range offsets clamp to line end, before a trailing `\`
+ * that continues the line. Malformed brackets
  * (unterminated `[`) are treated as plain lyrics from that
  * point on.
  */
 export function lyricsOffsetToSourceColumn(line: string, lyricsOffset: number): number {
   let lyricsCount = 0;
   let i = 0;
-  while (i < line.length) {
+  const end = line.endsWith('\\') ? line.length - 1 : line.length;
+  while (i < end) {
     // An escaped special (`\[`, `\]`, …) is one lyric character occupying two
     // source columns — count it as lyric, never as a bracket (#2634).
     if (isEscapedSpecial(line, i)) {
@@ -460,7 +462,7 @@ export function lyricsOffsetToSourceColumn(line: string, lyricsOffset: number): 
     lyricsCount++;
     i++;
   }
-  return line.length;
+  return end;
 }
 
 /**

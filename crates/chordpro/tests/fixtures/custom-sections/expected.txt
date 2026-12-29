@@ -232,7 +232,12 @@ Song {
                         text: "Goodbye",
                         spans: [],
                         source_column: None,
-                        position: None,
+                        position: Some(
+                            Position {
+                                line: 12,
+                                column: 1,
+                            },
+                        ),
                     },
                 ],
             },

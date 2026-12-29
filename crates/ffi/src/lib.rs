@@ -5,6 +5,7 @@
 
 use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::binding_error::{self, BindingError, ErrorCode};
+use chordsketch_chordpro::internal::render_result::render_lenient;
 
 // WORKAROUND: `uniffi::include_scaffolding!` expands the UDL-derived metadata
 // buffer as a `const` rather than a `static`, which trips
@@ -76,12 +77,6 @@ fn resolve_config(
     Ok(binding_error::resolve_config(config_json.as_deref())?)
 }
 
-/// Parse input into songs. The lenient parser accepts any input and always
-/// yields at least one song.
-fn parse_songs(input: &str) -> Vec<chordsketch_chordpro::ast::Song> {
-    chordsketch_chordpro::parse_multi_lenient(input).into_songs()
-}
-
 /// Forward each warning in a [`RenderResult`] to `eprintln!` and unwrap the output.
 ///
 /// UniFFI-based consumers (Python, Swift, Kotlin, Ruby) receive output via their
@@ -95,11 +90,10 @@ fn flush_warnings<T>(result: RenderResult<T>) -> T {
 
 /// Parse ChordPro input and render as plain text.
 ///
-/// Parse warnings are silently discarded — the lenient parser produces a
-/// best-effort result even when the input contains errors. To retrieve
-/// diagnostics, call [`validate()`] before or after rendering.
+/// The lenient parser produces a best-effort result even when the input
+/// contains errors: a line it cannot read is left out of the output.
 ///
-/// Render warnings (e.g. transpose saturation, chorus recall limits) are
+/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
 /// forwarded to stderr via `flush_warnings`.
 ///
 /// # Parameters
@@ -116,23 +110,17 @@ pub fn parse_and_render_text(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    Ok(flush_warnings(
-        chordsketch_render_text::render_songs_with_warnings(
-            &songs,
-            transpose.unwrap_or(0),
-            &config,
-        ),
-    ))
+    Ok(flush_warnings(render_lenient(&input, |songs| {
+        chordsketch_render_text::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    })))
 }
 
 /// Parse ChordPro input and render as an HTML document.
 ///
-/// Parse warnings are silently discarded — the lenient parser produces a
-/// best-effort result even when the input contains errors. To retrieve
-/// diagnostics, call [`validate()`] before or after rendering.
+/// The lenient parser produces a best-effort result even when the input
+/// contains errors: a line it cannot read is left out of the output.
 ///
-/// Render warnings (e.g. transpose saturation, chorus recall limits) are
+/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
 /// forwarded to stderr via `flush_warnings`.
 ///
 /// See [`parse_and_render_text`] for `transpose` parameter documentation.
@@ -143,23 +131,17 @@ pub fn parse_and_render_html(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    Ok(flush_warnings(
-        chordsketch_render_html::render_songs_with_warnings(
-            &songs,
-            transpose.unwrap_or(0),
-            &config,
-        ),
-    ))
+    Ok(flush_warnings(render_lenient(&input, |songs| {
+        chordsketch_render_html::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    })))
 }
 
 /// Parse ChordPro input and render as a PDF document.
 ///
-/// Parse warnings are silently discarded — the lenient parser produces a
-/// best-effort result even when the input contains errors. To retrieve
-/// diagnostics, call [`validate()`] before or after rendering.
+/// The lenient parser produces a best-effort result even when the input
+/// contains errors: a line it cannot read is left out of the output.
 ///
-/// Render warnings (e.g. transpose saturation, chorus recall limits) are
+/// Parse and render warnings (e.g. a dropped line, transpose saturation) are
 /// forwarded to stderr via `flush_warnings`.
 ///
 /// See [`parse_and_render_text`] for `transpose` parameter documentation.
@@ -170,10 +152,9 @@ pub fn parse_and_render_pdf(
     transpose: Option<i8>,
 ) -> Result<Vec<u8>, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    Ok(flush_warnings(
-        chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose.unwrap_or(0), &config),
-    ))
+    Ok(flush_warnings(render_lenient(&input, |songs| {
+        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    })))
 }
 
 /// One warning raised while parsing, rendering or converting.
@@ -248,12 +229,9 @@ pub fn parse_and_render_text_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    let result = chordsketch_render_text::render_songs_with_warnings(
-        &songs,
-        transpose.unwrap_or(0),
-        &config,
-    );
+    let result = render_lenient(&input, |songs| {
+        chordsketch_render_text::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    });
     Ok(TextRenderWithWarnings {
         output: result.output,
         warnings: binding_warnings(result.warnings),
@@ -271,12 +249,9 @@ pub fn parse_and_render_html_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    let result = chordsketch_render_html::render_songs_with_warnings(
-        &songs,
-        transpose.unwrap_or(0),
-        &config,
-    );
+    let result = render_lenient(&input, |songs| {
+        chordsketch_render_html::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    });
     Ok(TextRenderWithWarnings {
         output: result.output,
         warnings: binding_warnings(result.warnings),
@@ -294,9 +269,9 @@ pub fn parse_and_render_pdf_with_warnings(
     transpose: Option<i8>,
 ) -> Result<PdfRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    let result =
-        chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose.unwrap_or(0), &config);
+    let result = render_lenient(&input, |songs| {
+        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose.unwrap_or(0), &config)
+    });
     Ok(PdfRenderWithWarnings {
         output: result.output,
         warnings: binding_warnings(result.warnings),
@@ -314,7 +289,7 @@ pub fn parse_and_render_pdf_with_warnings(
 ///
 /// Pair with [`render_html_css`] to obtain the matching stylesheet.
 ///
-/// Render warnings are forwarded to stderr via `flush_warnings`. Use
+/// Parse and render warnings are forwarded to stderr via `flush_warnings`. Use
 /// [`parse_and_render_html_body_with_warnings`] to capture them
 /// programmatically.
 ///
@@ -331,14 +306,13 @@ pub fn parse_and_render_html_body(
     transpose: Option<i8>,
 ) -> Result<String, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    Ok(flush_warnings(
+    Ok(flush_warnings(render_lenient(&input, |songs| {
         chordsketch_render_html::render_songs_body_with_warnings(
-            &songs,
+            songs,
             transpose.unwrap_or(0),
             &config,
-        ),
-    ))
+        )
+    })))
 }
 
 /// Parse ChordPro input, render as a body-only HTML fragment, and return
@@ -358,12 +332,13 @@ pub fn parse_and_render_html_body_with_warnings(
     transpose: Option<i8>,
 ) -> Result<TextRenderWithWarnings, ChordSketchError> {
     let config = resolve_config(config_json)?;
-    let songs = parse_songs(&input);
-    let result = chordsketch_render_html::render_songs_body_with_warnings(
-        &songs,
-        transpose.unwrap_or(0),
-        &config,
-    );
+    let result = render_lenient(&input, |songs| {
+        chordsketch_render_html::render_songs_body_with_warnings(
+            songs,
+            transpose.unwrap_or(0),
+            &config,
+        )
+    });
     Ok(TextRenderWithWarnings {
         output: result.output,
         warnings: binding_warnings(result.warnings),
@@ -1138,6 +1113,22 @@ mod tests {
     }
 
     // -- *_with_warnings variants (#1827) ---------------------------------
+
+    #[test]
+    fn test_with_warnings_renders_report_syntax_errors_with_their_position() {
+        let input = "{title: T}\n[C]kept\n[G]lost [Am line".to_string();
+        let text = parse_and_render_text_with_warnings(input.clone(), None, None).unwrap();
+        let html = parse_and_render_html_with_warnings(input.clone(), None, None).unwrap();
+        let body = parse_and_render_html_body_with_warnings(input.clone(), None, None).unwrap();
+        let pdf = parse_and_render_pdf_with_warnings(input, None, None).unwrap();
+        for warnings in [text.warnings, html.warnings, body.warnings, pdf.warnings] {
+            let warning = warnings
+                .iter()
+                .find(|w| w.kind == "parse-error")
+                .expect("a parse-error warning");
+            assert_eq!((warning.line, warning.column), (Some(3), Some(9)));
+        }
+    }
 
     #[test]
     fn test_render_text_with_warnings_returns_output() {

@@ -428,6 +428,22 @@ struct ChordIntervals {
     essential: Vec<ScaleTone>,
 }
 
+/// The extension with `♭` / `♯` / `-` / `+` before a degree written as `b` / `#`.
+pub(crate) fn plain_alterations(ext: &str) -> String {
+    let mut ext = ext.replace('\u{266D}', "b").replace('\u{266F}', "#");
+    for (written, plain) in [
+        ("-5", "b5"),
+        ("-9", "b9"),
+        ("-13", "b13"),
+        ("+5", "#5"),
+        ("+9", "#9"),
+        ("+11", "#11"),
+    ] {
+        ext = ext.replace(written, plain);
+    }
+    ext
+}
+
 /// Maps a chord quality + extension string to the semitone intervals (from
 /// the root) of its constituent tones, including the root itself (`0`), plus
 /// the essential subset a reduced voicing must keep.
@@ -440,6 +456,16 @@ struct ChordIntervals {
 /// rather than guessing — a documented, audible-but-safe degradation, not a
 /// silent wrong chord.
 fn chord_intervals(quality: ChordQuality, ext: &str) -> ChordIntervals {
+    let ext = plain_alterations(ext);
+    let half_diminished = ext.starts_with(['\u{f8}', '\u{d8}', 'h']);
+    let diminished_symbol = ext.starts_with(['o', '\u{ba}']) && !ext.starts_with("omit");
+    let quality = if half_diminished || diminished_symbol {
+        ChordQuality::Diminished
+    } else {
+        quality
+    };
+    let ext = ext.as_str();
+
     // Triad: (third, fifth) intervals above the root.
     let (mut third, mut fifth): (u8, u8) = match quality {
         ChordQuality::Major => (4, 7),
@@ -462,7 +488,7 @@ fn chord_intervals(quality: ChordQuality, ext: &str) -> ChordIntervals {
     if ext.contains("sus2") {
         third = 2;
         third_degree = 2;
-    } else if ext.contains("sus4") || ext == "sus" {
+    } else if ext.contains("sus") {
         third = 5;
         third_degree = 4;
     }
@@ -507,7 +533,8 @@ fn chord_intervals(quality: ChordQuality, ext: &str) -> ChordIntervals {
         // A 9th / 11th / 13th implies a seventh — EXCEPT in a "6/9" chord
         // (written `69`), where the 6 marks an added-tone chord carrying the
         // 6th and 9th but no seventh.
-        let has_seventh = ext.contains('7') || ((has9 || has11 || has13) && !has_six);
+        let has_seventh =
+            half_diminished || ext.contains('7') || ((has9 || has11 || has13) && !has_six);
         // An explicit `7` in the token marks an "add the named alteration"
         // chord (`7b9`, `7#11`, `7b13`): only the spelled tension is present,
         // with no implied lower tensions. A headline tension number with no
@@ -517,12 +544,14 @@ fn chord_intervals(quality: ChordQuality, ext: &str) -> ChordIntervals {
         // "maj7" / "Maj7" / "maj9" / "maj13" (or the "M7" / "Δ" shorthands)
         // call for a major seventh; bare "maj" does not.
         let major_seventh = has_seventh
-            && (ext.contains("maj")
-                || ext.contains("Maj")
-                || ext.contains("M7")
-                || ext.contains('Δ'));
+            && [
+                "maj", "Maj", "MAJ", "ma7", "ma9", "Ma7", "Ma9", "MA7", "MA9", "M7", "M9", "M11",
+                "M13", "7M", "^", "\u{394}", "\u{2206}", "\u{25b3}", "\u{25b5}",
+            ]
+            .iter()
+            .any(|mark| ext.contains(mark));
         // A diminished chord that carries a seventh is fully diminished (bb7).
-        let dim_seventh = quality == ChordQuality::Diminished && has_seventh;
+        let dim_seventh = quality == ChordQuality::Diminished && has_seventh && !half_diminished;
 
         if has_seventh {
             // Seventh quality: diminished bb7 (9), major 7th (11), or the
@@ -893,7 +922,7 @@ fn degree_to_semitone(degree: &str) -> Option<u8> {
 /// ```
 #[must_use]
 pub fn parse_chord(input: &str) -> Option<ChordDetail> {
-    let mut chars = input.chars().peekable();
+    let mut chars = input[chord_core(input)].chars().peekable();
 
     // --- Root note ---
     let root = Note::from_char(*chars.peek()?)?;
@@ -925,26 +954,15 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
     // Collect the remaining characters (before any slash for bass note).
     let rest: String = chars.collect();
 
-    // --- Split off bass note (slash chord) ---
-    let (quality_ext_str, bass_str) = if let Some(slash_pos) = find_bass_slash(&rest) {
-        let (before, after) = rest.split_at(slash_pos);
-        // `after` starts with '/', skip it.
-        (before, Some(&after[1..]))
-    } else {
-        (rest.as_str(), None)
+    let (quality_ext_str, bass_note) = match split_bass(&rest) {
+        Some(split) => (
+            &rest[..split.body_end],
+            Some(parse_note_with_accidental(&rest[split.bass.clone()])?),
+        ),
+        None => (rest.as_str(), None),
     };
 
-    // --- Parse bass note ---
-    let bass_note = if let Some(bass) = bass_str {
-        parse_note_with_accidental(bass)
-    } else {
-        None
-    };
-
-    // If a bass string was given but couldn't be parsed, the chord is invalid.
-    if bass_str.is_some() && bass_note.is_none() {
-        // Could be something like "G/unknown" — treat as unparseable.
-        // Exception: empty bass string (trailing slash) is also invalid.
+    if !is_chord_suffix(quality_ext_str) {
         return None;
     }
 
@@ -958,6 +976,162 @@ pub fn parse_chord(input: &str) -> Option<ChordDetail> {
         extension,
         bass_note,
     })
+}
+
+/// The part of `name` that spells the chord: surrounding whitespace and one
+/// enclosing pair of parentheses (`(Am)`) are not part of it.
+fn chord_core(name: &str) -> core::ops::Range<usize> {
+    let mut start = name.len() - name.trim_start().len();
+    let mut end = start + name.trim().len();
+    let core = &name[start..end];
+    if let Some(inner) = core.strip_prefix('(').and_then(|c| c.strip_suffix(')'))
+        && inner
+            .trim_start()
+            .starts_with(|c| Note::from_char(c).is_some())
+    {
+        start += 1 + (inner.len() - inner.trim_start().len());
+        end = start + inner.trim().len();
+    }
+    start..end
+}
+
+/// Where the bass note sits in the text that follows a chord's root.
+struct BassSplit {
+    body_end: usize,
+    bass: core::ops::Range<usize>,
+}
+
+fn split_bass(rest: &str) -> Option<BassSplit> {
+    if let Some(slash) = find_bass_slash(rest) {
+        let after = &rest[slash + 1..];
+        let bass_start = slash + 1 + if after.starts_with("on") { 2 } else { 0 };
+        return Some(BassSplit {
+            body_end: slash,
+            bass: bass_start..rest.len(),
+        });
+    }
+    let on = rest.rfind("on")?;
+    let parenthesised = rest[..on].ends_with('(') && rest.ends_with(')');
+    let end = rest.len() - usize::from(parenthesised);
+    let after = &rest[on + 2..end];
+    let bass = on + 2 + (after.len() - after.trim_start().len())..end;
+    parse_note_with_accidental(&rest[bass.clone()])?;
+    let body = &rest[..on - usize::from(parenthesised)];
+    Some(BassSplit {
+        body_end: body.trim_end().len(),
+        bass,
+    })
+}
+
+/// Spells `detail` (the transposition of the chord written as `original`)
+/// keeping the parentheses, spaces and bass separator of `original`.
+pub(crate) fn respell_chord(original: &str, detail: &ChordDetail) -> String {
+    let core = chord_core(original);
+    let written = &original[core.clone()];
+    let root_len: usize = written
+        .chars()
+        .take(
+            1 + usize::from(matches!(
+                written.chars().nth(1),
+                Some('#' | 'b' | '\u{266F}' | '\u{266D}')
+            )),
+        )
+        .map(char::len_utf8)
+        .sum();
+    let rest = &written[root_len..];
+    let spelled = match (split_bass(rest), detail.bass_note) {
+        (Some(split), Some((bass, accidental))) => {
+            let body = ChordDetail {
+                bass_note: None,
+                ..detail.clone()
+            };
+            let accidental = accidental.map(|a| a.to_string()).unwrap_or_default();
+            format!(
+                "{body}{}{bass}{accidental}{}",
+                &rest[split.body_end..split.bass.start],
+                &rest[split.bass.end..]
+            )
+        }
+        _ => detail.to_string(),
+    };
+    format!(
+        "{}{spelled}{}",
+        &original[..core.start],
+        &original[core.end..]
+    )
+}
+
+const SUFFIX_WORDS: &[&str] = &[
+    "major", "minor", "maj", "Maj", "MAJ", "min", "Min", "dim", "Dim", "aug", "Aug", "sus", "Sus",
+    "add", "Add", "alt", "dom", "mi", "Mi", "ma", "Ma", "MA", "m", "M",
+];
+
+const SUFFIX_SYMBOLS: &[char] = &[
+    '+', '-', '/', '^', '\u{b0}', '\u{ba}', 'o', '\u{f8}', '\u{d8}', '\u{25b3}', '\u{25b5}',
+    '\u{394}', '\u{2206}',
+];
+
+const DECORATIONS: &[char] = &[
+    '*', '\'', '!', '.', '~', '>', '<', '?', '_', '\u{2020}', '\u{2021}',
+];
+
+/// Whether `s`, the text between a chord's root and its bass note, is made
+/// only of what chord names are written with. A word such as the `oda` of
+/// `Coda` is not.
+fn is_chord_suffix(s: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if let Some(word) = SUFFIX_WORDS.iter().find(|w| {
+            rest.strip_prefix(**w).is_some_and(|tail| {
+                !matches!(**w, "ma" | "Ma" | "MA") || tail.starts_with(|c: char| c.is_ascii_digit())
+            })
+        }) {
+            rest = &rest[word.len()..];
+            continue;
+        }
+        let after = &rest[c.len_utf8()..];
+        let number_follows =
+            |text: &str| text.trim_start().starts_with(|c: char| c.is_ascii_digit());
+        let valid = match c {
+            '(' => {
+                depth += 1;
+                true
+            }
+            ')' => match depth.checked_sub(1) {
+                Some(outer) => {
+                    depth = outer;
+                    true
+                }
+                None => false,
+            },
+            ',' => depth > 0,
+            ' ' => depth > 0 || after.trim_start().starts_with('('),
+            '0'..='9' => true,
+            'b' | '#' | '\u{266D}' | '\u{266F}' | '\u{266E}' | 'h' => number_follows(after),
+            'n' | 'o' if rest.starts_with("no") || rest.starts_with("omit") => {
+                let word = if rest.starts_with("no") { 2 } else { 4 };
+                let tail = &rest[word..];
+                if number_follows(tail) {
+                    rest = tail.trim_start();
+                    continue;
+                }
+                false
+            }
+            // The diminished / half-diminished marks come right after the
+            // root (`Co7`, `C°7`, `Cø`); inside a word (`Doom`) they do not
+            // spell a chord.
+            'o' | '\u{b0}' | '\u{ba}' | '\u{f8}' | '\u{d8}' => {
+                rest.len() == s.len() && (!after.starts_with('m') || after.starts_with("maj"))
+            }
+            c => SUFFIX_SYMBOLS.contains(&c) || DECORATIONS.contains(&c),
+        };
+        if !valid {
+            return false;
+        }
+        rest = after;
+    }
+    true
 }
 
 /// Returns the byte index of the `/` that separates a chord body from its bass
@@ -1027,8 +1201,24 @@ fn parse_quality_and_extension(s: &str) -> (ChordQuality, Option<String>) {
         return (ChordQuality::Augmented, ext);
     }
 
+    if let Some(rest) = s.strip_prefix('-')
+        && !rest.starts_with('5')
+    {
+        return (ChordQuality::Minor, non_empty_string(rest));
+    }
+
+    if ["ma", "Ma", "MA"].iter().any(|p| {
+        s.strip_prefix(p)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    }) {
+        return (ChordQuality::Major, Some(s.to_string()));
+    }
+
     // "min" — minor (before "m" to avoid premature match)
-    if let Some(rest) = s.strip_prefix("min") {
+    if let Some(rest) = ["minor", "min", "Min", "mi", "Mi"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+    {
         let ext = non_empty_string(rest);
         return (ChordQuality::Minor, ext);
     }
@@ -1123,14 +1313,17 @@ pub struct ChordSuggestion {
 /// `/bass` tail (including the slash) or `""`.
 fn split_chord_name(name: &str) -> Option<(&str, &str, &str)> {
     let detail = parse_chord(name)?;
+    if chord_core(name) != (0..name.len()) {
+        return None;
+    }
     let root_prefix_chars = 1 + usize::from(detail.root_accidental.is_some());
     let root_prefix_len = name
         .char_indices()
         .nth(root_prefix_chars)
         .map_or(name.len(), |(i, _)| i);
     let (root_prefix, rest) = name.split_at(root_prefix_len);
-    let (body, bass_suffix) = match find_bass_slash(rest) {
-        Some(slash) => (&rest[..slash], &rest[slash..]),
+    let (body, bass_suffix) = match split_bass(rest) {
+        Some(split) => rest.split_at(split.body_end),
         None => (rest, ""),
     };
     Some((root_prefix, body, bass_suffix))
@@ -1152,9 +1345,14 @@ fn split_triad_marker(body: &str) -> (&'static str, &str) {
         ("aug", rest)
     } else if let Some(rest) = body.strip_prefix('+') {
         ("aug", rest)
-    } else if let Some(rest) = body.strip_prefix("min") {
+    } else if let Some(rest) = ["minor", "min", "Min", "mi", "Mi"]
+        .iter()
+        .find_map(|p| body.strip_prefix(p))
+    {
         ("m", rest)
-    } else if body.starts_with("maj") {
+    } else if let Some(rest) = body.strip_prefix('-').filter(|rest| !rest.starts_with('5')) {
+        ("m", rest)
+    } else if body.starts_with("ma") && !body.starts_with("madd") {
         // `maj` is the seventh quality, not the triad: triad is major, keep the
         // whole `maj…` on the tail.
         ("", body)
@@ -2082,9 +2280,7 @@ mod tests {
         assert_eq!(chord_pitches("Cadd6"), Some(vec![48, 52, 55, 57])); // +9
         assert_eq!(chord_pitches("Cadd11"), Some(vec![48, 52, 55, 65])); // +17
         assert_eq!(chord_pitches("Cadd13"), Some(vec![48, 52, 55, 69])); // +21
-        // An unrecognised added degree contributes no extra tone (the
-        // documented bare-triad fallback), leaving the plain triad.
-        assert_eq!(chord_pitches("Caddx"), Some(vec![48, 52, 55]));
+        assert_eq!(chord_pitches("Caddx"), None);
     }
 
     #[test]

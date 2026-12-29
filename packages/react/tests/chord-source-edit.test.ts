@@ -1585,3 +1585,9 @@ describe('activeKeyAtLine', () => {
     expect(activeKeyAtLine('{key: A}', 1)).toBe('A');
   });
 });
+
+describe('lyricsOffsetToSourceColumn on a continued line', () => {
+  test('when the offset is past the text, stops before the trailing backslash', () => {
+    expect(lyricsOffsetToSourceColumn('Hello \\', 99)).toBe(6);
+  });
+});

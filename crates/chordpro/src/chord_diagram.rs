@@ -60,10 +60,10 @@ pub struct DiagramData {
     pub base_fret: u32,
     /// Fret values for each string: -1 = muted (x), 0 = open, 1+ = fret number.
     ///
-    /// Positive values are clamped to `frets_shown` to prevent rendering
-    /// outside the visible grid.
+    /// Positive values are relative to `base_fret`.
     pub frets: Vec<i32>,
-    /// Optional finger numbers for each string (0 = none).
+    /// Optional finger for each string: 0 = none, a number, or the ASCII code
+    /// of an uppercase letter. [`finger_label`] gives the text to draw.
     pub fingers: Vec<u8>,
 }
 
@@ -173,6 +173,22 @@ impl DiagramData {
         Self::from_raw_frets(name, raw, 0, frets_shown)
     }
 
+    /// The properties that [`from_raw`](Self::from_raw) reads back as this shape.
+    pub(crate) fn to_raw(&self) -> String {
+        let frets: Vec<String> = self.frets.iter().map(ToString::to_string).collect();
+        let fingers: Vec<String> = self
+            .fingers
+            .iter()
+            .map(|&f| finger_label(f).unwrap_or_else(|| "-".to_string()))
+            .collect();
+        format!(
+            "base-fret {} frets {} fingers {}",
+            self.base_fret,
+            frets.join(" "),
+            fingers.join(" ")
+        )
+    }
+
     /// Parse fretted chord data from a `ChordDefinition` raw string.
     ///
     /// Expected format: `base-fret N frets f1 f2 ... [fingers g1 g2 ...]`
@@ -182,12 +198,15 @@ impl DiagramData {
     /// the maximum of this value and the number of fret values parsed.
     ///
     /// Returns `None` if:
-    /// - No fret values are provided
+    /// - No fret values are provided, or one of them cannot be read
     /// - The resulting string count is outside the valid range (2–12)
+    /// - `base-fret` is above [`MAX_BASE_FRET`], or the frets are too far up
+    ///   the neck to be shown
     ///
-    /// Positive fret values exceeding `frets_shown` are clamped to
-    /// prevent rendering outside the visible grid. Uses the default
-    /// frets shown value ([`DEFAULT_FRETS_SHOWN`]).
+    /// Frets above the grid keep their pitch: `base_fret` moves up to the
+    /// lowest fretted position, and the grid grows when the shape is still
+    /// taller than `frets_shown`. Uses the default frets shown value
+    /// ([`DEFAULT_FRETS_SHOWN`]).
     #[must_use]
     pub fn from_raw(name: &str, raw: &str, num_strings: usize) -> Option<Self> {
         Self::from_raw_frets(name, raw, num_strings, DEFAULT_FRETS_SHOWN)
@@ -218,29 +237,23 @@ impl DiagramData {
         while i < tokens.len() {
             let tok_lower = tokens[i].to_ascii_lowercase();
             match tok_lower.as_str() {
-                "base-fret" if i + 1 < tokens.len() => {
-                    base_fret = tokens[i + 1].parse().unwrap_or(1).clamp(1, MAX_BASE_FRET);
+                "base-fret" | "base_fret" if i + 1 < tokens.len() => {
+                    base_fret = tokens[i + 1].parse::<u32>().unwrap_or(1).max(1);
+                    if base_fret > MAX_BASE_FRET {
+                        return None;
+                    }
                     i += 2;
-                }
-                "base-fret" => {
-                    i += 1;
                 }
                 "frets" => {
                     i += 1;
                     while i < tokens.len() {
                         let low = tokens[i].to_ascii_lowercase();
-                        if matches!(
-                            low.as_str(),
-                            "frets" | "fingers" | "base-fret" | "display" | "format"
-                        ) {
+                        if is_property_keyword(&low) {
                             break;
                         }
                         let val = match low.as_str() {
-                            "x" | "n" => -1,
-                            s => {
-                                let v = s.parse::<i32>().unwrap_or(-1);
-                                if v < -1 { -1 } else { v }
-                            }
+                            "x" | "n" | "-" => -1,
+                            s => s.parse::<i32>().unwrap_or(-1).max(-1),
                         };
                         frets.push(val);
                         i += 1;
@@ -251,20 +264,17 @@ impl DiagramData {
                     i += 1;
                     while i < tokens.len() {
                         let low = tokens[i].to_ascii_lowercase();
-                        if matches!(
-                            low.as_str(),
-                            "frets" | "fingers" | "base-fret" | "display" | "format"
-                        ) {
+                        if is_property_keyword(&low) {
                             break;
                         }
                         // Stop finger parsing on any token that is not a
-                        // valid `u8`. Previously this used `unwrap_or(0)`,
+                        // finger. Previously this used `unwrap_or(0)`,
                         // which silently mapped overflow values like `256`
                         // and garbage tokens like `abc` to `0` — the same
                         // sentinel that means "no finger shown" — so a
                         // typo in a ChordPro `fingers` list would silently
                         // produce a visually plausible but wrong diagram.
-                        let Ok(n) = tokens[i].parse::<u8>() else {
+                        let Some(n) = parse_finger(tokens[i]) else {
                             break;
                         };
                         fingers.push(n);
@@ -291,18 +301,7 @@ impl DiagramData {
         // Clamp frets_shown to the valid range, mirroring base_fret clamping.
         let frets_shown = frets_shown.clamp(MIN_FRETS_SHOWN, MAX_FRETS_SHOWN);
 
-        // Clamp positive fret values to the visible range to prevent
-        // rendering dots outside the fret grid.
-        let frets: Vec<i32> = frets
-            .into_iter()
-            .map(|f| {
-                if f > frets_shown as i32 {
-                    frets_shown as i32
-                } else {
-                    f
-                }
-            })
-            .collect();
+        let (base_fret, frets, frets_shown) = fit_to_grid(base_fret, frets, frets_shown)?;
 
         // A `{define}` that lists `frets` but omits the `fingers` keyword
         // still gets finger numbers, synthesised from the shape, so every
@@ -325,6 +324,52 @@ impl DiagramData {
             frets,
             fingers,
         })
+    }
+}
+
+fn is_property_keyword(token: &str) -> bool {
+    matches!(
+        token,
+        "frets" | "fingers" | "base-fret" | "base_fret" | "display" | "format" | "diagram"
+    )
+}
+
+fn parse_finger(token: &str) -> Option<u8> {
+    match token.as_bytes() {
+        [b'-' | b'x' | b'X' | b'N'] | b"-1" => Some(0),
+        [letter @ b'A'..=b'Z'] => Some(*letter),
+        _ => token.parse().ok().filter(|&n| n < b'A'),
+    }
+}
+
+fn fit_to_grid(
+    base_fret: u32,
+    mut frets: Vec<i32>,
+    frets_shown: usize,
+) -> Option<(u32, Vec<i32>, usize)> {
+    let highest = frets.iter().copied().max().unwrap_or(0);
+    if i64::from(highest) <= frets_shown as i64 {
+        return Some((base_fret, frets, frets_shown));
+    }
+    let lowest = frets.iter().copied().filter(|&f| f > 0).min().unwrap_or(1);
+    let moved = i64::from(base_fret) + i64::from(lowest) - 1;
+    let moved = u32::try_from(moved.min(i64::from(MAX_BASE_FRET))).ok()?;
+    let shift = i32::try_from(moved - base_fret).ok()?;
+    for fret in frets.iter_mut().filter(|f| **f > 0) {
+        *fret -= shift;
+    }
+    let needed = usize::try_from(highest - shift).ok()?;
+    (needed <= MAX_FRETS_SHOWN).then(|| (moved, frets, frets_shown.max(needed)))
+}
+
+/// The text drawn for a value of [`DiagramData::fingers`], or `None` for a
+/// string no finger presses.
+#[must_use]
+pub fn finger_label(finger: u8) -> Option<String> {
+    match finger {
+        0 => None,
+        b'A'..=b'Z' => Some(char::from(finger).to_string()),
+        number => Some(number.to_string()),
     }
 }
 
@@ -1519,9 +1564,7 @@ fn render_svg_vertical_inner(data: &DiagramData, m: &DiagramMetrics) -> String {
                 "<circle cx=\"{x}\" cy=\"{y}\" r=\"{dot_radius}\" fill=\"black\"/>\n"
             ));
             // Finger number inside the dot (if available and non-zero)
-            if let Some(&finger) = data.fingers.get(i)
-                && finger > 0
-            {
+            if let Some(finger) = data.fingers.get(i).copied().and_then(finger_label) {
                 svg.push_str(&format!(
                     "<text x=\"{x}\" y=\"{}\" text-anchor=\"middle\" \
                          font-family=\"sans-serif\" font-size=\"{finger_font}\" \
@@ -1779,9 +1822,7 @@ fn render_svg_horizontal_inner(data: &DiagramData, m: &DiagramMetrics) -> String
             svg.push_str(&format!(
                 "<circle cx=\"{x}\" cy=\"{y}\" r=\"{dot_radius}\" fill=\"black\"/>\n"
             ));
-            if let Some(&finger) = data.fingers.get(i)
-                && finger > 0
-            {
+            if let Some(finger) = data.fingers.get(i).copied().and_then(finger_label) {
                 svg.push_str(&format!(
                     "<text x=\"{x}\" y=\"{}\" text-anchor=\"middle\" \
                          font-family=\"sans-serif\" font-size=\"{finger_font}\" \
@@ -3326,10 +3367,9 @@ mod tests {
     // --- Fret value clamping (#469) ---
 
     #[test]
-    fn test_fret_exceeding_range_clamped() {
+    fn test_fret_exceeding_range_moves_the_window() {
         let data = DiagramData::from_raw("X", "base-fret 1 frets 0 12 0 0 0 0", 6).unwrap();
-        // Fret 12 should be clamped to frets_shown (5)
-        assert_eq!(data.frets[1], 5);
+        assert_eq!((data.base_fret, data.frets[1]), (12, 1));
     }
 
     #[test]
@@ -3352,9 +3392,8 @@ mod tests {
     }
 
     #[test]
-    fn test_extreme_fret_value_clamped() {
-        let data = DiagramData::from_raw("X", "frets 1000 0 0 0 0 0", 6).unwrap();
-        assert_eq!(data.frets[0], 5);
+    fn test_extreme_fret_value_gets_no_diagram() {
+        assert!(DiagramData::from_raw("X", "frets 1000 0 0 0 0 0", 6).is_none());
     }
 
     // --- Edge case tests (#472) ---
@@ -3406,8 +3445,8 @@ mod tests {
 
     #[test]
     fn test_extreme_base_fret() {
-        // base_fret is clamped to 1..=24
-        let data = DiagramData::from_raw("X", "base-fret 1000 frets 1 2 3 4 5 6", 6).unwrap();
+        assert!(DiagramData::from_raw("X", "base-fret 1000 frets 1 2 3 4 5 6", 6).is_none());
+        let data = DiagramData::from_raw("X", "base-fret 24 frets 1 2 3 4 5 6", 6).unwrap();
         assert_eq!(data.base_fret, 24);
         let svg = render_svg(&data);
         // The base-fret label dropped the `fr` suffix — bare
@@ -3483,9 +3522,8 @@ mod tests {
     }
 
     #[test]
-    fn test_base_fret_large_value_clamped() {
-        let data = DiagramData::from_raw("Am", "base-fret 100 frets x 0 2 2 1 0", 6).unwrap();
-        assert_eq!(data.base_fret, 24);
+    fn test_base_fret_large_value_gets_no_diagram() {
+        assert!(DiagramData::from_raw("Am", "base-fret 100 frets x 0 2 2 1 0", 6).is_none());
     }
 
     // --- render_svg input guard (#606) ---
@@ -3564,11 +3602,10 @@ mod tests {
     }
 
     #[test]
-    fn test_from_raw_frets_clamps_fret_values() {
-        // With frets_shown=3, fret value 5 should be clamped to 3.
+    fn test_from_raw_frets_moves_the_window_for_high_frets() {
         let data =
             DiagramData::from_raw_frets("Am", "base-fret 1 frets 0 5 0 0 0 0", 6, 3).unwrap();
-        assert_eq!(data.frets[1], 3);
+        assert_eq!((data.base_fret, data.frets[1]), (5, 1));
     }
 
     // --- render_svg frets_shown guard (#625) ---
@@ -3659,7 +3696,7 @@ mod tests {
     #[test]
     fn test_from_raw_frets_clamps_zero_frets_shown() {
         // frets_shown = 0 should be clamped to MIN_FRETS_SHOWN, not rejected.
-        let data = DiagramData::from_raw_frets("Am", "frets x 0 2 2 1 0", 6, 0).unwrap();
+        let data = DiagramData::from_raw_frets("Am", "frets x 0 1 1 1 0", 6, 0).unwrap();
         assert_eq!(data.frets_shown, MIN_FRETS_SHOWN);
     }
 

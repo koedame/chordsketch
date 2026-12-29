@@ -7,7 +7,7 @@
 //! behaviour: the same steps, the same warnings and the same failure reasons.
 
 use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::warning::Warning;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 
 use crate::{chordpro_to_ireal, ireal_to_chordpro};
 
@@ -35,13 +35,20 @@ pub struct ConvertedText {
 pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, String> {
     // `split_at_new_song` unconditionally pushes the trailing segment, so
     // `parse_multi_lenient` always returns at least one result.
-    let song = chordsketch_chordpro::parse_multi_lenient(input)
-        .results
+    let results = chordsketch_chordpro::parse_multi_lenient(input).results;
+    let song_count = results.len();
+    let song = results
         .into_iter()
         .next()
         .map(|r| r.song)
         .expect("parse_multi_lenient always returns at least one result");
-    let converted = chordpro_to_ireal(&song).map_err(|e| e.to_string())?;
+    let mut converted = chordpro_to_ireal(&song).map_err(|e| e.to_string())?;
+    if song_count > 1 {
+        converted.warnings.push(Warning::new(
+            WarningKind::LossyDrop,
+            format!("only the first of {song_count} songs was converted"),
+        ));
+    }
     Ok(ConvertedText {
         output: chordsketch_ireal::irealb_serialize(&converted.output),
         warnings: converted.warnings,
@@ -78,7 +85,6 @@ pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chordsketch_chordpro::warning::WarningKind;
 
     #[test]
     fn every_conversion_warning_kind_has_its_name() {

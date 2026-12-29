@@ -40,6 +40,7 @@
 //! assert!(out.contains("[Am]"));
 //! ```
 
+use crate::chord::parse_chord;
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
@@ -379,10 +380,10 @@ fn flush_block(music_lines: &[String], w_lines: &[String], out: &mut String) {
 /// - A map from note index → chord name (the chord that appears immediately
 ///   before that note in the music notation).
 /// - The total number of notes (including rests) encountered.
-fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
-    let mut chord_at: HashMap<usize, String> = HashMap::new();
+fn extract_chords_and_notes(line: &str) -> (HashMap<usize, Vec<String>>, usize) {
+    let mut chord_at: HashMap<usize, Vec<String>> = HashMap::new();
     let mut note_idx: usize = 0;
-    let mut pending_chord: Option<String> = None;
+    let mut pending_chords: Vec<String> = Vec::new();
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
 
@@ -399,13 +400,7 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
                     i += 1;
                 }
                 let chord: String = chars[start..i].iter().collect();
-                let chord = chord.trim().to_string();
-                // Ignore empty chords and explicit "no chord" markers
-                if !chord.is_empty()
-                    && !matches!(chord.as_str(), "N.C." | "N.C" | "NC" | "n.c." | "n.c")
-                {
-                    pending_chord = Some(chord);
-                }
+                pending_chords.extend(quoted_chord(chord.trim()));
                 if i < chars.len() {
                     i += 1; // skip closing "
                 }
@@ -413,7 +408,7 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
 
             // Rest: z (regular), Z (multi-measure), x (invisible)
             'z' | 'Z' | 'x' => {
-                assign_chord(&mut chord_at, &mut pending_chord, note_idx);
+                assign_chord(&mut chord_at, &mut pending_chords, note_idx);
                 note_idx += 1;
                 i += 1;
                 skip_duration(&chars, &mut i);
@@ -427,7 +422,7 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
                     j += 1;
                 }
                 if j < chars.len() && is_note_letter(chars[j]) {
-                    assign_chord(&mut chord_at, &mut pending_chord, note_idx);
+                    assign_chord(&mut chord_at, &mut pending_chords, note_idx);
                     note_idx += 1;
                     i = j + 1;
                     skip_note_suffix(&chars, &mut i);
@@ -438,7 +433,7 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
 
             // Note letter A-G (upper or lower case)
             c if is_note_letter(c) => {
-                assign_chord(&mut chord_at, &mut pending_chord, note_idx);
+                assign_chord(&mut chord_at, &mut pending_chords, note_idx);
                 note_idx += 1;
                 i += 1;
                 skip_note_suffix(&chars, &mut i);
@@ -460,7 +455,7 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
                     }
                 } else {
                     // Simultaneous note chord — counts as one lyric syllable
-                    assign_chord(&mut chord_at, &mut pending_chord, note_idx);
+                    assign_chord(&mut chord_at, &mut pending_chords, note_idx);
                     note_idx += 1;
                     while i < chars.len() && chars[i] != ']' {
                         i += 1;
@@ -524,11 +519,36 @@ fn extract_chords_and_notes(line: &str) -> (HashMap<usize, String>, usize) {
     (chord_at, note_idx)
 }
 
-/// Assign `pending_chord` to note `idx` if set, then clear `pending_chord`.
-fn assign_chord(chord_at: &mut HashMap<usize, String>, pending: &mut Option<String>, idx: usize) {
-    if let Some(chord) = pending.take() {
-        chord_at.insert(idx, chord);
+/// What a quoted string above a note becomes in brackets: a chord as written,
+/// or an annotation (`*text`) for text. A leading `^ _ < > @` places text
+/// around the note, so it is never a chord. "No chord" markers are dropped.
+fn quoted_chord(quoted: &str) -> Option<String> {
+    let (placed, text) = match quoted.strip_prefix(['^', '_', '<', '>', '@']) {
+        Some(text) => (true, text.trim()),
+        None => (false, quoted),
+    };
+    if text.is_empty() || matches!(text, "N.C." | "N.C" | "NC" | "n.c." | "n.c") {
+        None
+    } else if placed || parse_chord(text).is_none() {
+        Some(format!("*{text}"))
+    } else {
+        Some(text.to_string())
     }
+}
+
+/// Assign the pending chords to note `idx`.
+fn assign_chord(chord_at: &mut HashMap<usize, Vec<String>>, pending: &mut Vec<String>, idx: usize) {
+    if !pending.is_empty() {
+        chord_at.insert(idx, core::mem::take(pending));
+    }
+}
+
+/// The bracket groups for the chords of one note.
+fn bracketed(chords: &[String]) -> String {
+    chords
+        .iter()
+        .map(|chord| format!("[{}]", sanitize_chord_name(chord)))
+        .collect()
 }
 
 fn is_note_letter(c: char) -> bool {
@@ -656,7 +676,7 @@ fn parse_abc_lyrics(w_line: &str) -> Vec<LyricToken> {
 ///
 /// `note_count` is the total number of notes in the music block (used to
 /// ensure any trailing chords beyond the lyrics are still emitted).
-fn build_chordpro_line(chord_at: &HashMap<usize, String>, syllables: &[LyricToken]) -> String {
+fn build_chordpro_line(chord_at: &HashMap<usize, Vec<String>>, syllables: &[LyricToken]) -> String {
     let mut out = String::new();
     let mut note_idx: usize = 0;
     // Track whether a space is needed before the next syllable.  A space is
@@ -683,10 +703,8 @@ fn build_chordpro_line(chord_at: &HashMap<usize, String>, syllables: &[LyricToke
                 if need_space {
                     out.push(' ');
                 }
-                if let Some(chord) = chord_at.get(&note_idx) {
-                    out.push('[');
-                    out.push_str(&sanitize_chord_name(chord));
-                    out.push(']');
+                if let Some(chords) = chord_at.get(&note_idx) {
+                    out.push_str(&bracketed(chords));
                 }
                 let safe = sanitize_lyric_text(text);
                 out.push_str(&safe);
@@ -701,9 +719,8 @@ fn build_chordpro_line(chord_at: &HashMap<usize, String>, syllables: &[LyricToke
     // Emit any chords that fall beyond the last syllable (trailing chords).
     if let Some(&last_chord_note) = chord_at.keys().max() {
         while note_idx <= last_chord_note {
-            if let Some(chord) = chord_at.get(&note_idx) {
-                let safe = sanitize_chord_name(chord);
-                out.push_str(&format!("[{safe}]"));
+            if let Some(chords) = chord_at.get(&note_idx) {
+                out.push_str(&bracketed(chords));
             }
             note_idx += 1;
         }
@@ -713,14 +730,14 @@ fn build_chordpro_line(chord_at: &HashMap<usize, String>, syllables: &[LyricToke
 }
 
 /// Build a chord-only line for music blocks that have no lyric lines.
-fn build_chord_only_line(chord_at: &HashMap<usize, String>, note_count: usize) -> String {
+fn build_chord_only_line(chord_at: &HashMap<usize, Vec<String>>, note_count: usize) -> String {
     if chord_at.is_empty() {
         return String::new();
     }
     let mut parts: Vec<String> = Vec::new();
     for i in 0..note_count.max(chord_at.keys().max().copied().unwrap_or(0) + 1) {
-        if let Some(chord) = chord_at.get(&i) {
-            parts.push(format!("[{}]", sanitize_chord_name(chord)));
+        if let Some(chords) = chord_at.get(&i) {
+            parts.push(bracketed(chords));
         }
     }
     parts.join(" ")
@@ -793,8 +810,8 @@ mod tests {
     fn extract_chords_simple() {
         let (map, count) = extract_chords_and_notes("\"Am\" CDEF \"G\" GABC");
         assert_eq!(count, 8);
-        assert_eq!(map.get(&0), Some(&"Am".to_string()));
-        assert_eq!(map.get(&4), Some(&"G".to_string()));
+        assert_eq!(map.get(&0), Some(&vec!["Am".to_string()]));
+        assert_eq!(map.get(&4), Some(&vec!["G".to_string()]));
         assert_eq!(map.get(&1), None);
     }
 
@@ -802,7 +819,7 @@ mod tests {
     fn extract_chords_with_rests() {
         let (map, count) = extract_chords_and_notes("\"Am\" C z E");
         assert_eq!(count, 3);
-        assert_eq!(map.get(&0), Some(&"Am".to_string()));
+        assert_eq!(map.get(&0), Some(&vec!["Am".to_string()]));
         // z is a rest at note 1, E is at note 2
         assert_eq!(map.get(&2), None);
     }
@@ -819,14 +836,14 @@ mod tests {
     fn extract_chords_lowercase_notes() {
         let (map, count) = extract_chords_and_notes("\"C\" cdef");
         assert_eq!(count, 4);
-        assert_eq!(map.get(&0), Some(&"C".to_string()));
+        assert_eq!(map.get(&0), Some(&vec!["C".to_string()]));
     }
 
     #[test]
     fn extract_chords_accidentals() {
         let (map, count) = extract_chords_and_notes("\"F#m\" ^F G ^A B");
         assert_eq!(count, 4);
-        assert_eq!(map.get(&0), Some(&"F#m".to_string()));
+        assert_eq!(map.get(&0), Some(&vec!["F#m".to_string()]));
     }
 
     #[test]
@@ -834,7 +851,7 @@ mod tests {
         // Grace notes in {} should not advance the lyric counter
         let (map, count) = extract_chords_and_notes("\"Am\" {cde} C D");
         assert_eq!(count, 2);
-        assert_eq!(map.get(&0), Some(&"Am".to_string()));
+        assert_eq!(map.get(&0), Some(&vec!["Am".to_string()]));
     }
 
     // --- parse_abc_lyrics ---
@@ -897,8 +914,8 @@ mod tests {
     #[test]
     fn build_line_basic() {
         let mut map = HashMap::new();
-        map.insert(0, "Am".to_string());
-        map.insert(2, "G".to_string());
+        map.insert(0, vec!["Am".to_string()]);
+        map.insert(2, vec!["G".to_string()]);
         let tokens = vec![
             LyricToken::Syllable("Hel-".to_string()),
             LyricToken::Syllable("lo".to_string()),
@@ -911,7 +928,7 @@ mod tests {
     #[test]
     fn build_line_hold_advances_counter() {
         let mut map = HashMap::new();
-        map.insert(2, "G".to_string());
+        map.insert(2, vec!["G".to_string()]);
         let tokens = vec![
             LyricToken::Syllable("Hello".to_string()),
             LyricToken::Hold,
@@ -1055,7 +1072,7 @@ mod tests {
         );
         // The sanitized chord (braces and brackets stripped) should appear.
         assert!(
-            out.contains("[Amtitle: evil]"),
+            out.contains("[*Amtitle: evil]"),
             "sanitized chord name should be present, got: {out}"
         );
     }

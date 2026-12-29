@@ -27,6 +27,7 @@
 
 use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::binding_error::{self, BindingError};
+use chordsketch_chordpro::internal::render_result::render_lenient;
 use chordsketch_chordpro::warning::Warning;
 
 pub mod bindings;
@@ -61,8 +62,9 @@ pub(crate) fn do_render_string(
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
 ) -> String {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, transpose, config)
+    }))
 }
 
 /// Parse and render songs as bytes, forwarding any render warnings to stderr.
@@ -78,8 +80,9 @@ pub(crate) fn do_render_bytes(
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<Vec<u8>>,
 ) -> Vec<u8> {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, transpose, config)
+    }))
 }
 
 /// String-returning render that captures warnings as structured data.
@@ -103,8 +106,7 @@ pub(crate) fn do_render_string_with_warnings(
         &chordsketch_chordpro::config::Config,
     ) -> RenderResult<String>,
 ) -> (String, Vec<Warning>) {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = render_fn(&songs, transpose, config);
+    let result = render_lenient(input, |songs| render_fn(songs, transpose, config));
     (result.output, result.warnings)
 }
 
@@ -119,8 +121,9 @@ pub(crate) fn do_render_pdf_with_warnings(
     config: &chordsketch_chordpro::config::Config,
     transpose: i8,
 ) -> (Vec<u8>, Vec<Warning>) {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = chordsketch_render_pdf::render_songs_with_warnings(&songs, transpose, config);
+    let result = render_lenient(input, |songs| {
+        chordsketch_render_pdf::render_songs_with_warnings(songs, transpose, config)
+    });
     (result.output, result.warnings)
 }
 
@@ -1363,6 +1366,27 @@ mod tests {
             err.message.contains("defines[2]"),
             "error must point at the offending entry (index 2); got: {err}"
         );
+    }
+
+    #[test]
+    fn test_with_warnings_helpers_report_syntax_errors_with_their_position() {
+        let input = "{title: T}\n[C]kept\n[G]lost [Am line";
+        let config = chordsketch_chordpro::config::Config::defaults();
+        let (_, text) = do_render_string_with_warnings(
+            input,
+            &config,
+            0,
+            chordsketch_render_text::render_songs_with_warnings,
+        );
+        let (_, pdf) = do_render_pdf_with_warnings(input, &config, 0);
+        for warnings in [text, pdf] {
+            let position = warnings
+                .iter()
+                .find(|w| w.kind == chordsketch_chordpro::warning::WarningKind::ParseError)
+                .and_then(|w| w.position)
+                .expect("a parse-error warning with a position");
+            assert_eq!((position.line, position.column), (3, 9));
+        }
     }
 
     #[test]

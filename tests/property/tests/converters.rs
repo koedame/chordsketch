@@ -61,7 +61,8 @@ proptest! {
         ),
     ) {
         let xml = musicxml_with_title(&refs.concat());
-        if let Ok(song) = from_musicxml(&xml) {
+        if let Ok(imported) = from_musicxml(&xml) {
+            let song = imported.output;
             for title in song.metadata.title.iter() {
                 prop_assert!(title.chars().all(is_xml_char), "{title:?}");
             }
@@ -71,7 +72,7 @@ proptest! {
     /// Plain text with no `&` in it is read back unchanged.
     #[test]
     fn text_without_ampersands_is_read_back_unchanged(title in "[A-Za-z0-9]+( [A-Za-z0-9]+)?") {
-        let song = from_musicxml(&musicxml_with_title(&title)).unwrap();
+        let song = from_musicxml(&musicxml_with_title(&title)).unwrap().output;
         prop_assert_eq!(song.metadata.title.as_deref(), Some(title.as_str()));
     }
 
@@ -87,7 +88,9 @@ proptest! {
             chords.iter().map(|c| format!("[{c}]la")).collect::<String>(),
         );
         let song = parse_lenient(&source).song;
-        let back = from_musicxml(&to_musicxml(&song)).expect("exported MusicXML imports");
+        let back = from_musicxml(&to_musicxml(&song).output)
+            .expect("exported MusicXML imports")
+            .output;
         prop_assert_eq!(back.metadata.title.as_deref(), Some(title.as_str()));
         let names = |s: &chordsketch_chordpro::ast::Song| -> Vec<String> {
             s.lines.iter().filter_map(|l| match l {
@@ -104,7 +107,9 @@ proptest! {
     fn section_order_survives_a_musicxml_round_trip(kinds in prop::collection::vec(prop::sample::select(vec!["verse", "chorus", "bridge"]), 1..5)) {
         let source: String = kinds.iter().map(|k| format!("{{start_of_{k}}}\n[C]la\n{{end_of_{k}}}\n")).collect();
         let song = parse_lenient(&source).song;
-        let back = from_musicxml(&to_musicxml(&song)).expect("exported MusicXML imports");
+        let back = from_musicxml(&to_musicxml(&song).output)
+            .expect("exported MusicXML imports")
+            .output;
         let order = |s: &chordsketch_chordpro::ast::Song| -> Vec<String> {
             s.lines.iter().filter_map(|l| match l {
                 chordsketch_chordpro::ast::Line::Directive(d) if d.name.starts_with("start_of_") => Some(d.name.clone()),
