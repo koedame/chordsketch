@@ -22,7 +22,7 @@ readme = "README.md"
 exclude = ["/tests/fixtures/"]
 
 [dependencies]
-chordsketch-chordpro = { version = "0.11.0", path = "../chordpro" }
+chordsketch-chordpro = { version = "=0.11.0", path = "../chordpro" }
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

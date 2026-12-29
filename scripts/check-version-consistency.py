@@ -59,12 +59,21 @@ Sources checked:
  20. `packaging/flatpak/io.github.koedame.chordsketch.metainfo.xml` — the newest
      `<release version>` (the Flathub listing's release history)
  21. The `version` of every path dependency on a workspace crate
-     (`chordsketch-chordpro = { version = "X.Y.Z", path = "../chordpro" }`)
+     (`chordsketch-chordpro = { version = "=X.Y.Z", path = "../chordpro" }`).
+     The leading `=` is an exact requirement: the crates share helpers
+     through `internal` modules, which are not public API and may change
+     in any release, so no crate is to be resolved against a sibling from
+     another release. A path dependency under `crates/` that carries a
+     `version` without the `=` fails the check.
  22. `Cargo.lock` — the `version` of every workspace crate
  23. `packaging/winget/*.installer.yaml` — the tag and the asset name in
      `InstallerUrl`
  24. `packages/react/README.md` — the `^X.Y.Z` requirements its table gives
      for `@chordsketch/wasm` and `@chordsketch/wasm-export`
+ 25. `packages/github-action/action.yml` — the major in the `version` input's
+     default (`v<major>`), which keeps a tag-pinned action on its own major
+ 26. `README.md` and `docs/github-action.md` — the release tag the GitHub
+     Action usage examples pin, and the CLI `version:` one of them shows
 
 Beyond versions, the lockfile of every consumer in (10) that installs
 `@chordsketch/wasm` must install it from the in-tree `packages/npm` rather
@@ -169,14 +178,19 @@ _CARGO_PACKAGE_VERSION_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 
-# `chordsketch-chordpro = { version = "X.Y.Z", path = "../chordpro" }`: a
+# `chordsketch-chordpro = { version = "=X.Y.Z", path = "../chordpro" }`: a
 # dependency on a workspace crate. The path builds it in-tree; the version is
-# what crates.io resolves once it is published.
+# what crates.io resolves once it is published. The crates share helpers
+# through `internal` modules, which are not public API and may change in any
+# release, so the `=` requires the sibling at exactly the same version and
+# keeps cargo from resolving a mix of two releases.
 _CARGO_PATH_DEPENDENCY_RE = re.compile(
     r'^(chordsketch[\w-]*)\s*=\s*\{[^}\n]*\bpath\s*=[^}\n]*\}',
     re.MULTILINE,
 )
-_INLINE_VERSION_RE = re.compile(r'\bversion\s*=\s*"([^"]+)"')
+# The version of the inline table above, without a leading `=`. `--set`
+# rewrites that span, so an exact requirement stays exact.
+_INLINE_VERSION_RE = re.compile(r'\bversion\s*=\s*"=?([^"]+)"')
 
 
 def load_cargo_toml_versions(repo_root: Path, relative: str) -> list[Source]:
@@ -212,6 +226,30 @@ def load_crate_versions(repo_root: Path) -> list[Source]:
     if not sources:
         raise SystemExit("no crates/*/Cargo.toml found — run from the repo root")
     return sources
+
+
+def inexact_path_dependencies(repo_root: Path) -> list[str]:
+    """The path dependencies under `crates/` whose requirement is not `=X.Y.Z`.
+
+    Dropping the `=` leaves the version itself unchanged, so the comparison
+    against the canonical version cannot see it. The manifests are read as
+    TOML, which covers every form a dependency can be written in.
+    """
+    problems: list[str] = []
+    for cargo_toml in sorted((repo_root / "crates").glob("*/Cargo.toml")):
+        data = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+        relative = cargo_toml.relative_to(repo_root).as_posix()
+        for table in [data, *data.get("target", {}).values()]:
+            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for name, spec in table.get(kind, {}).items():
+                    if not isinstance(spec, dict) or "path" not in spec or "version" not in spec:
+                        continue
+                    if not spec["version"].startswith("="):
+                        problems.append(
+                            f'{relative}: {name} requires "{spec["version"]}"; '
+                            f'write it as "={spec["version"]}"'
+                        )
+    return problems
 
 
 # A workspace crate in Cargo.lock. Registry packages carry a `source` line
@@ -631,6 +669,48 @@ def load_readme_pins(repo_root: Path) -> list[Source]:
     ]
 
 
+_ACTION_DEFAULT_RE = re.compile(r"^  version:\n(?:(?: {4}.*)?\n)*?    default: 'v([0-9]+)'", re.MULTILINE)
+_ACTION_EXAMPLE_FILES = ("README.md", "docs/github-action.md")
+_ACTION_EXAMPLE_RES = {
+    "action tag in usage example": re.compile(r"koedame/chordsketch/packages/github-action@v([0-9]+\.[0-9]+\.[0-9]+)"),
+    "CLI version in usage example": re.compile(r"^ +version: v([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE),
+}
+
+
+def _major(version: str, released: str) -> str:
+    return version.split(".")[0]
+
+
+def load_action_default(repo_root: Path) -> list[Source]:
+    relative = "packages/github-action/action.yml"
+    path = repo_root / relative
+    if not path.is_file():
+        return []
+    match = _ACTION_DEFAULT_RE.search(path.read_text(encoding="utf-8"))
+    if match is None:
+        raise SystemExit(
+            f"{relative}: the `version` input's default is not `'v<major>'`. A default "
+            f"that is not tied to a major installs the next major's CLI for workflows "
+            f"that pin the action by tag."
+        )
+    return [_found(relative, f"version input default {_MAJOR_FIELD_SUFFIX}", match, _major)]
+
+
+def load_action_examples(repo_root: Path) -> list[Source]:
+    sources: list[Source] = []
+    for relative in _ACTION_EXAMPLE_FILES:
+        path = repo_root / relative
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for label, pattern in _ACTION_EXAMPLE_RES.items():
+            sources.extend(
+                _found(relative, f"{label} {number}", match)
+                for number, match in enumerate(pattern.finditer(text), start=1)
+            )
+    return sources
+
+
 # The in-tree directory each consumer's lockfile installs a pinned sister
 # package from. `@chordsketch/wasm-export` is only an optional peer
 # of its consumers, so no lockfile installs it.
@@ -843,6 +923,8 @@ def load_all_sources(repo_root: Path) -> list[Source]:
     sources.extend(load_napi_optional_deps(repo_root))
     sources.extend(load_consumer_pin_constraints(repo_root))
     sources.extend(load_readme_pins(repo_root))
+    sources.extend(load_action_default(repo_root))
+    sources.extend(load_action_examples(repo_root))
     sources.extend(load_readme_smoke_pins(repo_root))
     # Pinned version strings inside packaging/<channel>/ files. See #1864:
     # these silently went stale across v0.2.0 → v0.2.2 and were only
@@ -929,9 +1011,12 @@ def _source_key(source: Source) -> tuple[str, str]:
 # Every caret-pin field label ends in this suffix so `_expected_for` can
 # switch to `major.minor` comparison without hardcoding the labels.
 _CARET_FIELD_SUFFIX = "(^major.minor)"
+_MAJOR_FIELD_SUFFIX = "(major)"
 
 
 def _expected_for(source: Source, canonical: str) -> str:
+    if source.field.endswith(_MAJOR_FIELD_SUFFIX):
+        return canonical.split(".")[0]
     if source.field.endswith(_CARET_FIELD_SUFFIX):
         parts = canonical.split(".")
         if len(parts) < 2:
@@ -1059,6 +1144,7 @@ def run(
 
     drifts, stale_entries = check(sources, allowlist, canonical)
     link_problems = lockfile_link_problems(repo_root)
+    inexact = inexact_path_dependencies(repo_root)
 
     # Report.
     print(f"canonical version (from crates/*/Cargo.toml): {canonical}")
@@ -1087,7 +1173,13 @@ def run(
         for problem in link_problems:
             print(f"  - {problem}")
 
-    if drifts or stale_entries or link_problems:
+    if inexact:
+        print()
+        print(f"ERROR: {len(inexact)} path dependency requirement(s) are not exact:")
+        for problem in inexact:
+            print(f"  - {problem}")
+
+    if drifts or stale_entries or link_problems or inexact:
         return 1
 
     print()
