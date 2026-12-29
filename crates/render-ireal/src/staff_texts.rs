@@ -81,6 +81,7 @@ pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
             let body = match st {
                 StaffText::Text { text, .. } => text.clone(),
                 StaffText::RepeatCount(n) => format!("{n}x", n = n.get()),
+                _ => continue,
             };
             // `<` / `>` cannot survive into the body via the URL
             // round trip (the serializer strips them), but
@@ -140,16 +141,18 @@ mod tests {
     use chordsketch_ireal::{Bar, IrealSong, Section, SectionLabel};
 
     fn bar_with_staff_texts(entries: Vec<StaffText>) -> Bar {
-        Bar {
-            staff_texts: entries,
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.staff_texts = entries;
+            built
         }
     }
 
     fn section(label: char, bars: Vec<Bar>) -> Section {
-        Section {
-            label: SectionLabel::Letter(label),
-            bars,
+        {
+            let mut built = Section::new(SectionLabel::Letter(label));
+            built.bars = bars;
+            built
         }
     }
 

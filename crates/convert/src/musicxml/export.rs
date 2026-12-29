@@ -19,9 +19,11 @@
 //! as whole notes. Applications that require real note durations must add them
 //! after import.
 
-use chordsketch_chordpro::ast::{Directive, DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::ast::{Directive, DirectiveKind, Line, LyricsLine, LyricsSegment, Song};
+use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord::find_bass_slash;
 use chordsketch_chordpro::internal::song_walk::parse_transpose_value;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{Accidental, Note, Position, parse_chord, parse_key};
 
@@ -37,8 +39,14 @@ use crate::to_ireal::{capitalise_bass_note, directive_metadata, is_no_chord};
 /// The output is a well-formed XML document that can be opened by any
 /// MusicXML-compatible application (e.g., MuseScore, Finale, Sibelius).
 /// [`ConversionOutput::warnings`] lists what the document does not carry.
+///
+/// Selectors are applied with the default configuration and the song's own
+/// overrides. To convert for another instrument or user, filter the song with
+/// [`SelectorContext::filter_song`](chordsketch_chordpro::selector::SelectorContext::filter_song)
+/// first.
 #[must_use]
 pub fn to_musicxml(song: &Song) -> ConversionOutput<String> {
+    let song = &*apply_selectors(song, &Config::defaults());
     let mut warnings = Vec::new();
     let measures = build_measures(song, &mut warnings);
     warn_metadata_without_a_place(song, &mut warnings);
@@ -265,6 +273,7 @@ fn build_measures(song: &Song, warnings: &mut Vec<Warning>) -> Vec<Measure> {
             },
             Line::Comment(_, _) => had_comment = true,
             Line::Empty | Line::SourceComment(_) => {}
+            _ => {}
         }
     }
 
@@ -455,14 +464,14 @@ fn build_notes(lyrics: &LyricsLine, warnings: &mut Vec<Warning>) -> Vec<ExportNo
             chord_to_musicxml(chord.display_name(), segment.position, warnings)
         });
 
-        let mut text = segment.text.trim().to_string();
+        let mut text = segment.text().trim().to_string();
         let mut syllabic = "single";
         if !text.is_empty() {
             let next = segments[i + 1..]
                 .iter()
-                .map(|s| s.text.as_str())
+                .map(LyricsSegment::text)
                 .find(|t| !t.is_empty());
-            let mut joins_next = !segment.text.ends_with(char::is_whitespace)
+            let mut joins_next = !segment.text().ends_with(char::is_whitespace)
                 && next.is_some_and(|t| !t.starts_with(char::is_whitespace));
             if next.is_none()
                 && let Some(stem) = text.strip_suffix('-')
@@ -1020,7 +1029,7 @@ fn xml_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chordsketch_chordpro::ast::{Chord, LyricsLine, LyricsSegment};
+    use chordsketch_chordpro::ast::{Chord, LyricsLine};
 
     fn simple_song() -> Song {
         let mut song = Song::new();

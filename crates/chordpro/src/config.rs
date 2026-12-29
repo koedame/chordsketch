@@ -38,8 +38,10 @@ use std::path::{Path, PathBuf};
 
 /// An error encountered when loading or resolving a configuration file.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// An I/O error occurred while reading a config file.
+    #[non_exhaustive]
     Io {
         /// The path that failed to read.
         path: String,
@@ -47,9 +49,17 @@ pub enum ConfigError {
         source: std::io::Error,
     },
     /// A parse error occurred in the config file content.
+    #[non_exhaustive]
     Parse {
         /// The path of the file that failed to parse.
         path: String,
+        /// The underlying parse error.
+        source: rrjson::ParseError,
+    },
+    /// A configuration passed as a string is neither the name of a built-in
+    /// preset nor valid RRJSON.
+    #[non_exhaustive]
+    Inline {
         /// The underlying parse error.
         source: rrjson::ParseError,
     },
@@ -60,6 +70,9 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Io { path, source } => write!(f, "{path}: {source}"),
             Self::Parse { path, source } => write!(f, "{path}: {source}"),
+            Self::Inline { source } => {
+                write!(f, "not a known preset and not valid RRJSON: {source}")
+            }
         }
     }
 }
@@ -68,13 +81,14 @@ impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Parse { source, .. } => Some(source),
+            Self::Parse { source, .. } | Self::Inline { source } => Some(source),
         }
     }
 }
 
 /// An error from applying a `--define key=value` override.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DefineError {
     /// The input does not contain an `=` separator.
     MissingEquals,
@@ -134,6 +148,7 @@ pub(crate) fn deep_merge(base: Value, overlay: Value) -> Value {
 /// Result of resolving a configuration name (preset or file path),
 /// including any non-fatal warnings from RRJSON parsing.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigResolveResult {
     /// The resolved configuration.
     pub config: Config,
@@ -143,6 +158,7 @@ pub struct ConfigResolveResult {
 
 /// Result of loading configuration, including any non-fatal warnings.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigLoadResult {
     /// The loaded configuration.
     pub config: Config,
@@ -158,6 +174,7 @@ pub struct ConfigLoadResult {
 /// embedded in the notation they receive, so enable them only for song
 /// files you trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Delegate {
     /// `abc2svg`, for `{start_of_abc}` sections.
     Abc2svg,
@@ -169,7 +186,7 @@ pub enum Delegate {
 
 impl Delegate {
     /// Every delegate, in a fixed order.
-    pub const ALL: [Self; 3] = [Self::Abc2svg, Self::Lilypond, Self::Musescore];
+    pub const ALL: &[Self] = &[Self::Abc2svg, Self::Lilypond, Self::Musescore];
 
     /// The dot-separated configuration key that enables this delegate.
     #[must_use]
@@ -266,7 +283,7 @@ impl Config {
     /// start an external tool.
     #[must_use]
     pub fn without_delegates(self) -> Self {
-        Delegate::ALL.into_iter().fold(self, |config, delegate| {
+        Delegate::ALL.iter().fold(self, |config, delegate| {
             config
                 .with_define(&format!("{}=false", delegate.config_key()))
                 .expect("hardcoded define is valid")
@@ -290,17 +307,16 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// A caller-facing message when `spec` is neither a preset name nor valid
+    /// [`ConfigError::Inline`] when `spec` is neither a preset name nor valid
     /// RRJSON.
     #[must_use = "an invalid configuration must be reported to the caller"]
-    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, String> {
+    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, ConfigError> {
         let Some(name) = spec else {
             return Ok(Self::defaults());
         };
         match Self::preset(name) {
             Some(preset) => Ok(preset),
-            None => Self::parse(name)
-                .map_err(|e| format!("not a known preset and not valid RRJSON: {e}")),
+            None => Self::parse(name).map_err(|source| ConfigError::Inline { source }),
         }
     }
 
@@ -563,7 +579,10 @@ impl Config {
         // user config) enabled. Project-level and song-specific configs must
         // not enable delegate execution — only command-line defines, the
         // user or system config, or a library caller may.
-        let trusted_enabled = Delegate::ALL.map(|d| config.delegate_enabled(d));
+        let trusted_enabled: Vec<bool> = Delegate::ALL
+            .iter()
+            .map(|&d| config.delegate_enabled(d))
+            .collect();
 
         // Project config (untrusted — reduced size limit)
         if let Some(dir) = project_dir {
@@ -602,7 +621,7 @@ impl Config {
         }
 
         // An untrusted config may turn a delegate off but never on.
-        for (delegate, trusted) in Delegate::ALL.into_iter().zip(trusted_enabled) {
+        for (delegate, trusted) in Delegate::ALL.iter().copied().zip(trusted_enabled) {
             if config.delegate_enabled(delegate) && !trusted {
                 let key = delegate.config_key();
                 config = config
@@ -1353,7 +1372,7 @@ mod tests {
         .unwrap();
 
         let result = Config::load(Some(dir.path().to_str().unwrap()), None);
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             // Reset to the trusted value (false), not merely left alone.
             assert_eq!(result.config.get_path(key), &Value::Bool(false), "{key}");
@@ -1377,7 +1396,7 @@ mod tests {
         .unwrap();
 
         let result = Config::load(None, Some(song_config.to_str().unwrap()));
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !result.config.delegate_enabled(delegate),
                 "{}",
@@ -1438,7 +1457,7 @@ mod tests {
     #[test]
     fn test_every_delegate_is_disabled_in_the_defaults() {
         let config = Config::defaults();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             assert_eq!(config.get_path(key), &Value::Bool(false), "{key}");
             assert!(!config.delegate_enabled(delegate), "{key}");
@@ -1471,7 +1490,7 @@ mod tests {
         assert!(Delegate::ALL.iter().all(|&d| config.delegate_enabled(d)));
 
         let config = config.without_delegates();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",
@@ -1948,9 +1967,12 @@ mod tests {
     #[test]
     fn preset_or_inline_reports_a_spec_that_is_neither_a_preset_nor_rrjson() {
         let err = Config::preset_or_inline(Some("{ not rrjson")).expect_err("must not resolve");
+        assert!(matches!(err, ConfigError::Inline { .. }), "{err:?}");
         assert!(
-            err.starts_with("not a known preset and not valid RRJSON: "),
+            err.to_string()
+                .starts_with("not a known preset and not valid RRJSON: "),
             "{err}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

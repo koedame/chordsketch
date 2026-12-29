@@ -21,8 +21,8 @@ fn lyrics_text(input: &str) -> Vec<String> {
                 l.segments
                     .iter()
                     .map(|s| match &s.chord {
-                        Some(c) => format!("[{}]{}", c.name, s.text),
-                        None => s.text.clone(),
+                        Some(c) => format!("[{}]{}", c.name(), s.text()),
+                        None => s.text().to_string(),
                     })
                     .collect(),
             ),
@@ -49,7 +49,7 @@ fn transposed(chord: &str) -> String {
     let Line::Lyrics(line) = &out.lines[0] else {
         panic!("expected a lyrics line");
     };
-    line.segments[0].chord.as_ref().unwrap().name.clone()
+    line.segments[0].chord.as_ref().unwrap().name().to_string()
 }
 
 #[test]

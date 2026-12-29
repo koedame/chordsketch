@@ -712,7 +712,10 @@ pub fn convert_chordpro_to_irealb(
 
 /// Map a core conversion result onto the FFI surface.
 fn conversion_result(
-    result: Result<chordsketch_convert::strings::ConvertedText, String>,
+    result: Result<
+        chordsketch_convert::strings::ConvertedText,
+        chordsketch_convert::ConversionError,
+    >,
 ) -> Result<ConversionWithWarnings, ChordSketchError> {
     let converted = result.map_err(BindingError::conversion_failed)?;
     Ok(ConversionWithWarnings {
@@ -1587,5 +1590,33 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0, "the shared table has no rows for this binding");
+    }
+
+    const WITH_SELECTORS: &str = "{title: T}\n{title-piano: For piano}\n\
+        {comment-piano: P}\n{ci-piano: I}\n{comment_box-piano: B}\n\
+        {start_of_chorus-piano}\n[C]keys\n{end_of_chorus}\n\
+        {comment-guitar: G}\nalways";
+    const AS_GUITAR: &str = "{title: T}\n#\n#\n#\n#\n#\n#\n#\n{comment: G}\nalways";
+    const AS_PIANO: &str = "{title: T}\n{title: For piano}\n\
+        {comment: P}\n{ci: I}\n{comment_box: B}\n\
+        {start_of_chorus}\n[C]keys\n{end_of_chorus}\n\
+        #\nalways";
+    const PIANO: &str = r#"{"instrument": {"type": "piano"}}"#;
+
+    #[test]
+    fn a_song_with_selectors_renders_what_applies() {
+        for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let config = config.map(str::to_string);
+            for render in [parse_and_render_text, parse_and_render_html] {
+                assert_eq!(
+                    render(WITH_SELECTORS.to_string(), config.clone(), None).unwrap(),
+                    render(expected.to_string(), config.clone(), None).unwrap()
+                );
+            }
+            assert!(
+                parse_and_render_pdf(WITH_SELECTORS.to_string(), config.clone(), None).unwrap()
+                    == parse_and_render_pdf(expected.to_string(), config, None).unwrap()
+            );
+        }
     }
 }

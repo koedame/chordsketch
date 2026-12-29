@@ -70,6 +70,7 @@ impl PngOptions {
 
 /// Errors produced by [`render_png`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PngError {
     /// The supplied DPI is `0` or exceeds [`MAX_DPI`]. The contained
     /// value is the offending input.

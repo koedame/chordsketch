@@ -28,6 +28,8 @@ pub enum ConversionError {
     /// representable in the target format (e.g. an out-of-range
     /// time signature on the iReal side).
     UnrepresentableTarget(String),
+    /// The input is not a readable `irealb://` or `irealbook://` payload.
+    IrealParse(chordsketch_ireal::ParseError),
 }
 
 impl std::fmt::Display for ConversionError {
@@ -37,8 +39,22 @@ impl std::fmt::Display for ConversionError {
             Self::UnrepresentableTarget(msg) => {
                 write!(f, "unrepresentable target: {msg}")
             }
+            Self::IrealParse(error) => error.fmt(f),
         }
     }
 }
 
-impl std::error::Error for ConversionError {}
+impl std::error::Error for ConversionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidSource(_) | Self::UnrepresentableTarget(_) => None,
+            Self::IrealParse(error) => Some(error),
+        }
+    }
+}
+
+impl From<chordsketch_ireal::ParseError> for ConversionError {
+    fn from(error: chordsketch_ireal::ParseError) -> Self {
+        Self::IrealParse(error)
+    }
+}

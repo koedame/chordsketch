@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: Rust types that can grow are `#[non_exhaustive]`.** The public
+  enums and structs of the Rust crates that can gain variants or fields are
+  now `#[non_exhaustive]`, so that adding one after 1.0.0 is not a breaking
+  change: a `match` needs a `_` arm, a struct pattern needs `..`, and structs
+  are built with constructors and then assigned to instead of being written
+  as struct literals. Sets that are complete by definition, such as `Note`,
+  `Accidental` and the key modes, can still be matched exhaustively. `KeyboardVoicing::new`,
+  `DirectiveValueKind::name` / `values` and `SpanKind::name` are new.
+- **Breaking: fields that could contradict each other or hold invalid values
+  are private.** `chordsketch_chordpro::ast::Chord` (`name`, `detail`) and
+  `LyricsSegment` (`text`, `spans`) are read through methods;
+  `LyricsSegment::with_spans` takes the chord and the spans and derives the
+  text. `chordsketch_ireal::ChordRoot` and `TimeSignature` are read through
+  methods, and `ChordRoot::natural` returns `Option`.
+  `chordsketch_chordpro::config::Delegate::ALL` is a slice. The bindings and
+  the CLI behave as before. The
+  [v0.12 migration guide](docs/migration/v0.12.md#types-that-can-grow-are-non_exhaustive)
+  lists what to change.
 - **Breaking: `#` comments are no longer printed.** A line starting with `#`
   is a note in the source. It parses to the new `ast::Line::SourceComment`
   (`{"kind":"sourceComment","text":…}` in the JSON AST) instead of
@@ -69,6 +87,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `instrument.description`, `tuning` and `diagrams.strings`. Setting one still
   does nothing, so output does not change. A song that overrides an `html.`,
   `chords.`, `metadata.` or `tuning` key with `{+config.…}` now gets a warning.
+- **Breaking: selectors are applied by every renderer and by the React
+  preview.** Only the CLI applied them, and only when an instrument or user
+  was configured. Text, HTML and PDF output from the CLI and from every
+  package, the AST that `@chordsketch/wasm` and `useChordproAst` return, and
+  the iReal Pro and MusicXML conversions now follow ChordPro: the instrument
+  is `guitar` unless configured, so `{comment-piano: …}` or a
+  `{start_of_chorus-piano}` section no longer appears by default; `!`
+  reverses a selector; a selector may name a metadata item of the song; and
+  `{+config.instrument.type: …}` in a song selects its directives. A section
+  name with a hyphen, such as `{start_of_pre-chorus}`, reads as a selector and
+  is now left out; write it with an underscore. See
+  [the v0.12 migration guide](docs/migration/v0.12.md#selectors).
+  The capo control reads and rewrites `{capo-guitar}` as well, and chords are
+  not edited in place when a selector can bring a capo into effect.
+- **Breaking: `SelectorContext` takes the song's metadata.**
+  `SelectorContext::matches` and `matches_directive` have a `&Metadata`
+  argument, `from_config` gives `guitar` when no instrument is set, and
+  `filter_song` returns a song with the same number of lines, in which ignored
+  lines are empty source comments, kept directives have no selector, and the
+  metadata is that of the kept directives only.
+  `selector::apply_selectors` filters a song the way the renderers do.
+- **Breaking: functions that returned a `String` error return a type.**
+  `Config::preset_or_inline` returns `ConfigError` (new `Inline` variant),
+  `PlainTextImporter::with_thresholds` returns the new `ThresholdError`, and
+  `chordsketch_convert::strings::chordpro_text_to_irealb` and
+  `irealb_to_chordpro_text` return `ConversionError` (new `IrealParse`
+  variant). The messages are unchanged, also in the bindings. See
+  [the migration guide](docs/migration/v0.12.md#errors-are-types).
 - **Breaking: `diagrams.instrument` is now `instrument.type`.** One key sets
   the instrument, for chord diagrams as well as for selectors. The old name is
   no longer read. See
@@ -100,7 +146,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CLI. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
-
+- **Breaking: the CLI rejects what it used to ignore.** Each of these exited 0,
+  or did something other than what was asked, and is now an error; see
+  [the migration guide](docs/migration/v0.12.md#command-line) for what to
+  change.
+  - With iReal Pro input: `--format`, `--transpose`, `--config`, `--define`,
+    `--no-default-configs`, `--instrument` and `--warnings-json` (exit 2), and
+    iReal Pro and ChordPro inputs in one run (exit 2). `fmt` and `convert`
+    reject iReal Pro input (exit 65).
+  - `fmt` and `convert --to musicxml` reject a file with a parse error (exit
+    65), and `convert --to musicxml` rejects a file with more than one song.
+  - `--from` cannot be combined with `convert --to`.
+  - `-o` with an extension that names another kind of output, such as
+    `-o song.pdf` without `--format pdf`, is an error (exit 2). `-o -` is
+    stdout; it used to write a file named `-`.
+  - `--instrument` accepts `guitar`, `ukulele`, `uke`, `charango`, `piano`,
+    `keyboard` and `keys`.
+  - `settings.transpose` must be a whole number (exit 2 from `--define`, 78
+    from a config file).
+  - A subcommand given after options (`-o out.cho convert song.txt`) and
+    `--completions` combined with other arguments are errors (exit 2).
+- **Breaking: several iReal Pro charts are one SVG document.** A collection,
+  or several inputs, used to be written as several `<svg>` roots one after
+  another, which is not XML. The charts are now nested inside one outer
+  `<svg>`, stacked top to bottom. A single chart is unchanged.
+- **Breaking: the MCP tools reject arguments they do not have.** A misspelt
+  argument such as `tranpose` was dropped and the call succeeded without it.
+- **Breaking: `chordsketch-lsp` exits 2 on an unknown argument** (previously
+  1), as the CLI does.
 - **The parse-to-AST result carries sounding keys and chorus recalls on the
   lines they belong to** (breaking for `@chordsketch/wasm` and
   `@chordsketch/react`). A `{key}` directive line has `soundingKey` when its key
@@ -371,6 +444,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every minor key: a MusicXML file written by an earlier version is read as a
   different key by this version. Export such songs again from the ChordPro
   source; see [the migration note](docs/migration/v0.12.md#musicxml-files-written-before-the-minor-key-fix).
+
+- **CLI: iReal Pro input from a pipe is recognised.** `/dev/stdin` and other
+  inputs that can be read only once were treated as ChordPro.
+- **CLI: `| head` no longer ends in `error: Broken pipe`.** A reader that
+  closes stdout early is not a failure.
+- **CLI: converting several files keeps them apart.** When a file did not end
+  in a newline, `convert` put `{new_song}` on the same line as its last text.
 
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the

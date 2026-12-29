@@ -17,6 +17,7 @@ use chordsketch_chordpro::internal::song_walk::{
 };
 use chordsketch_chordpro::internal::typography::{self, tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     RenderResult,
@@ -99,6 +100,7 @@ fn render_song_impl(
     config: &Config,
     warnings: &mut Vec<Warning>,
 ) -> String {
+    let song = &*apply_selectors(song, config);
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     // The effective config is used for diagram instrument selection and
     // strict-mode validation (validate_strict_key), consistent with the
@@ -286,6 +288,7 @@ fn render_song_impl(
                 chorus.record(line);
                 output.push(String::new());
             }
+            _ => {}
         }
     }
 
@@ -542,7 +545,7 @@ fn render_lyrics(lyrics_line: &LyricsLine, at: Transposition, output: &mut Vec<S
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = expand_tabs(&replace_terminal_control_chars(&segment.text), lyric_width);
+        let text = expand_tabs(&replace_terminal_control_chars(segment.text()), lyric_width);
         let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
@@ -741,6 +744,7 @@ fn render_comment(style: CommentStyle, text: &str, output: &mut Vec<String>) {
         CommentStyle::Italic => output.push(format!("(*{text}*)")),
         CommentStyle::Boxed => output.push(format!("[{text}]")),
         CommentStyle::Highlight => output.push(format!("<<{text}>>")),
+        _ => output.push(format!("({text})")),
     }
 }
 

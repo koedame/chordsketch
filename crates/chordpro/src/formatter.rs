@@ -22,6 +22,7 @@ use crate::parser::Parser;
 
 /// Options that control which normalizations [`format()`] applies.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FormatOptions {
     /// Expand directive name aliases to their canonical long form.
     ///

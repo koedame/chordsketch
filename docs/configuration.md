@@ -108,6 +108,10 @@ names none. Equivalent to `--define instrument.type=<INSTRUMENT>`.
 chordsketch --instrument ukulele -f html song.cho -o song.html
 ```
 
+The option accepts `guitar`, `ukulele`, `uke`, `charango`, `piano`,
+`keyboard` and `keys`. For a selector with another name, use
+`--define instrument.type=<NAME>`.
+
 ## Configuration Sections
 
 These are all the keys ChordSketch reads. A key that is not listed here
@@ -147,7 +151,7 @@ Chord diagrams, drawn for songs that use `{diagrams}`.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `instrument.type` | string | unset | The active instrument. `{diagrams}` draws it unless the directive names one: `guitar`, `ukulele` (`uke`), `charango` or `piano` (`keyboard`, `keys`). Unset or any other value draws guitar. The CLI also matches it against [selectors](#selector-filtering) |
+| `instrument.type` | string | unset | The active instrument. `{diagrams}` draws it unless the directive names one: `guitar`, `ukulele` (`uke`), `charango` or `piano` (`keyboard`, `keys`). Unset or any other value draws guitar. [Selectors](#selector-filtering) are matched against it, and take an unset or blank value as `guitar` |
 
 The `guitar`, `ukulele` and `charango` presets set `instrument.type` and
 `diagrams.frets`.
@@ -156,7 +160,7 @@ The `guitar`, `ukulele` and `charango` presets set `instrument.type` and
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `user.name` | string | unset | The active user, matched by the CLI against [selectors](#selector-filtering) such as `{comment-john: ...}` |
+| `user.name` | string | unset | The active user, matched against [selectors](#selector-filtering) such as `{comment-john: ...}`. It is not taken from the operating system account |
 
 ### `delegates`
 
@@ -190,24 +194,48 @@ directive syntax:
 ```
 
 Allowed key prefixes: `settings.`, `pdf.`, `instrument.`, `diagrams.`.
-`instrument.type` set this way changes what `{diagrams}` draws, not which
-selectors apply.
+These apply to the whole song, wherever in it they are written.
+`instrument.type` set this way changes what `{diagrams}` draws and which
+[selectors](#selector-filtering) apply.
 
 Keys outside the allowlist are silently ignored (a warning is emitted). A
 maximum of 1000 overrides per song is enforced.
 
 ## Selector Filtering
 
-Directives can target specific instruments or users with a selector suffix:
+A selector suffix limits a directive to an instrument, a user, or songs that
+carry a metadata item:
 
 ```
 {textfont-piano: Courier}
-{textfont-guitar: Helvetica}
-{textsize-ukulele: 10}
+{comment-guitar: Capo on 2}
+{comment-john: John takes the solo}
+{start_of_chorus-ukulele}
+{comment-live: Extended ending}
 ```
 
-The selector is the portion after the last hyphen in the directive name. When
-`instrument.type` (set by `--instrument` or a preset) or `user.name` is set, the
-CLI keeps a directive with a selector only when the selector equals one of
-them; directives with no selector always apply. With neither set, nothing is
-filtered out, and comment directives with a selector are not drawn.
+The selector is the portion after the last hyphen in the directive name, and
+case does not matter. A directive with a selector applies when the selector is
+
+- the active instrument (`instrument.type`, `guitar` when unset),
+- the active user (`user.name`), or
+- the name of a metadata item of the song with a true value, set above the
+  directive. Empty, `0`, `false`, `null`, `no`, `none` and `off` are not true.
+
+A `!` after the selector reverses it: `{comment-piano!: ...}` applies unless
+the instrument or user is `piano`.
+
+A directive that does not apply is ignored. A section whose start directive
+does not apply is ignored together with everything in it, up to its end.
+Directives without a selector always apply.
+
+The text, HTML and PDF output of the command line and of every library do this
+in the same way, and so does the syntax tree that the WebAssembly parse
+functions return. Converting to iReal Pro or MusicXML uses the default
+configuration with the song's own `{+config.instrument.type}`.
+`chordsketch fmt`, the language server and conversions that produce ChordPro
+keep every directive.
+
+Because a hyphen starts a selector, `{start_of_pre-chorus}` is a section
+named `pre` for `chorus`, and is ignored unless `chorus` is selected. Write
+such a section name with an underscore: `{start_of_pre_chorus}`.

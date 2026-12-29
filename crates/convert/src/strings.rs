@@ -6,6 +6,7 @@
 //! format by hand. This module is that pipeline, so the three present one
 //! behaviour: the same steps, the same warnings and the same failure reasons.
 
+use crate::ConversionError;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 
@@ -13,6 +14,7 @@ use crate::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// A converted string and the warnings raised on the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConvertedText {
     /// The converted output.
     pub output: String,
@@ -30,9 +32,9 @@ pub struct ConvertedText {
 ///
 /// # Errors
 ///
-/// The converter's message when the song cannot be represented in iReal.
+/// [`ConversionError`] when the song cannot be represented in iReal.
 #[must_use = "a failed conversion must be reported to the caller"]
-pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, String> {
+pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, ConversionError> {
     // `split_at_new_song` unconditionally pushes the trailing segment, so
     // `parse_multi_lenient` always returns at least one result.
     let results = chordsketch_chordpro::parse_multi_lenient(input).results;
@@ -42,7 +44,7 @@ pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, String> {
         .next()
         .map(|r| r.song)
         .expect("parse_multi_lenient always returns at least one result");
-    let mut converted = chordpro_to_ireal(&song).map_err(|e| e.to_string())?;
+    let mut converted = chordpro_to_ireal(&song)?;
     if song_count > 1 {
         converted.warnings.push(Warning::new(
             WarningKind::LossyDrop,
@@ -63,12 +65,12 @@ pub fn chordpro_text_to_irealb(input: &str) -> Result<ConvertedText, String> {
 ///
 /// # Errors
 ///
-/// The parser's or converter's message when `input` is not a valid
-/// `irealb://` payload.
+/// [`ConversionError::IrealParse`] when `input` is not a valid `irealb://`
+/// payload, and any error of [`ireal_to_chordpro`].
 #[must_use = "a failed conversion must be reported to the caller"]
-pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, String> {
-    let ireal = chordsketch_ireal::parse(input).map_err(|e| e.to_string())?;
-    let converted = ireal_to_chordpro(&ireal).map_err(|e| e.to_string())?;
+pub fn irealb_to_chordpro_text(input: &str) -> Result<ConvertedText, ConversionError> {
+    let ireal = chordsketch_ireal::parse(input)?;
+    let converted = ireal_to_chordpro(&ireal)?;
     let rendered = chordsketch_render_text::render_song_with_warnings(
         &converted.output,
         0,
@@ -133,6 +135,10 @@ mod tests {
     #[test]
     fn irealb_to_chordpro_text_reports_a_non_ireal_input() {
         let err = irealb_to_chordpro_text("not an irealb url").unwrap_err();
-        assert!(!err.is_empty());
+        let ConversionError::IrealParse(parse_error) = &err else {
+            panic!("expected a parse error, got {err:?}");
+        };
+        assert_eq!(err.to_string(), parse_error.to_string());
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

@@ -449,10 +449,10 @@ impl ToJson for ChordRoot {
     fn to_json(&self, out: &mut String) {
         out.push('{');
         out.push_str("\"note\":");
-        let s = self.note.to_string();
+        let s = self.note().to_string();
         write_str(out, &s);
         out.push_str(",\"accidental\":");
-        self.accidental.to_json(out);
+        self.accidental().to_json(out);
         out.push('}');
     }
 }
@@ -517,9 +517,9 @@ impl ToJson for TimeSignature {
     fn to_json(&self, out: &mut String) {
         out.push('{');
         out.push_str("\"numerator\":");
-        write_u8(out, self.numerator);
+        write_u8(out, self.numerator());
         out.push_str(",\"denominator\":");
-        write_u8(out, self.denominator);
+        write_u8(out, self.denominator());
         out.push('}');
     }
 }
@@ -674,6 +674,7 @@ fn truncate_for_message(s: &str) -> String {
 /// parser noticed the problem (or `0` for "field missing" errors that
 /// originate after parsing). `message` is a short, English description.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonError {
     /// Byte index in the source where the error was detected.
     pub position: usize,
@@ -1636,7 +1637,8 @@ impl FromJson for ChordRoot {
     fn from_json_value(value: &JsonValue) -> Result<Self, JsonError> {
         let note = extract_root_note(value.get("note")?)?;
         let accidental = Accidental::from_json_value(value.get("accidental")?)?;
-        Ok(Self { note, accidental })
+        Self::new(note, accidental)
+            .ok_or_else(|| JsonError::new(0, format!("invalid root note {note}")))
     }
 }
 
