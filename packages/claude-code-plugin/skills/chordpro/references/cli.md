@@ -76,9 +76,8 @@ chordsketch convert --to musicxml song.cho -o score.xml
 `--from` is `auto` (default), `plaintext`, `abc`, or `musicxml`. `plaintext`
 means a chords-over-lyrics sheet — chord lines interleaved with lyric lines,
 the way chord sites publish them. `--to` currently accepts only `musicxml`;
-without it the output is ChordPro. `--from` and `--warnings-json` belong to
-importing and cannot be combined with `--to`. `--to musicxml` writes one song
-from one file.
+without it the output is ChordPro. `--from` belongs to importing and
+cannot be combined with `--to`. `--to musicxml` writes one song from one file.
 
 Use `-` as a file name to read stdin.
 

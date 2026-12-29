@@ -184,6 +184,20 @@ fn a_missing_input_file_exits_66() {
 }
 
 #[test]
+fn a_missing_input_file_exits_66_whatever_the_output_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["out.svg", "out.pdf", "out.txt"] {
+        chordsketch()
+            .arg(missing_path())
+            .arg("-o")
+            .arg(dir.path().join(name))
+            .assert()
+            .code(66);
+        assert!(!dir.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn a_missing_ireal_file_exits_66() {
     chordsketch()
         .args(["--from", "ireal"])

@@ -355,7 +355,9 @@ fn main() -> ExitCode {
         Format::Html => Content::Html,
         Format::Pdf => Content::Pdf,
     };
-    if let Err(message) = output::check_name(output_path.as_deref(), written) {
+    if chordpro.is_some()
+        && let Err(message) = output::check_name(output_path.as_deref(), written)
+    {
         return usage_error(&message);
     }
 
