@@ -77,10 +77,12 @@ import type {
   ChordproLyricsLine,
   ChordproLyricsSegment,
   ChordproMetadata,
+  ChordproDocument,
   ChordproSong,
   ChordproTextSpan,
 } from './chordpro-ast';
 import type {
+  ChordDefine,
   ChordDiagramInstrument,
   ChordDiagramOrientation,
 } from './use-chord-diagram';
@@ -1771,7 +1773,7 @@ interface LyricsDiagramConfig {
   mode: DiagramsMode;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
 }
 
 /**
@@ -1800,7 +1802,7 @@ function ChordCell(props: {
   dragProps: Record<string, unknown> | undefined;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
   /** Chord-audio config (#2686). `null` keeps the diagram cell inert. */
   chordAudio: ChordAudioConfig | null;
 }): JSX.Element {
@@ -3245,7 +3247,7 @@ function collectChordNames(song: ChordproSong): GridChord[] {
 
 /**
  * Pull every `{define: <name> <raw>}` directive into a list of
- * `[name, raw]` tuples the wasm `chordDiagramSvgWithDefines`
+ * `{ name, raw }` voicings the wasm `chordDiagramSvg`
  * boundary can consume. Mirrors the Rust-side
  * `Song::fretted_defines()` accessor — the rest of the value
  * (`base-fret 1 frets …`) is the diagram spec, the first word
@@ -3259,8 +3261,8 @@ function collectChordNames(song: ChordproSong): GridChord[] {
  * to the inline `<ChordDiagram>` to maintain orientation parity with
  * the end-of-song grid (and with the Rust HTML output).
  */
-function collectDefines(song: ChordproSong): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
+function collectDefines(song: ChordproSong): ChordDefine[] {
+  const out: ChordDefine[] = [];
   for (const line of song.lines) {
     if (line.kind !== 'directive') continue;
     if (line.value.kind.tag !== 'define') continue;
@@ -3278,7 +3280,7 @@ function collectDefines(song: ChordproSong): Array<[string, string]> {
       rawName.startsWith('[') && rawName.endsWith(']')
         ? rawName.slice(1, -1)
         : rawName;
-    out.push([name, raw]);
+    out.push({ name, raw });
   }
   return out;
 }
@@ -3625,7 +3627,7 @@ function collectMetadataLines(song: ChordproSong): MetadataLines {
   };
   song.lines.forEach((line, i) => {
     if (line.kind !== 'directive') return;
-    const sourceLine = i + 1;
+    const sourceLine = song.firstLine + i;
     const kind = line.value.kind;
     switch (kind.tag) {
       case 'title':
@@ -4084,7 +4086,7 @@ interface WalkContext {
    * Per-`{define}` chord voicings collected once so inline / hover
    * diagrams honour user-defined shapes (mirrors the end-of-song grid).
    */
-  diagramDefines?: ReadonlyArray<readonly [string, string]>;
+  diagramDefines?: ReadonlyArray<ChordDefine>;
   /**
    * Consumer-supplied default instrument / orientation for diagrams,
    * copied from `options.chordDiagrams` so the per-line chord-block
@@ -4711,19 +4713,37 @@ function renderRecalledChorus(ctx: WalkContext, recall: ChordproChorusRecall): J
 }
 
 /**
- * Top-level renderer: AST → React tree. The output is wrapped in
- * `<div class="song">` to match `chordsketch-render-html`'s
- * top-level container so existing CSS (and any consumer
+ * Top-level renderer: AST → React tree. Each song is rendered in
+ * order in its own `<article class="song">`, with
+ * `<hr class="song-separator">` between songs, to match
+ * `chordsketch-render-html` so existing CSS (and any consumer
  * stylesheet keyed on `.song`) lights up unchanged.
  *
- * @param song    Parsed AST returned by
+ * @param document Parsed document returned by
  *                `@chordsketch/wasm::parseChordpro*`.
  * @param options Optional render hints (caret marker, chord selection
  *                and editing). Pass `{}` or omit for a static sheet.
  */
 export function renderChordproAst(
-  song: ChordproSong,
+  document: ChordproDocument,
   options: RenderChordproAstOptions = {},
+): JSX.Element {
+  return (
+    <>
+      {document.songs.map((song, index) => (
+        <Fragment key={index}>
+          {index > 0 ? <hr className="song-separator" /> : null}
+          {renderSong(song, index, options)}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function renderSong(
+  song: ChordproSong,
+  songIndex: number,
+  options: RenderChordproAstOptions,
 ): JSX.Element {
   // While a chord is selected, suppress the preview caret-marker: the
   // selected-chord badge already marks the position, and the marker's
@@ -4798,15 +4818,15 @@ export function renderChordproAst(
   // the count of header wrappers (0 or 1) when the body walk
   // begins.
   const headEnd = ctx.out.length;
-  song.lines.forEach((line, i) => renderLine(ctx, line, i + 1));
+  song.lines.forEach((line, i) => renderLine(ctx, line, song.firstLine + i));
   // Final close: if the song ends inside an open section, flush
   // it so the user sees their lines instead of dropping them.
-  flushSection(ctx, song.lines.length + 1);
+  flushSection(ctx, song.firstLine + song.lines.length);
 
   // Chord-diagrams section. Mirrors
   // `chordsketch-render-html`'s `<section class="chord-diagrams">`
   // emit, but each diagram is a `<ChordDiagram>` component
-  // (which calls `chord_diagram_svg` from `@chordsketch/wasm`
+  // (which calls `chordDiagramSvg` from `@chordsketch/wasm`
   // internally) so the React surface gets per-cell loading /
   // error / not-found states for free.
   //
@@ -4850,7 +4870,8 @@ export function renderChordproAst(
       // voicings reach the wasm `lookup_diagram` call. Mirrors
       // the Rust HTML renderer's `song.fretted_defines()` path.
       const defines = collectDefines(song);
-      const diagramsLabelId = 'cs-chord-diagrams-label';
+      const diagramsLabelId =
+        songIndex === 0 ? 'cs-chord-diagrams-label' : `cs-chord-diagrams-label-${songIndex + 1}`;
       const section = (
         <section
           key="chord-diagrams"

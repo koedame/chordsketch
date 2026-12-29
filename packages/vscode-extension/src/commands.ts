@@ -223,14 +223,14 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
       const source = doc.getText();
       const options = { transpose: previewTranspose(doc.uri.toString()) };
       if (format === FORMAT_PDF) {
-        const rendered = wasm.renderPdfWithWarningsAndOptions(source, options);
+        const rendered = wasm.renderPdfWithWarnings(source, options);
         await vscode.workspace.fs.writeFile(saveUri, rendered.output);
         warnings = rendered.warnings;
       } else {
         const rendered =
           format === FORMAT_TEXT
-            ? wasm.renderTextWithWarningsAndOptions(source, options)
-            : wasm.renderHtmlWithWarningsAndOptions(source, options);
+            ? wasm.renderTextWithWarnings(source, options)
+            : wasm.renderHtmlWithWarnings(source, options);
         await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered.output, 'utf-8'));
         warnings = rendered.warnings;
       }

@@ -48,7 +48,7 @@ Requires **Java 17+** and **JNA** (pulled transitively).
 ## Quick Start
 
 ```kotlin
-import uniffi.chordsketch.*
+import me.koeda.chordsketch.*
 
 val source = """
 {title: Amazing Grace}
@@ -57,30 +57,48 @@ val source = """
 [G]Amazing [G7]grace, how [C]sweet the [G]sound
 """.trimIndent()
 
-val html = parseAndRenderHtml(source, null, null)
-val text = parseAndRenderText(source, null, null)
-val pdf  = parseAndRenderPdf(source, null, null)  // ByteArray
+val html = renderHtml(source)
+val text = renderText(source)
+val pdf  = renderPdf(source)  // ByteArray
 
 println(version())
 ```
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 ### Rendering
 
-All render functions accept three parameters:
+The render and parse functions take an optional
+`RenderOptions(config = null, transpose = null)` as their last argument:
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `input` | `String` | ChordPro source text |
-| `configJson` | `String?` | Preset name (`"guitar"`, `"ukulele"`) or inline RRJSON; `null` for defaults |
+| Field | Type | Description |
+|-------|------|-------------|
+| `config` | `String?` | Preset name (`"guitar"`, `"ukulele"`) or inline RRJSON; `null` for defaults |
 | `transpose` | `Byte?` | Semitone offset (-128..127); `null` defaults to 0 |
 
 | Function | Returns | Throws | Description |
 |----------|---------|--------|-------------|
-| `parseAndRenderText(input, configJson, transpose)` | `String` | `ChordSketchException` | Plain text output |
-| `parseAndRenderHtml(input, configJson, transpose)` | `String` | `ChordSketchException` | Full HTML document |
-| `parseAndRenderPdf(input, configJson, transpose)` | `ByteArray` | `ChordSketchException` | Raw PDF bytes |
+| `renderText(input, options)` | `String` | `ChordSketchException` | Plain text output |
+| `renderHtml(input, options)` | `String` | `ChordSketchException` | Full HTML document |
+| `renderPdf(input, options)` | `ByteArray` | `ChordSketchException` | Raw PDF bytes |
+| `renderHtmlBody(input, options)` | `String` | `ChordSketchException` | Body-only `<article class="song">…</article>` fragment |
+| `renderHtmlCss(options)` | `String` | `ChordSketchException` | The stylesheet `renderHtml` embeds |
+| `renderTextWithWarnings(input, options)` | `TextRenderWithWarnings` | `ChordSketchException` | Plain text + captured warnings |
+| `renderHtmlWithWarnings(input, options)` | `TextRenderWithWarnings` | `ChordSketchException` | HTML + captured warnings |
+| `renderHtmlBodyWithWarnings(input, options)` | `TextRenderWithWarnings` | `ChordSketchException` | Body-only HTML + captured warnings |
+| `renderPdfWithWarnings(input, options)` | `PdfRenderWithWarnings` | `ChordSketchException` | PDF + captured warnings |
+
+### Parsing and catalogs
+
+| Function | Returns | Throws | Description |
+|----------|---------|--------|-------------|
+| `parseChordpro(input, options)` | `String` (JSON) | `ChordSketchException` | Parse ChordPro into a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `parseChordproWithWarnings(input, options)` | `ParseChordproResult` | `ChordSketchException` | `ast` and `warnings` |
+| `chordTypography(chordJson)` | `String` (JSON) | `ChordSketchException` | Typeset spans for one chord of the `parseIrealb` JSON |
+| `listDirectives()` | `List<DirectiveInfo>` | — | The ChordPro directive catalog |
+| `directiveValueOptions(name)` | `List<String>?` | — | Allowed values of an enum-valued directive |
 
 ### iReal Pro conversion
 
@@ -91,8 +109,8 @@ All render functions accept three parameters:
 | `renderIrealSvg(input)` | `String` (SVG document) | `ChordSketchException` | `irealb://` URL → iReal Pro-style SVG chart |
 | `renderIrealPng(input)` | `ByteArray` (PNG bytes) | `ChordSketchException` | `irealb://` URL → PNG image (300 DPI default, A4-equivalent canvas) |
 | `renderIrealPdf(input)` | `ByteArray` (PDF bytes) | `ChordSketchException` | `irealb://` URL → single-page A4 PDF document |
-| `parseIrealb(input)` | `String` (JSON) | `ChordSketchException` | `irealb://` URL → AST-shaped JSON mirroring `IrealSong` |
-| `serializeIrealb(input)` | `String` (URL) | `ChordSketchException` | AST-shaped JSON → `irealb://` URL (round-trips with `parseIrealb`) |
+| `parseIrealb(input)` | `String` (JSON) | `ChordSketchException` | `irealb://` or `irealbook://` URL → iReal Pro document |
+| `serializeIrealb(input)` | `String` (URL) | `ChordSketchException` | iReal Pro document → `irealb://` or `irealbook://` URL (round-trips with `parseIrealb`) |
 
 `ConversionWithWarnings` exposes `output: String` and
 `warnings: List<ChordSketchWarning>`. Each warning is a
@@ -109,18 +127,15 @@ println(result.warnings.map { "${it.kind}: ${it.message}" }) // [lossy-drop: lyr
 ```
 
 > **API naming:** functions use camelCase as generated by UniFFI from the Rust
-> source. Import from `uniffi.chordsketch`.
+> source. Import from `me.koeda.chordsketch`.
 
 ### Chord diagrams
 
 | Function | Returns | Throws | Description |
 |----------|---------|--------|-------------|
-| `chordDiagramSvg(chord, instrument)` | `String?` (SVG markup) | `ChordSketchException` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `null` when the chord is not in the built-in voicing database; throws `UnknownInstrument` on unknown instrument. |
-| `chordDiagramSvgWithDefines(chord, instrument, defines)` | `String?` | `ChordSketchException` | Like `chordDiagramSvg` but consults song-level `{define}` voicings first. `defines` is `List<ChordDefine>`. |
-| `chordDiagramSvgWithOrientation(chord, instrument, orientation)` | `String?` | `ChordSketchException` | Orientation-aware variant. `orientation` (`String?`) accepts `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention); `null` selects vertical; any other value throws `InvalidArgument`. Horizontal mode is reader-view only (high pitch on top). |
-| `chordDiagramSvgWithDefinesOrientation(chord, instrument, defines, orientation)` | `String?` | `ChordSketchException` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
+| `chordDiagramSvg(chord, instrument, options)` | `String?` (SVG markup) | `ChordSketchException` | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). `options` is an optional `ChordDiagramOptions(defines = listOf(), orientation = null, compact = false)`: `defines` are song-level `{define}` voicings consulted first; `orientation` is `"vertical"` (default) or `"horizontal"` (nut on the left, high pitch on top); `compact` selects the small layout. Returns `null` when no voicing is known; throws `UnknownInstrument` on unknown instrument and `InvalidArgument` on a rejected option. |
 | `chordPitches(chord)` | `List<UByte>?` | — | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass dropped one octave below the root); `null` when the chord is not parseable as a chord. |
-| `diagramPitches(chord, instrument, defines)` | `List<UByte>?` | `ChordSketchException` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chordPitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `defines` is the same `List<ChordDefine>` `chordDiagramSvgWithDefines` accepts (ignored for keyboard). Unlike the SVG functions, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` throws `UnknownInstrument`. Returns `null` when no diagram is available for the chord. |
+| `diagramPitches(chord, instrument, options)` | `List<UByte>?` | `ChordSketchException` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the instrument-agnostic block voicing `chordPitches` returns from the chord name. Fretted instruments return one pitch per non-muted string in string (strum) order; keyboard instruments return the highlighted keys. `options` is an optional `DiagramPitchesOptions(defines = listOf())` with the same `ChordDefine` list `chordDiagramSvg` accepts (ignored for keyboard). Unlike the SVG functions, an instrument outside `"guitar"` / `"ukulele"` / `"uke"` / `"charango"` / `"piano"` / `"keyboard"` / `"keys"` throws `UnknownInstrument`. Returns `null` when no diagram is available for the chord. |
 | `chordStaffNotes(chord)` | `List<StaffNote>?` | — | Constituent tones of a chord spelled for staff notation, ascending by pitch (a slash bass sorts first). Each tone is spelled diatonically from the chord's structure so it lands on its conventional staff line (e.g. `Ebm7` → E♭ G♭ B♭ D♭, not D♯ F♯ A♯ C♯). `null` when the chord is not parseable as a chord. |
 | `keyScalePitches(key)` | `List<UByte>?` | — | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight values; `null` when the key is not parseable as a chord. |
 | `keyTonicTriad(key)` | `List<UByte>?` | — | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three values; `null` when the key is not a well-formed key. |
@@ -151,13 +166,12 @@ val v: String = version()  // e.g. "0.2.0"
 
 ```kotlin
 // Transpose up 2 semitones with the ukulele preset
-val html = parseAndRenderHtml(source, "ukulele", 2)
+val transposed = renderHtml(source, RenderOptions(config = "ukulele", transpose = 2))
 
 // Inline RRJSON configuration
-val html = parseAndRenderHtml(
+val configured = renderHtml(
     source,
-    """{"settings": {"transpose": 2}}""",
-    null,
+    RenderOptions(config = """{"settings": {"transpose": 2}}"""),
 )
 ```
 
@@ -167,7 +181,7 @@ Functions throw a subtype of `ChordSketchException`, each with a `reason: String
 
 ```kotlin
 try {
-    val html = parseAndRenderHtml(source, "{ bad json !!!", null)
+    val html = renderHtml(source, RenderOptions(config = "{ bad json !!!"))
 } catch (e: ChordSketchException.InvalidConfig) {
     println("Bad config: ${e.reason}")
 }
@@ -176,7 +190,7 @@ try {
 | Subtype | When |
 |---|---|
 | `InvalidArgument` | An argument has a value the call does not accept, such as an unknown diagram orientation |
-| `InvalidConfig` | The config argument is neither a preset name nor valid RRJSON |
+| `InvalidConfig` | The `config` option is neither a preset name nor valid RRJSON |
 | `UnknownInstrument` | A diagram function was given an unsupported instrument |
 | `ConversionFailed` | An iReal Pro function could not convert, parse, or render its input |
 

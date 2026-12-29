@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -223,5 +223,17 @@ describe('<Capo>', () => {
     render(<Capo value={0} onChange={onChange} min={0} max={5} />);
     fireEvent.change(getSelect(), { target: { value: '9' } });
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('<Capo source> with two songs', () => {
+  test('recommends positions for the song whose {capo} it writes', async () => {
+    render(
+      <Capo source={'[C]a\n{new_song}\n{capo: 1}\n[Bb]b'} onSourceChange={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(bestCapoOptionValues()).toEqual(['11', '10', '8', '6', '5', '3', '1']);
+    });
   });
 });

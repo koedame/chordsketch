@@ -130,6 +130,10 @@ test('setCapoInSource leaves commented and verbatim {capo} text alone', () => {
   assert.equal(setCapoInSource(source, 5), `{capo: 5}\n${source}`);
 });
 
+test('a tab left open in one song does not hide the capo of the next', () => {
+  assert.equal(readCapo('{sot}\n{new_song}\n{capo: 2}'), 2);
+});
+
 test('changedLines covers only the lines that differ', () => {
   const cases: [string, number, string][] = [
     ['{title: a}\r\n{capo: 2}\r\n{key: G}\r\n', 3, '{capo: 3}\r\n'],

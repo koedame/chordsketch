@@ -7,6 +7,7 @@ export { ChordDiagram, type ChordDiagramProps } from './chord-diagram';
 export {
   useChordDiagram,
   useChordDiagramPitches,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,
@@ -107,6 +108,7 @@ export type {
   ChordproCommentStyle,
   ChordproDirective,
   ChordproDirectiveKind,
+  ChordproDocument,
   ChordproImageAttributes,
   ChordproLine,
   ChordproLyricsLine,
@@ -287,6 +289,7 @@ export type {
   IrealMusicalSymbol,
   IrealSection,
   IrealSectionLabel,
+  IrealDocument,
   IrealSong,
   IrealTimeSignature,
 } from './ireal-ast';

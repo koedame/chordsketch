@@ -90,7 +90,7 @@ const source = `{title: Amazing Grace}
 ```
 
 `format="html"` (the default) injects the engine's own chord-over-
-lyrics fragment (`render_html_body`) together with the engine's
+lyrics fragment (`renderHtmlBody`) together with the engine's
 stylesheet, rewritten so every rule applies only inside
 `.chordsketch-sheet__content` — the component styles itself and
 nothing leaks onto the surrounding page. Override the reading column
@@ -362,7 +362,7 @@ cannot do.
 
 For pure server rendering (generating an OG image, emailing a PDF),
 drive `@chordsketch/wasm` directly from a Nitro server route and
-call `render_html_with_options` / `render_pdf` — the Vue components
+call `renderHtml` / `renderPdf` — the Vue components
 are the wrong layer for non-Vue server rendering.
 
 ## What the Vue package does not cover

@@ -159,7 +159,7 @@ function tryParse(source: string): IrealSong | null {
     return null;
   }
   try {
-    const song = JSON.parse(json) as IrealSong;
+    const song = (JSON.parse(json) as { songs: [IrealSong, ...IrealSong[]] }).songs[0];
     // Map the canonical wasm-AST flags onto the rich-extension
     // fields the React chart consumes. The parser owns the
     // structured semantics; this layer just re-shapes them into

@@ -725,14 +725,8 @@ function formatSectionLabel(label: SectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
     case 'custom':
       return label.value;
   }

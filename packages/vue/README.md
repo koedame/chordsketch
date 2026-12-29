@@ -99,7 +99,7 @@ The component and prop names match [`@chordsketch/react`](https://www.npmjs.com/
 - **Render props become slots.** React's `loadingFallback` / `errorFallback` / `notFoundFallback` props are the `loading` / `error` / `not-found` slots here. Pass an empty `<template #error />` to suppress an inline fallback, which is what `errorFallback={null}` does in React.
 - **Callbacks become events.** `onChange` is `update:modelValue` (so `<ChordTextarea>` binds with `v-model`), `onTransposeChange` is `update:transpose`, and `<PdfExport>`'s `onExported` / `onError` are the `exported` / `error` events.
 - **Composables take the same `(input, options)` arguments as the React hooks** and produce the same output, but accept refs or getters and return refs.
-- **`<ChordSheet format="html">` renders the engine's HTML** (`render_html_body` plus the engine stylesheet), where the React component walks the AST into React elements. The output is the same chord-over-lyrics layout; the React-only interaction props built on that walker (in-preview chord selection, drag-to-reposition, chord audio) have no equivalent here.
+- **`<ChordSheet format="html">` renders the engine's HTML** (`renderHtmlBody` plus the engine stylesheet), where the React component walks the AST into React elements. The output is the same chord-over-lyrics layout; the React-only interaction props built on that walker (in-preview chord selection, drag-to-reposition, chord audio) have no equivalent here.
 
 ## Links
 

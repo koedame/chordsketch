@@ -46,14 +46,14 @@ describe("NAPI public API surface", () => {
     expect(out).toContain("Hello");
   });
 
-  test("renderTextWithOptions({ transpose: 2 }) returns non-empty text", () => {
-    const out = m.renderTextWithOptions(MINIMAL, { transpose: 2 });
+  test("renderText({ transpose: 2 }) returns non-empty text", () => {
+    const out = m.renderText(MINIMAL, { transpose: 2 });
     expect(typeof out).toBe("string");
     expect(out).toContain("Test");
   });
 
-  test("renderTextWithOptions({ config: 'guitar' }) accepts preset names", () => {
-    const out = m.renderTextWithOptions(MINIMAL, { config: "guitar" });
+  test("renderText({ config: 'guitar' }) accepts preset names", () => {
+    const out = m.renderText(MINIMAL, { config: "guitar" });
     expect(typeof out).toBe("string");
     expect(out).toContain("Test");
   });
@@ -67,8 +67,8 @@ describe("NAPI public API surface", () => {
     expect(out).toMatch(/<!DOCTYPE|<html|<body/i);
   });
 
-  test("renderHtmlWithOptions({ transpose: 1 }) returns HTML", () => {
-    const out = m.renderHtmlWithOptions(MINIMAL, { transpose: 1 });
+  test("renderHtml({ transpose: 1 }) returns HTML", () => {
+    const out = m.renderHtml(MINIMAL, { transpose: 1 });
     expect(typeof out).toBe("string");
     expect(out).toContain("Test");
   });
@@ -80,8 +80,8 @@ describe("NAPI public API surface", () => {
     expect(pdf.slice(0, 4).toString("utf8")).toBe("%PDF");
   });
 
-  test("renderPdfWithOptions({ transpose: 2 }) returns a PDF Buffer", () => {
-    const pdf = m.renderPdfWithOptions(MINIMAL, { transpose: 2 });
+  test("renderPdf({ transpose: 2 }) returns a PDF Buffer", () => {
+    const pdf = m.renderPdf(MINIMAL, { transpose: 2 });
     expect(Buffer.isBuffer(pdf)).toBe(true);
     expect(pdf.slice(0, 4).toString("utf8")).toBe("%PDF");
   });
@@ -109,74 +109,91 @@ describe("NAPI public API surface", () => {
     }
   });
 
-  test("chordDiagramSvgWithDefines surfaces a song-level voicing not in the built-in db", () => {
-    // Use a chord name NOT in the built-in guitar voicing table
-    // (`Xyzzy` is the established not-a-chord sentinel — see
-    // `chord_diagram_svg_inner_unknown_chord_returns_none` in
-    // `crates/wasm/src/lib.rs`). Without defines, the bare
-    // `chordDiagramSvg` lookup returns `null`. With a matching
-    // define, the wrapper must route through `define_pairs`
-    // → `lookup_diagram` and produce an SVG — proving the defines
-    // path runs (not the built-in fallback). Sister-site to wasm's
-    // `chord_diagram_svg_with_defines_empty_array_matches_bare`
-    // (issue #2352 delta review).
+  test("chordDiagramSvg surfaces a song-level voicing not in the built-in db", () => {
     expect(m.chordDiagramSvg("Xyzzy", "guitar")).toBeNull();
-    const svg = m.chordDiagramSvgWithDefines("Xyzzy", "guitar", [
-      ["Xyzzy", "base-fret 1 frets 3 3 0 0 1 3"],
-    ]);
+    const svg = m.chordDiagramSvg("Xyzzy", "guitar", {
+      defines: [{ name: "Xyzzy", raw: "base-fret 1 frets 3 3 0 0 1 3" }],
+    });
     expect(typeof svg).toBe("string");
     expect(svg).toContain("<svg");
   });
 
-  test("chordDiagramSvgWithDefines throws on a malformed defines entry", () => {
-    expect(() => m.chordDiagramSvgWithDefines("C", "guitar", [["bad"]])).toThrow(
-      /defines\[0\].*length 2/,
+  test("diagramPitches sounds the voicing of a define", () => {
+    const pitches = m.diagramPitches("Xyzzy", "guitar", {
+      defines: [{ name: "Xyzzy", raw: "base-fret 1 frets 3 3 0 0 1 3" }],
+    });
+    expect(Buffer.isBuffer(pitches)).toBe(true);
+    expect(pitches.length).toBe(6);
+  });
+
+  test("a malformed define is rejected with its index", () => {
+    expect(() => m.chordDiagramSvg("C", "guitar", { defines: [["C", "frets x"]] })).toThrow(
+      /defines\[0\] must be \{ name, raw \}/,
     );
   });
 
-  // chordDiagramSvgWithOrientation + chordDiagramSvgWithDefinesOrientation
-  // (#2572). Public-ABI coverage that the `#[napi]` thunks expose the
-  // right `js_name`, accept the orientation as an optional 3rd / 4th
-  // argument, and route through `resolve_orientation`. The Rust-side
-  // unit tests in `crates/napi/src/lib.rs` only exercise the internal
-  // `_inner_with_orientation` helper — these tests pin the actual JS
-  // ABI a Node consumer hits. Sister-site coverage parity with the FFI
-  // crate's native tests for `chord_diagram_svg_with_orientation`.
-
-  test("chordDiagramSvgWithOrientation horizontal marks the class", () => {
-    const svg = m.chordDiagramSvgWithOrientation("Am", "guitar", "horizontal");
-    expect(typeof svg).toBe("string");
+  test("orientation horizontal marks the class", () => {
+    const svg = m.chordDiagramSvg("Am", "guitar", { orientation: "horizontal" });
     expect(svg).toContain("chord-diagram-horizontal");
   });
 
-  test("chordDiagramSvgWithOrientation null orientation matches chordDiagramSvg bytes", () => {
-    // The pre-#2572 `chordDiagramSvg` and the new orientation thunk
-    // called with no orientation MUST produce byte-identical output —
-    // any drift breaks the "graceful degradation" contract the React
-    // hook relies on.
-    const legacy = m.chordDiagramSvg("Am", "guitar");
-    const oriented = m.chordDiagramSvgWithOrientation("Am", "guitar", null);
-    expect(oriented).toBe(legacy);
+  test("a null orientation and compact: false render the default diagram", () => {
+    const bare = m.chordDiagramSvg("Am", "guitar");
+    expect(m.chordDiagramSvg("Am", "guitar", { orientation: null, compact: false })).toBe(bare);
+    expect(m.chordDiagramSvg("Am", "guitar", { orientation: "vertical" })).toBe(bare);
   });
 
-  test("chordDiagramSvgWithOrientation rejects an unrecognised value", () => {
-    expect(() => m.chordDiagramSvgWithOrientation("Am", "guitar", "diagonal")).toThrow(
+  test("compact renders a different, smaller diagram", () => {
+    const regular = m.chordDiagramSvg("Am", "guitar");
+    const compact = m.chordDiagramSvg("Am", "guitar", { compact: true });
+    expect(compact).toContain("<svg");
+    expect(compact).not.toBe(regular);
+  });
+
+  test("defines, orientation and compact combine", () => {
+    const svg = m.chordDiagramSvg("Bm", "guitar", {
+      defines: [{ name: "Bm", raw: "base-fret 2 frets 1 3 4 4 3 1" }],
+      orientation: "horizontal",
+      compact: true,
+    });
+    expect(svg).toContain("chord-diagram-horizontal");
+  });
+
+  test("parseChordpro returns the AST as JSON", () => {
+    const document = JSON.parse(m.parseChordpro(MINIMAL));
+    expect(document.formatVersion).toBe(1);
+    expect(document.songs[0].metadata.title).toBe("Test");
+    expect(Array.isArray(document.songs[0].lines)).toBe(true);
+  });
+
+  test("parseChordpro keeps every song", () => {
+    const document = JSON.parse(m.parseChordpro("{title: One}\n{new_song}\n{title: Two}"));
+    expect(document.songs.map((song) => song.metadata.title)).toEqual(["One", "Two"]);
+  });
+
+  test("parseChordproWithWarnings reports warnings and the transposed key", () => {
+    const result = m.parseChordproWithWarnings("{key: C}\n{capo: 99}\n[C]Hi", { transpose: 2 });
+    expect(JSON.parse(result.ast).songs[0].transposedKey).toBe("D major");
+    expect(result.warnings.map((w) => w.kind)).toContain("invalid-capo");
+  });
+
+  test("chordTypography returns the spans of a chord", () => {
+    const chord = JSON.stringify({
+      root: { note: "C", accidental: "natural" },
+      quality: { kind: "minor7" },
+      bass: null,
+    });
+    expect(JSON.parse(m.chordTypography(chord)).spans.length).toBeGreaterThan(0);
+    expect(() => m.chordTypography("not json")).toThrow(
       expect.objectContaining({ code: "InvalidArgument" }),
     );
   });
 
-  test("chordDiagramSvgWithDefinesOrientation forwards both args at the 4-argument boundary", () => {
-    // Pins the JS-call shape: (chord, instrument, defines, orientation).
-    // A regression that swapped `defines` and `orientation` would
-    // mis-deserialize the array and either throw or render vertical.
-    const svg = m.chordDiagramSvgWithDefinesOrientation(
-      "Bm",
-      "guitar",
-      [["Bm", "base-fret 2 frets 1 3 4 4 3 1"]],
-      "horizontal",
-    );
-    expect(typeof svg).toBe("string");
-    expect(svg).toContain("chord-diagram-horizontal");
+  test("listDirectives and directiveValueOptions expose the directive catalog", () => {
+    const diagrams = m.listDirectives().find((d) => d.name === "diagrams");
+    expect(diagrams.valueKind).toBe("enum");
+    expect(m.directiveValueOptions("diagrams")).toEqual(diagrams.values);
+    expect(m.directiveValueOptions("title")).toBeNull();
   });
 
   test("validate() pins flat_map shape across `{new_song}` boundaries", () => {
@@ -199,7 +216,7 @@ describe("NAPI public API surface", () => {
     // future refactor accidentally drops the `0` branch, this test catches
     // it immediately.
     const a = m.renderText(MINIMAL);
-    const b = m.renderTextWithOptions(MINIMAL, { transpose: 0 });
+    const b = m.renderText(MINIMAL, { transpose: 0 });
     expect(a).toBe(b);
   });
 
@@ -257,10 +274,10 @@ describe("NAPI public API surface", () => {
   test("parseIrealb returns AST-shaped JSON", () => {
     const json = m.parseIrealb(TINY_IREAL_URL);
     expect(typeof json).toBe("string");
-    const obj = JSON.parse(json);
-    expect(typeof obj).toBe("object");
-    expect(obj).not.toBeNull();
-    // AST top-level fields the public docstring promises.
+    const document = JSON.parse(json);
+    expect(document.formatVersion).toBe(1);
+    expect(document).toHaveProperty("name");
+    const obj = document.songs[0];
     expect(obj).toHaveProperty("title");
     expect(obj).toHaveProperty("sections");
     expect(obj).toHaveProperty("key_signature");
@@ -327,7 +344,7 @@ describe("NAPI public API surface", () => {
   );
 
   test.each([NaN, Infinity, -Infinity])("a transpose of %s is rejected", (transpose) => {
-    expect(() => m.renderTextWithOptions(MINIMAL, { transpose })).toThrow(
+    expect(() => m.renderText(MINIMAL, { transpose })).toThrow(
       expect.objectContaining({ code: "InvalidArgument" }),
     );
   });
@@ -341,13 +358,14 @@ describe("NAPI public API surface", () => {
       { transpose: undefined, config: undefined },
       { transpose: null, config: null },
     ]) {
-      expect(m.renderTextWithOptions(MINIMAL, options)).toBe(plain);
+      expect(m.renderText(MINIMAL, options)).toBe(plain);
     }
   });
 
-  test("a null or undefined defines argument means no defines", () => {
+  test("null or undefined diagram options and defines mean no defines", () => {
     const bare = m.chordDiagramSvg("C", "guitar");
-    expect(m.chordDiagramSvgWithDefines("C", "guitar", null)).toBe(bare);
-    expect(m.chordDiagramSvgWithDefines("C", "guitar", undefined)).toBe(bare);
+    for (const options of [undefined, null, {}, { defines: null }, { defines: [] }]) {
+      expect(m.chordDiagramSvg("C", "guitar", options)).toBe(bare);
+    }
   });
 });

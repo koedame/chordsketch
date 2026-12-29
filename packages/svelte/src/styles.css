@@ -9,7 +9,7 @@
  *
  * The chord-over-lyrics body inside `.chordsketch-sheet__content`
  * is NOT styled here: `<ChordSheet format="html">` injects the
- * renderer's own stylesheet (`render_html_css`), rewritten so every
+ * renderer's own stylesheet (`renderHtmlCss`), rewritten so every
  * rule matches only inside that wrapper. Keeping that layer in the
  * renderer is what stops this file from becoming a hand-maintained
  * copy of it.

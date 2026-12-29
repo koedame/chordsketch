@@ -13,8 +13,8 @@ import { defaultWasmLoader, loadWasm } from '../src/wasm-loader';
 
 interface Renderer {
   default?: unknown;
-  render_html_css: () => string;
-  render_html_body: (input: string) => string;
+  renderHtmlCss: () => string;
+  renderHtmlBody: (input: string) => string;
 }
 
 const SCOPE = `.${SHEET_CONTENT_CLASS}`;
@@ -27,11 +27,11 @@ describe('the real @chordsketch/wasm renderer', () => {
   test('loads and initialises through the default loader', async () => {
     // The Node build has no init function while the browser build
     // does; `loadWasm` has to cope with both.
-    expect(typeof (await renderer()).render_html_css).toBe('function');
+    expect(typeof (await renderer()).renderHtmlCss).toBe('function');
   });
 
   test('renders a body-only fragment, with no document envelope', async () => {
-    const body = (await renderer()).render_html_body('{title: T}\n[C]Hi');
+    const body = (await renderer()).renderHtmlBody('{title: T}\n[C]Hi');
 
     expect(body.startsWith('<article class="song">')).toBe(true);
     expect(body.toLowerCase()).not.toContain('<!doctype');
@@ -40,7 +40,7 @@ describe('the real @chordsketch/wasm renderer', () => {
   });
 
   test('every rule of its stylesheet ends up scoped to the sheet wrapper', async () => {
-    const scoped = scopeCss((await renderer()).render_html_css(), SCOPE);
+    const scoped = scopeCss((await renderer()).renderHtmlCss(), SCOPE);
     const rules = scoped.split('\n').filter((line) => line.trim().length > 0);
 
     expect(rules.length).toBeGreaterThan(20);

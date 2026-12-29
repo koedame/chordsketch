@@ -10,8 +10,16 @@ import type { ChordproWasmLoader } from '../src/use-chordpro-ast';
 // preview pane is just a `<ChordSheet>` under the hood. Post-#2475
 // the html branch parses to AST JSON via parseChordproWithWarnings
 // instead of rendering an HTML string; the text branch is unchanged.
-function emptyAst(marker?: string): string {
+/** The document `parseChordpro` returns for a source holding one song. */
+function documentOf(song: object): string {
   return JSON.stringify({
+    formatVersion: 1,
+    songs: [{ firstLine: 1, transposedKey: null, ...song }],
+  });
+}
+
+function emptyAst(marker?: string): string {
+  return documentOf({
     metadata: {
       title: marker ?? null,
       subtitles: [],
@@ -42,18 +50,9 @@ function makeStub() {
     parseChordproWithWarnings: vi.fn((src: string) => ({
       ast: emptyAst(src),
       warnings: [],
-      transposedKey: undefined,
     })),
-    parseChordproWithWarningsAndOptions: vi.fn(
-      (src: string, _opts: { transpose?: number }) => ({
-        ast: emptyAst(src),
-        warnings: [],
-        transposedKey: undefined,
-      }),
-    ),
-    render_text: vi.fn((src: string) => `TEXT:${src}`),
-    render_text_with_options: vi.fn(
-      (src: string, opts: { transpose?: number }) => `TEXT+${opts.transpose ?? 0}:${src}`,
+    renderText: vi.fn(
+      (src: string, opts?: { transpose?: number }) => `TEXT+${opts?.transpose ?? 0}:${src}`,
     ),
   };
 }
@@ -206,10 +205,8 @@ describe('<ChordTextarea>', () => {
 
     // Wait for the initial WASM load and empty-input render
     // so the call counter starts from a predictable baseline.
-    // The initial render uses \`parseChordproWithWarningsAndOptions\`
-    // because \`transpose\` defaults to 0 (a non-undefined value).
     await waitFor(() =>
-      expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledTimes(1),
+      expect(stub.parseChordproWithWarnings).toHaveBeenCalledTimes(1),
     );
 
     fireEvent.change(textarea, { target: { value: 'a' } });
@@ -219,13 +216,13 @@ describe('<ChordTextarea>', () => {
     // Within ~50 ms no preview re-render has fired — all three
     // keystrokes are still inside the debounce window.
     await new Promise((r) => setTimeout(r, 50));
-    expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledTimes(1);
+    expect(stub.parseChordproWithWarnings).toHaveBeenCalledTimes(1);
 
     // After the window elapses, exactly one additional render
     // fires with the final value.
     await waitFor(
       () => {
-        const calls = stub.parseChordproWithWarningsAndOptions.mock.calls;
+        const calls = stub.parseChordproWithWarnings.mock.calls;
         const lastSrc = calls.length > 0 ? calls[calls.length - 1]?.[0] : undefined;
         expect(lastSrc).toBe('abc');
       },
@@ -233,7 +230,7 @@ describe('<ChordTextarea>', () => {
     );
     // Still exactly 2 total calls (initial + debounced final),
     // not 4 (one per keystroke) — proves the debounce coalesced.
-    expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledTimes(2);
+    expect(stub.parseChordproWithWarnings).toHaveBeenCalledTimes(2);
   });
 
   test('Ctrl+ArrowUp / Ctrl+ArrowDown fire onTransposeChange with clamped values', async () => {
@@ -315,7 +312,7 @@ describe('<ChordTextarea>', () => {
     expect(onTransposeChange).not.toHaveBeenCalled();
   });
 
-  test('transpose value is forwarded to the preview via parseChordproWithWarningsAndOptions', async () => {
+  test('transpose value is forwarded to the preview parser', async () => {
     const stub = makeStub();
     render(
       <ChordTextarea
@@ -327,7 +324,7 @@ describe('<ChordTextarea>', () => {
     );
     await waitFor(
       () =>
-        expect(stub.parseChordproWithWarningsAndOptions).toHaveBeenCalledWith('src', {
+        expect(stub.parseChordproWithWarnings).toHaveBeenCalledWith('src', {
           transpose: 3,
           config: undefined,
         }),
@@ -335,7 +332,7 @@ describe('<ChordTextarea>', () => {
     );
   });
 
-  test('previewFormat="text" with default transpose still goes through the with-options variant', async () => {
+  test('previewFormat="text" forwards the default transpose to renderText', async () => {
     const stub = makeStub();
     render(
       <ChordTextarea
@@ -346,13 +343,10 @@ describe('<ChordTextarea>', () => {
       />,
     );
     // `<ChordTextarea>` defaults `transpose` to 0 and forwards it
-    // to the preview. `useChordRender` routes any non-undefined
-    // transpose through `render_text_with_options`, so the plain
-    // `render_text` does not fire here — the check below is on
-    // the options variant.
+    // to the preview.
     await waitFor(
       () =>
-        expect(stub.render_text_with_options).toHaveBeenCalledWith('src', {
+        expect(stub.renderText).toHaveBeenCalledWith('src', {
           transpose: 0,
           config: undefined,
         }),

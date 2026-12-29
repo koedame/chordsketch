@@ -9,9 +9,27 @@
 // This is the wire format the AST → JSX walker
 // (`<ChordSheet>`'s html branch) consumes.
 
-/** Top-level parsed ChordPro song. */
+/**
+ * The document `parseChordpro` returns. The format is described in
+ * `docs/json-format.md` of the ChordSketch repository.
+ */
+export interface ChordproDocument {
+  formatVersion: 1;
+  /** One entry per song; `{new_song}` separates songs in the source. */
+  songs: ChordproSong[];
+}
+
+/** One parsed ChordPro song. */
 export interface ChordproSong {
+  /** 1-indexed line of the source that `lines[0]` was read from. */
+  firstLine: number;
+  /**
+   * The song's `{key}` as it sounds where it is declared, or `null` when
+   * that is the authored value.
+   */
+  transposedKey: string | null;
   metadata: ChordproMetadata;
+  /** One entry per source line, starting at `firstLine`. */
   lines: ChordproLine[];
 }
 

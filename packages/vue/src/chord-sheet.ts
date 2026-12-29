@@ -18,7 +18,7 @@ import {
  *
  * Render path:
  * - `format="html"` injects the renderer's body-only fragment
- *   (`render_html_body`) into a `.chordsketch-sheet__content`
+ *   (`renderHtmlBody`) into a `.chordsketch-sheet__content`
  *   wrapper, and injects the renderer's own stylesheet once —
  *   rewritten so every rule only matches inside that wrapper (see
  *   `renderer-css.ts`). The fragment is produced by our own Rust

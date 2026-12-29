@@ -91,14 +91,12 @@ describe('ensureRendererCss', () => {
   test('uses the options-aware export when a config is supplied', async () => {
     const stub = makeRenderStub();
     await ensureRendererCss({ config: 'guitar' }, makeRenderLoader(stub));
-    expect(stub.render_html_css_with_options).toHaveBeenCalledWith({ config: 'guitar' });
-    expect(stub.render_html_css).not.toHaveBeenCalled();
+    expect(stub.renderHtmlCss).toHaveBeenCalledWith({ config: 'guitar' });
   });
 
   test('injects nothing when the bundle exposes no stylesheet export', async () => {
     const stub = makeRenderStub();
-    delete (stub as Partial<typeof stub>).render_html_css;
-    delete (stub as Partial<typeof stub>).render_html_css_with_options;
+    delete (stub as Partial<typeof stub>).renderHtmlCss;
     await ensureRendererCss({}, makeRenderLoader(stub));
     expect(document.head.querySelector('style[data-chordsketch-vue]')).toBeNull();
   });

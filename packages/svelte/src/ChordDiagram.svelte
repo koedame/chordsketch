@@ -28,6 +28,7 @@ is safe.
 
   import {
     useChordDiagram,
+    type ChordDefine,
     type ChordDiagramInstrument,
     type ChordDiagramOrientation,
     type ChordDiagramWasmLoader,
@@ -41,12 +42,12 @@ is safe.
     /**
      * Optional list of song-level `{define: <name> <raw>}` voicings
      * to consult before falling back to the built-in voicing
-     * database. Each entry is a `[chord_name, raw]` tuple — the raw
+     * database. Each entry is a `{ name, raw }` object — the raw
      * string carries the directive body (e.g. `"base-fret 1 frets
      * 3 3 0 0 1 3"`). Mirrors the Rust `voicings::lookup_diagram`'s
      * "song-level defines take priority" rule.
      */
-    defines?: ReadonlyArray<readonly [string, string]>;
+    defines?: ReadonlyArray<ChordDefine>;
     /**
      * Diagram orientation. Defaults to `"vertical"` — nut on top,
      * frets running downward. Pass `"horizontal"` for the
@@ -58,8 +59,6 @@ is safe.
      * Render the compact above-a-lyric layout (the chordsketch
      * extension used by the `{diagrams: inline}` / `{diagrams:
      * hover}` modes). Defaults to `false` (the full-size diagram).
-     * Falls back to the regular size on `@chordsketch/wasm` bundles
-     * that predate the compact export.
      */
     compact?: boolean;
     /** Shown while the WASM module loads. */

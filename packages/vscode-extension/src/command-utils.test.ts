@@ -35,9 +35,9 @@ test('extensionForFormat: PDF maps to .pdf', () => {
 
 test('isWasmRenderModule: accepts object with all three render functions', () => {
   const mod = {
-    renderHtmlWithWarningsAndOptions: () => ({ output: '', warnings: [] }),
-    renderTextWithWarningsAndOptions: () => ({ output: '', warnings: [] }),
-    renderPdfWithWarningsAndOptions: () => ({ output: new Uint8Array(0), warnings: [] }),
+    renderHtmlWithWarnings: () => ({ output: '', warnings: [] }),
+    renderTextWithWarnings: () => ({ output: '', warnings: [] }),
+    renderPdfWithWarnings: () => ({ output: new Uint8Array(0), warnings: [] }),
   };
   assert.ok(isWasmRenderModule(mod));
 });
@@ -54,23 +54,23 @@ test('isWasmRenderModule: rejects non-object (number)', () => {
   assert.equal(isWasmRenderModule(42), false);
 });
 
-test('isWasmRenderModule: rejects object missing renderHtmlWithWarningsAndOptions', () => {
-  const mod = { renderTextWithWarningsAndOptions: () => '', renderPdfWithWarningsAndOptions: () => new Uint8Array(0) };
+test('isWasmRenderModule: rejects object missing renderHtmlWithWarnings', () => {
+  const mod = { renderTextWithWarnings: () => '', renderPdfWithWarnings: () => new Uint8Array(0) };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
-test('isWasmRenderModule: rejects object missing renderTextWithWarningsAndOptions', () => {
-  const mod = { renderHtmlWithWarningsAndOptions: () => '', renderPdfWithWarningsAndOptions: () => new Uint8Array(0) };
+test('isWasmRenderModule: rejects object missing renderTextWithWarnings', () => {
+  const mod = { renderHtmlWithWarnings: () => '', renderPdfWithWarnings: () => new Uint8Array(0) };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
-test('isWasmRenderModule: rejects object missing renderPdfWithWarningsAndOptions', () => {
-  const mod = { renderHtmlWithWarningsAndOptions: () => '', renderTextWithWarningsAndOptions: () => '' };
+test('isWasmRenderModule: rejects object missing renderPdfWithWarnings', () => {
+  const mod = { renderHtmlWithWarnings: () => '', renderTextWithWarnings: () => '' };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
-test('isWasmRenderModule: rejects object where renderHtmlWithWarningsAndOptions is not a function', () => {
-  const mod = { renderHtmlWithWarningsAndOptions: 'not a function', renderTextWithWarningsAndOptions: () => '', renderPdfWithWarningsAndOptions: () => new Uint8Array(0) };
+test('isWasmRenderModule: rejects object where renderHtmlWithWarnings is not a function', () => {
+  const mod = { renderHtmlWithWarnings: 'not a function', renderTextWithWarnings: () => '', renderPdfWithWarnings: () => new Uint8Array(0) };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
@@ -82,22 +82,22 @@ test('isWasmRenderModule: rejects undefined', () => {
   assert.equal(isWasmRenderModule(undefined), false);
 });
 
-test('isWasmRenderModule: rejects object where renderTextWithWarningsAndOptions is not a function', () => {
-  const mod = { renderHtmlWithWarningsAndOptions: () => '', renderTextWithWarningsAndOptions: 42, renderPdfWithWarningsAndOptions: () => new Uint8Array(0) };
+test('isWasmRenderModule: rejects object where renderTextWithWarnings is not a function', () => {
+  const mod = { renderHtmlWithWarnings: () => '', renderTextWithWarnings: 42, renderPdfWithWarnings: () => new Uint8Array(0) };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
-test('isWasmRenderModule: rejects object where renderTextWithWarningsAndOptions is undefined', () => {
+test('isWasmRenderModule: rejects object where renderTextWithWarnings is undefined', () => {
   // undefined is the most common real-world case: a partially-initialised module
-  // that exports renderHtmlWithWarningsAndOptions and renderPdfWithWarningsAndOptions but not renderTextWithWarningsAndOptions.
-  const mod = { renderHtmlWithWarningsAndOptions: () => '', renderTextWithWarningsAndOptions: undefined, renderPdfWithWarningsAndOptions: () => new Uint8Array(0) };
+  // that exports renderHtmlWithWarnings and renderPdfWithWarnings but not renderTextWithWarnings.
+  const mod = { renderHtmlWithWarnings: () => '', renderTextWithWarnings: undefined, renderPdfWithWarnings: () => new Uint8Array(0) };
   assert.equal(isWasmRenderModule(mod), false);
 });
 
-test('isWasmRenderModule: rejects object where renderPdfWithWarningsAndOptions is not a function (null)', () => {
+test('isWasmRenderModule: rejects object where renderPdfWithWarnings is not a function (null)', () => {
   // `typeof null === "object"` is truthy, so null bypasses the early non-object
   // guard and must be caught by the per-property typeof check.
-  const mod = { renderHtmlWithWarningsAndOptions: () => '', renderTextWithWarningsAndOptions: () => '', renderPdfWithWarningsAndOptions: null };
+  const mod = { renderHtmlWithWarnings: () => '', renderTextWithWarnings: () => '', renderPdfWithWarnings: null };
   assert.equal(isWasmRenderModule(mod), false);
 });
 

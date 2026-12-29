@@ -10,6 +10,7 @@ import type {
   IrealSong,
   IrealSectionLabel,
 } from '../src/ireal-ast';
+import { documentOf, songOf } from './ireal-document';
 
 interface EditorStub {
   default: ReturnType<typeof vi.fn>;
@@ -47,9 +48,9 @@ function makeStub(initial: IrealSong): EditorStub {
   let song = initial;
   return {
     default: vi.fn(async () => undefined),
-    parseIrealb: vi.fn(() => JSON.stringify(song)),
+    parseIrealb: vi.fn(() => documentOf(song)),
     serializeIrealb: vi.fn((json: string) => {
-      song = JSON.parse(json) as IrealSong;
+      song = songOf(json);
       return 'irealb://serialised';
     }),
     lastSong: () => song,

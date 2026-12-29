@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { initWasm } from './wasm-init';
 
-import type { IrealSong } from './ireal-ast';
+import type { IrealDocument } from './ireal-ast';
 
 // Narrow subset of the `@chordsketch/wasm` module surface this hook
 // touches. Mirrors `IrealParser` in `use-ireal-parse.ts`; merge if
@@ -37,14 +37,15 @@ const defaultLoader: IrealSerializeLoader = () =>
   import('@chordsketch/wasm') as Promise<IrealSerializer>;
 
 /**
- * Serialise an {@link IrealSong} into an `irealb://` URL via
+ * Serialise an {@link IrealDocument} into an `irealb://` URL (one song)
+ * or an `irealbook://` URL (a playlist) via
  * `@chordsketch/wasm`'s `serializeIrealb`. The wasm module is loaded
  * once per hook instance and reused across re-renders.
  *
  * Errors are surfaced via the returned `error` state, not thrown.
  */
 export function useIrealSerialize(
-  song: IrealSong | null,
+  ast: IrealDocument | null,
   loader: IrealSerializeLoader = defaultLoader,
 ): UseIrealSerializeResult {
   const [url, setUrl] = useState<string | null>(null);
@@ -59,7 +60,7 @@ export function useIrealSerialize(
     let cancelled = false;
 
     const run = async (): Promise<void> => {
-      if (song === null) {
+      if (ast === null) {
         setUrl(null);
         setError(null);
         setLoading(false);
@@ -74,7 +75,7 @@ export function useIrealSerialize(
           if (cancelled) return;
         }
         const serializer = serializerRef.current;
-        const serialised = serializer.serializeIrealb(JSON.stringify(song));
+        const serialised = serializer.serializeIrealb(JSON.stringify(ast));
         if (cancelled) return;
         setUrl(serialised);
         setError(null);
@@ -94,7 +95,7 @@ export function useIrealSerialize(
     return () => {
       cancelled = true;
     };
-  }, [song]);
+  }, [ast]);
 
   return { url, loading, error };
 }

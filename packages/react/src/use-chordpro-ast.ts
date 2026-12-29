@@ -2,28 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { initWasm } from './wasm-init';
 
-import type { ChordproSong } from './chordpro-ast';
+import type { ChordproDocument } from './chordpro-ast';
 
 // Narrow subset of `@chordsketch/wasm` this hook touches —
 // declared structurally so the React bundle does not pull the
 // WASM glue into its type graph. The runtime surface is the
-// `parseChordpro` / `parseChordproWithOptions` exports added in
-// #2475 alongside the AST → JSX cut-over.
+// `parseChordproWithWarnings` export.
 interface ChordproParser {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  parseChordproWithWarnings: (input: string) => {
-    ast: string;
-    warnings: ChordSketchWarning[];
-    transposedKey?: string;
-  };
-  parseChordproWithWarningsAndOptions: (
+  parseChordproWithWarnings: (
     input: string,
-    options: { transpose?: number; config?: string },
+    options?: { transpose?: number; config?: string },
   ) => {
     ast: string;
     warnings: ChordSketchWarning[];
-    transposedKey?: string;
   };
 }
 
@@ -72,7 +65,7 @@ export interface ChordproAstResult {
    * derived synchronously from `source`, so it is never a render
    * behind the current input.
    */
-  ast: ChordproSong | null;
+  ast: ChordproDocument | null;
   /** `true` only while the wasm module is loading. Parsing itself is
    * synchronous, so there is no per-parse in-flight window. */
   loading: boolean;
@@ -103,12 +96,6 @@ export interface ChordproAstResult {
    * change.
    */
   retry: () => void;
-  /**
-   * The song-primary `{key}` as it sounds where it is declared, or
-   * `null` when that is the authored value. Every other `{key}` carries
-   * its own `soundingKey` in `ast`.
-   */
-  transposedKey: string | null;
 }
 
 /**
@@ -202,29 +189,23 @@ export function useChordproAst(
   // concurrent render (a transition React discards) can never pollute
   // the cache with an AST that was never committed.
   const lastGoodRef = useRef<{
-    ast: ChordproSong;
+    ast: ChordproDocument;
     warnings: ChordSketchWarning[];
-    transposedKey: string | null;
   } | null>(null);
 
-  const { ast, warnings, transposedKey, parseError } = useMemo(() => {
+  const { ast, warnings, parseError } = useMemo(() => {
     if (skip || parser === null) {
       return {
-        ast: null as ChordproSong | null,
+        ast: null as ChordproDocument | null,
         warnings: [] as ChordSketchWarning[],
-        transposedKey: null as string | null,
         parseError: null as Error | null,
       };
     }
     try {
-      const hasOptions = transpose !== undefined || config !== undefined;
-      const result = hasOptions
-        ? parser.parseChordproWithWarningsAndOptions(source, { transpose, config })
-        : parser.parseChordproWithWarnings(source);
+      const result = parser.parseChordproWithWarnings(source, { transpose, config });
       return {
-        ast: JSON.parse(result.ast) as ChordproSong,
+        ast: JSON.parse(result.ast) as ChordproDocument,
         warnings: result.warnings,
-        transposedKey: result.transposedKey ?? null,
         parseError: null as Error | null,
       };
     } catch (e) {
@@ -234,7 +215,6 @@ export function useChordproAst(
       return {
         ast: prev?.ast ?? null,
         warnings: prev?.warnings ?? [],
-        transposedKey: prev?.transposedKey ?? null,
         parseError: e instanceof Error ? e : new Error(String(e)),
       };
     }
@@ -246,9 +226,9 @@ export function useChordproAst(
   // that never paints.
   useEffect(() => {
     if (parseError === null && ast !== null) {
-      lastGoodRef.current = { ast, warnings, transposedKey };
+      lastGoodRef.current = { ast, warnings };
     }
-  }, [ast, warnings, transposedKey, parseError]);
+  }, [ast, warnings, parseError]);
 
   const retry = useCallback(() => {
     // Drop the parser so the load effect re-imports the module, and
@@ -270,6 +250,5 @@ export function useChordproAst(
     error,
     warnings,
     retry,
-    transposedKey,
   };
 }

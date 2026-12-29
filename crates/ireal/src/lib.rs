@@ -32,7 +32,7 @@ pub use ast::{
 };
 pub use parser::{MAX_INPUT_BYTES, ParseError, parse, parse_collection};
 pub use serialize::{
-    irealb_serialize, irealbook_serialize, serialize_open_protocol,
+    irealb_serialize, irealbook_serialize, serialize_collection, serialize_open_protocol,
     serialize_open_protocol_collection,
 };
 

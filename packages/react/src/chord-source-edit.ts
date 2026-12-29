@@ -129,6 +129,23 @@ function sourceDirectives(source: string): SourceDirective[] {
   return found;
 }
 
+/** `{new_song}` / `{ns}`, matched the way the core splits a source into songs. */
+const NEW_SONG_RE = /^\{\s*(?:new_song|ns)\s*(?::.*)?\}$/i;
+
+/** The text of each song of `source` and the 1-indexed line it starts on. */
+function sourceSongs(source: string): { text: string; firstLine: number }[] {
+  const lines = source.split('\n');
+  const songs: { text: string; firstLine: number }[] = [];
+  let start = 0;
+  lines.forEach((line, i) => {
+    if (!NEW_SONG_RE.test(line.trim())) return;
+    songs.push({ text: lines.slice(start, i).join('\n'), firstLine: start + 1 });
+    start = i + 1;
+  });
+  songs.push({ text: lines.slice(start).join('\n'), firstLine: start + 1 });
+  return songs;
+}
+
 const DEFAULT_INSTRUMENT = 'guitar';
 
 interface SelectedDirective extends SourceDirective {
@@ -180,12 +197,9 @@ function resolveSelectors(song: readonly SourceDirective[]): SelectedDirective[]
 }
 
 function directivesBySong(source: string): SelectedDirective[][] {
-  const songs: SourceDirective[][] = [[]];
-  for (const d of sourceDirectives(source)) {
-    if (!d.isMeta && (d.name === 'new_song' || d.name === 'ns')) songs.push([]);
-    else songs[songs.length - 1]!.push(d);
-  }
-  return songs.map(resolveSelectors);
+  return sourceSongs(source).map(({ text, firstLine }) =>
+    resolveSelectors(sourceDirectives(text)).map((d) => ({ ...d, line: d.line + firstLine - 1 })),
+  );
 }
 
 /** The `{capo}` directives that apply in the last song that has one; the
@@ -343,6 +357,26 @@ function readTransposeValue(raw: string): { semitones: number; forced: boolean }
   return { semitones, forced: match[2] !== undefined && match[2] !== 'k' };
 }
 
+/**
+ * Whether source-coordinate chord editing is safe for `source` under a
+ * given CLI `transpose`. Editing rewrites the raw `[chord]` tokens by
+ * source column, but the wasm parse path transposes the AST in place, so
+ * wherever chords are moved or respelled the rendered names are not the
+ * raw source, and editing by source coordinates would corrupt the song.
+ *
+ * Editing is safe when no position of any song is transposed: for every
+ * song, `{+config.settings.transpose}` plus `transpose` minus its capo comes
+ * to `0`, and every `{transpose}` value, which stacks on top of that, is `0`
+ * without an `s` / `f` suffix. In a song with selectors, such as
+ * `{capo-ukulele: 2}`, this has to hold whichever of them match.
+ */
+export function chordSourceEditableUnderTranspose(
+  source: string,
+  transpose: number | undefined,
+): boolean {
+  return sourceSongs(source).every(({ text }) => isSongUntransposed(text, transpose));
+}
+
 /** Every offset a capo of `source` can have, whichever selectors match. */
 function possibleCapoOffsets(source: string): number[] {
   const capos = directivesBySong(source)
@@ -352,23 +386,7 @@ function possibleCapoOffsets(source: string): number[] {
   return [0, ...capos.map(({ value }) => capoOffset(capoNumber(value)))];
 }
 
-/**
- * Whether source-coordinate chord editing is safe for `source` under a
- * given CLI `transpose`. Editing rewrites the raw `[chord]` tokens by
- * source column, but the wasm parse path transposes the AST in place, so
- * wherever chords are moved or respelled the rendered names are not the
- * raw source, and editing by source coordinates would corrupt the song.
- *
- * Editing is safe when no position of the song is transposed:
- * `{+config.settings.transpose}` plus `transpose` minus the capo comes to
- * `0`, and every `{transpose}` value, which stacks on top of that, is `0`
- * without an `s` / `f` suffix. With selectors, such as `{capo-ukulele: 2}`,
- * this has to hold whichever of them match.
- */
-export function chordSourceEditableUnderTranspose(
-  source: string,
-  transpose: number | undefined,
-): boolean {
+function isSongUntransposed(source: string, transpose: number | undefined): boolean {
   const shift = configTransposeOffset(source) + (transpose ?? 0);
   if (possibleCapoOffsets(source).some((capo) => capo !== shift)) return false;
   return directives(source)
@@ -1804,7 +1822,8 @@ function countLyricChars(line: string, start: number): number {
  */
 export function activeKeyAtLine(source: string, line: number): string | null {
   let active: string | null = null;
-  for (const directive of directivesBySong(source).flat()) {
+  const song = sourceSongs(source).filter((s) => s.firstLine <= line).length - 1;
+  for (const directive of directivesBySong(source)[song] ?? []) {
     if (directive.line >= line) break;
     if (directive.name === 'key' && directive.value && directive.applies) active = directive.value;
   }
