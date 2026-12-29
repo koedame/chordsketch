@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name with a hyphen, such as `{start_of_pre-chorus}`, reads as a selector and
   is now left out; write it with an underscore. See
   [the v0.12 migration guide](docs/migration/v0.12.md#selectors).
+  The capo control reads and rewrites `{capo-guitar}` as well, and chords are
+  not edited in place when a selector can bring a capo into effect.
 - **Breaking: `SelectorContext` takes the song's metadata.**
   `SelectorContext::matches` and `matches_directive` have a `&Metadata`
   argument, `from_config` gives `guitar` when no instrument is set, and

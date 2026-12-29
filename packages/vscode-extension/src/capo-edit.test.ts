@@ -76,6 +76,16 @@ test('setCapoInSource rewrites every spelling instead of adding a second line', 
   }
 });
 
+test('setCapoInSource keeps the selector and leaves other instruments alone', () => {
+  const source = '{capo: 1}\n{capo-guitar: 2}\n{capo-piano: 3}\n[C]Hi';
+  assert.equal(readCapo(source), 2);
+  assert.equal(
+    setCapoInSource(source, 5),
+    '{capo: 1}\n{capo-guitar: 5}\n{capo-piano: 3}\n[C]Hi',
+  );
+  assert.equal(setCapoInSource(source, 0), '{capo-piano: 3}\n[C]Hi');
+});
+
 test('setCapoInSource keeps blank lines and indentation below the directive', () => {
   assert.equal(setCapoInSource('{capo: 2}\n\n\n  [D]Hi', 3), '{capo: 3}\n\n\n  [D]Hi');
 });

@@ -53,6 +53,8 @@ interface SourceDirective {
   end: number;
   /** Lower-cased; for `{meta: KEY VALUE}` this is `KEY`. */
   name: string;
+  /** The suffix that limits the directive, `piano` in `{capo-piano: 2}`. */
+  selector: string | null;
   value: string | null;
 }
 
@@ -97,30 +99,51 @@ function sourceDirectives(source: string): SourceDirective[] {
         verbatim = section[1] ?? (section[2] === 't' ? 'tab' : 'grid');
       }
 
+      const selected = /^(capo|meta)-([^-]+)$/.exec(name);
+      const selector = selected?.[2] ?? null;
+      name = selected?.[1] ?? name;
+
       if (name === 'meta' && value !== null) {
         const gap = value.search(/\s/);
         name = (gap === -1 ? value : value.slice(0, gap)).toLowerCase();
         value = gap === -1 ? null : value.slice(gap).trim();
       }
 
-      found.push({ line, start, end, name, value });
+      found.push({ line, start, end, name, selector, value });
       start = end;
     }
   });
   return found;
 }
 
+const DEFAULT_INSTRUMENT = 'guitar';
+
+/** Whether the core applies a directive with `selector` for the default instrument. */
+function isSelected(selector: string | null): boolean {
+  if (selector === null) return true;
+  return selector.endsWith('!')
+    ? selector !== `${DEFAULT_INSTRUMENT}!`
+    : selector === DEFAULT_INSTRUMENT;
+}
+
 /** The `{capo}` directives that set a value; the last one takes effect. */
 function capoDirectives(directives: readonly SourceDirective[]): SourceDirective[] {
-  return directives.filter((d) => d.name === 'capo' && d.value !== null);
+  return directives.filter((d) => d.name === 'capo' && d.value !== null && isSelected(d.selector));
 }
 
 /** The effective `{capo}` value as written, or `null` when it is not a
  * non-negative integer (or there is no directive). */
 function writtenCapo(source: string): number | null {
   const capos = capoDirectives(sourceDirectives(source));
-  const value = capos[capos.length - 1]?.value;
+  return capoNumber(capos[capos.length - 1]?.value);
+}
+
+function capoNumber(value: string | null | undefined): number | null {
   return value != null && /^\+?\d+$/.test(value) ? Number(value) : null;
+}
+
+function capoOffset(capo: number | null): number {
+  return capo === null || capo < 1 || capo > 24 ? 0 : capo;
 }
 
 // Anchor for inserting a new `{capo: N}` next to the other top-of-
@@ -221,8 +244,7 @@ export function readCapo(source: string): number {
  * @see chordSourceEditableUnderTranspose for the gate that consumes this.
  */
 export function capoTransposeOffset(source: string): number {
-  const n = writtenCapo(source);
-  return n === null || n < 1 || n > 24 ? 0 : n;
+  return capoOffset(writtenCapo(source));
 }
 
 const DIRECTIVE_RE = /\{([^{}]*)\}/g;
@@ -256,6 +278,14 @@ function readTransposeValue(raw: string): { semitones: number; forced: boolean }
   return { semitones, forced: match[2] !== undefined && match[2] !== 'k' };
 }
 
+/** Every offset a capo of `source` can have, whichever selectors match. */
+function possibleCapoOffsets(source: string): number[] {
+  const found = directives(source);
+  if (!found.some(({ name }) => name.includes('-'))) return [capoTransposeOffset(source)];
+  const capos = sourceDirectives(source).filter(({ name }) => name === 'capo');
+  return [0, ...capos.map(({ value }) => capoOffset(capoNumber(value)))];
+}
+
 /**
  * Whether source-coordinate chord editing is safe for `source` under a
  * given CLI `transpose`. Editing rewrites the raw `[chord]` tokens by
@@ -266,14 +296,15 @@ function readTransposeValue(raw: string): { semitones: number; forced: boolean }
  * Editing is safe when no position of the song is transposed:
  * `{+config.settings.transpose}` plus `transpose` minus the capo comes to
  * `0`, and every `{transpose}` value, which stacks on top of that, is `0`
- * without an `s` / `f` suffix.
+ * without an `s` / `f` suffix. With selectors, such as `{capo-ukulele: 2}`,
+ * this has to hold whichever of them match.
  */
 export function chordSourceEditableUnderTranspose(
   source: string,
   transpose: number | undefined,
 ): boolean {
-  const shift = (transpose ?? 0) - capoTransposeOffset(source);
-  if (configTransposeOffset(source) + shift !== 0) return false;
+  const shift = configTransposeOffset(source) + (transpose ?? 0);
+  if (possibleCapoOffsets(source).some((capo) => capo !== shift)) return false;
   return directives(source)
     .filter(({ name }) => name === 'transpose' || name.startsWith('transpose-'))
     .every(({ value }) => {
@@ -309,8 +340,9 @@ export function setCapoInSource(source: string, capo: number): string {
     const lines = source.split('\n');
     if (clamped !== CAPO_MIN) {
       const text = lines[effective.line]!;
+      const name = effective.selector === null ? 'capo' : `capo-${effective.selector}`;
       lines[effective.line] =
-        `${text.slice(0, effective.start)}{capo: ${clamped}}${text.slice(effective.end)}`;
+        `${text.slice(0, effective.start)}{${name}: ${clamped}}${text.slice(effective.end)}`;
     } else {
       // Removing only the last one would bring an earlier one into effect.
       let songStart = 0;

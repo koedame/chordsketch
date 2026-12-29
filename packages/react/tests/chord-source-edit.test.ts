@@ -321,7 +321,7 @@ describe('readCapo', () => {
       '  {capo: 2}\n[C]Hello',
       '{start_of_tab}\n{capo: 2}\n{end_of_tab}',
       '{sog}\n{capo: 2}\n{eog}',
-      '{capo-guitar: 2}\n[C]Hello',
+      '{capo-piano: 2}\n[C]Hello',
     ]) {
       expect(readCapo(source), source).toBe(0);
       expect(capoTransposeOffset(source), source).toBe(0);
@@ -338,6 +338,10 @@ describe('readCapo', () => {
       '{capo: +3}',
       '{Meta: CAPO 4}',
       '{meta-guitar: capo 4}',
+      '{capo: 2}\n{capo-guitar: 4}',
+      '{capo: 2}\n{capo-guitar!: 4}',
+      '{capo: 2}\n{capo-piano: 4}',
+      '{capo: 2}\n{capo-piano!: 4}',
       '{title: a}{capo: 5}',
       '{title: a} {capo: 5}',
       '\uFEFF{capo: 5}',
@@ -372,6 +376,14 @@ describe('readCapo', () => {
 });
 
 describe('setCapoInSource', () => {
+  test('keeps the selector of the capo it rewrites and leaves other instruments alone', () => {
+    const source = '{capo: 1}\n{capo-guitar: 2}\n{capo-piano: 3}\n[C]Hi';
+    expect(setCapoInSource(source, 5)).toBe(
+      '{capo: 1}\n{capo-guitar: 5}\n{capo-piano: 3}\n[C]Hi',
+    );
+    expect(setCapoInSource(source, 0)).toBe('{capo-piano: 3}\n[C]Hi');
+  });
+
   test('updates an existing directive in place', () => {
     const source = '{title: Demo}\n{capo: 2}\n[C]Hello';
     expect(setCapoInSource(source, 5)).toBe('{title: Demo}\n{capo: 5}\n[C]Hello');
@@ -992,6 +1004,22 @@ describe('chordSourceEditableUnderTranspose', () => {
     }
     // Cancels only the part of the song the directive covers.
     expect(chordSourceEditableUnderTranspose('[C]La\n{transpose: -2}\n[C]La', 2)).toBe(false);
+  });
+
+  test('NOT editable when a selector can bring a transposing capo into effect', () => {
+    for (const source of [
+      '{capo-guitar: 2}\n[C]La',
+      '{capo-ukulele: 2}\n[C]La',
+      '{meta-ukulele: capo 2}\n[C]La',
+      '{title: a}\n{capo-title: 2}\n[C]La',
+    ]) {
+      expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
+      expect(chordSourceEditableUnderTranspose(source, 2), source).toBe(false);
+    }
+    expect(
+      chordSourceEditableUnderTranspose('{capo: 2}\n{soc-piano}\n{capo: 0}\n{eoc}\n[C]La', 0),
+    ).toBe(false);
+    expect(chordSourceEditableUnderTranspose('{textfont-piano: Courier}\n[C]La', 0)).toBe(true);
   });
 
   test('editable when the file transpose never moves or respells a chord', () => {

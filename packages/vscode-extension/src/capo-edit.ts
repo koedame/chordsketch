@@ -46,6 +46,8 @@ interface SourceDirective {
   end: number;
   /** Lower-cased; for `{meta: KEY VALUE}` this is `KEY`. */
   name: string;
+  /** The suffix that limits the directive, `piano` in `{capo-piano: 2}`. */
+  selector: string | null;
   value: string | null;
 }
 
@@ -90,22 +92,36 @@ function sourceDirectives(source: string): SourceDirective[] {
         verbatim = section[1] ?? (section[2] === 't' ? 'tab' : 'grid');
       }
 
+      const selected = /^(capo|meta)-([^-]+)$/.exec(name);
+      const selector = selected?.[2] ?? null;
+      name = selected?.[1] ?? name;
+
       if (name === 'meta' && value !== null) {
         const gap = value.search(/\s/);
         name = (gap === -1 ? value : value.slice(0, gap)).toLowerCase();
         value = gap === -1 ? null : value.slice(gap).trim();
       }
 
-      found.push({ line, start, end, name, value });
+      found.push({ line, start, end, name, selector, value });
       start = end;
     }
   });
   return found;
 }
 
+const DEFAULT_INSTRUMENT = 'guitar';
+
+/** Whether the core applies a directive with `selector` for the default instrument. */
+function isSelected(selector: string | null): boolean {
+  if (selector === null) return true;
+  return selector.endsWith('!')
+    ? selector !== `${DEFAULT_INSTRUMENT}!`
+    : selector === DEFAULT_INSTRUMENT;
+}
+
 /** The `{capo}` directives that set a value; the last one takes effect. */
 function capoDirectives(directives: readonly SourceDirective[]): SourceDirective[] {
-  return directives.filter((d) => d.name === 'capo' && d.value !== null);
+  return directives.filter((d) => d.name === 'capo' && d.value !== null && isSelected(d.selector));
 }
 
 /** The effective `{capo}` value as written, or `null` when it is not a
@@ -139,8 +155,9 @@ export function setCapoInSource(source: string, capo: number): string {
     const lines = source.split('\n');
     if (clamped !== CAPO_MIN) {
       const text = lines[effective.line]!;
+      const name = effective.selector === null ? 'capo' : `capo-${effective.selector}`;
       lines[effective.line] =
-        `${text.slice(0, effective.start)}{capo: ${clamped}}${text.slice(effective.end)}`;
+        `${text.slice(0, effective.start)}{${name}: ${clamped}}${text.slice(effective.end)}`;
     } else {
       // Removing only the last one would bring an earlier one into effect.
       let songStart = 0;
