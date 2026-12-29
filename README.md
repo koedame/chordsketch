@@ -416,13 +416,12 @@ The core parsers and renderers are available as separate library crates,
 one set per format. ChordPro:
 
 ```rust
-use chordsketch_chordpro::parse;
-use chordsketch_render_text::render_song;
+use chordsketch_chordpro::RenderOptions;
+use chordsketch_render_text::render;
 
 let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-let song = parse(input).unwrap();
-let text = render_song(&song);
-println!("{text}");
+let result = render(input, &RenderOptions::new()).expect("input within the size limit");
+println!("{}", result.output);
 ```
 
 iReal Pro:

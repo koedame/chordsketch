@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the Rust text, HTML and PDF renderers have one API.** Each crate
+  offers `render(input, &RenderOptions)` for ChordPro source and
+  `render_songs(&[Song], &RenderOptions)` for parsed songs, and both return the
+  output with its warnings. `RenderOptions` holds the transposition, the
+  configuration and the image folders. The HTML crate keeps `render_body`,
+  `render_songs_body` and `css` for pages of your own. The `render_song*`,
+  `*_with_transpose`, `*_with_warnings`, `try_render` and
+  `render_songs_with_image_dirs` functions and the `MAX_WARNINGS` re-exports
+  are removed. `render` now draws every song of the source, leaves out a line
+  it cannot parse and reports it as a warning instead of returning a parse
+  error, and prints nothing to standard error. The CLI and the bindings behave
+  as before. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#one-api-for-the-renderers).
 - **Breaking: Rust types that can grow are `#[non_exhaustive]`.** The public
   enums and structs of the Rust crates that can gain variants or fields are
   now `#[non_exhaustive]`, so that adding one after 1.0.0 is not a breaking
@@ -371,8 +384,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: the PDF renderer of the CLI reads `{image}` files next to the
   song** (changes where relative image paths are looked up). They were looked
   up in the directory the command ran in, so a song rendered from elsewhere
-  lost its pictures. `chordsketch_render_pdf::render_songs_with_image_dirs`
-  takes the directory of each song. See
+  lost its pictures. Rust callers of the PDF renderer give the directory of
+  each song in `RenderOptions::image_dirs`. See
   [the migration note](docs/migration/v0.12.md#images-in-pdf-output).
 - **PDF output no longer loses lyrics at the right edge.** Long lyrics, chord
   lines, comments, titles and section labels wrap between words, inside the

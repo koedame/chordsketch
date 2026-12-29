@@ -17,26 +17,23 @@ input — language choice does not change rendering semantics.
 
 ## Rust
 
-The renderer crates take a `&[Song]` (parsed by
-`chordsketch-chordpro`) plus an optional transpose offset and a
-`Config`. Use the convenience helpers to skip the hand-wired
-config / transpose:
+The three renderer crates have the same two functions. `render` takes the
+ChordPro source, and `render_songs` takes songs already parsed by
+`chordsketch-chordpro`. Both take a `RenderOptions` (transpose, `Config`,
+image folders) and return the output together with the warnings.
 
 ```rust
-use chordsketch_chordpro::parse;
-use chordsketch_render_html::render_song;
-use chordsketch_render_text::render_song as render_text;
-use chordsketch_render_pdf::render_song as render_pdf;
+use chordsketch_chordpro::RenderOptions;
 
-let song = parse(input)?;
-let html: String     = render_song(&song);
-let text: String     = render_text(&song);
-let pdf:  Vec<u8>    = render_pdf(&song);
+let options = RenderOptions::new();
+let html: String  = chordsketch_render_html::render(input, &options)?.output;
+let text: String  = chordsketch_render_text::render(input, &options)?.output;
+let pdf:  Vec<u8> = chordsketch_render_pdf::render(input, &options)?.output;
 ```
 
-For multi-song input (`{new_song}` separator) parse with
-`chordsketch_chordpro::parse_multi(input)` and pass the resulting
-`Vec<Song>` to the `render_songs` family.
+`render` draws every song of a multi-song source (`{new_song}` separator).
+It fails only when the source is over the input size limit; a line that
+cannot be parsed is left out and reported as a `parse-error` warning.
 
 API reference: [docs.rs/chordsketch-render-html](https://docs.rs/chordsketch-render-html),
 [`-text`](https://docs.rs/chordsketch-render-text),
