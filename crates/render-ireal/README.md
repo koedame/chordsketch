@@ -144,15 +144,19 @@ divided into:
   absent), style + key (left, beneath the title; falls back to
   iReal Pro's "Medium Swing" default when style is unset).
 - **Bar grid** — bars laid out 4-per-row. Each
-  cell carries a centred chord-name `<text>` whose `<tspan>` runs
+  cell carries its chord names as `<text>` runs placed by beat, whose `<tspan>`s
   apply iReal Pro's typography convention: root + accidental at
   base size, quality / extensions raised as superscript at a
   smaller size, slash + bass returning to base size on the original
   baseline. Trailing cells in a section's last row are filled with
   empty placeholders so the visible grid stays a clean rectangle.
   Music-symbol glyphs sit in the same band as the section label
-  / ending bracket and are drawn last so they layer on top of any
-  overlap.
+  and ending bracket.
+
+Nothing on the grid is drawn over anything else. Each row is given the room
+its section labels, ending brackets, symbols and staff text need; chords and
+notes that do not fit side by side are narrowed; and a chart taller than the
+page is scaled down as a whole, to 60% at the least.
 
 ## Roadmap
 
