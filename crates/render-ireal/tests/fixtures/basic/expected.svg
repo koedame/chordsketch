@@ -15,7 +15,7 @@
     <circle cx="546" cy="183" r="2" fill="black" class="barline-repeat-dot"/>
     <line x1="552" y1="143" x2="552" y2="207" stroke="black" stroke-width="1" class="barline-repeat-thin"/>
     <line x1="555" y1="143" x2="555" y2="207" stroke="black" stroke-width="3" class="barline-repeat-thick"/>
-    <text x="54" y="182" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="54" y="182" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.3" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <text x="26" y="171" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-num">4</text>
     <line x1="20" y1="176" x2="32" y2="176" stroke="black" stroke-width="1" class="time-sig-rule"/>
     <text x="26" y="189" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-denom">4</text>

@@ -43,6 +43,23 @@ pub(crate) fn fit(items: &[Item], left: i32, right: i32, scale: f32) -> Fit {
     Fit { xs, scale }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Fonts {
+    Viewer,
+    #[cfg(any(test, feature = "png", feature = "pdf"))]
+    Bundled,
+}
+
+pub(crate) fn width_attr(fonts: Fonts, width: f32) -> String {
+    match fonts {
+        Fonts::Viewer => {
+            format!(" textLength=\"{width:.1}\" lengthAdjust=\"spacingAndGlyphs\"")
+        }
+        #[cfg(any(test, feature = "png", feature = "pdf"))]
+        Fonts::Bundled => String::new(),
+    }
+}
+
 pub(crate) fn narrow_attr(x: i32, scale: f32) -> String {
     if scale < 1.0 {
         format!(

@@ -134,6 +134,7 @@ pub use chord_typography::{
     CHORD_TYPOGRAPHY_FORMAT_VERSION, ChordTypography, SpanKind, TypographySpan,
     chord_to_typography, chord_typography_json,
 };
+use fit::{Fonts, width_attr};
 use layout::{BarCoord, Layout, compute_layout};
 use metrics::{Face, text_width};
 use page::{GRID_TOP, MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};
@@ -179,8 +180,12 @@ pub struct RenderOptions {}
 /// the y-coordinate arithmetic.
 #[must_use = "rendering produces a string the caller is expected to consume"]
 pub fn render_svg(song: &IrealSong, _options: &RenderOptions) -> String {
+    svg_document(song, Fonts::Viewer)
+}
+
+pub(crate) fn svg_document(song: &IrealSong, fonts: Fonts) -> String {
     let mut out = String::from(XML_DECLARATION);
-    write_chart(&mut out, song, None);
+    write_chart(&mut out, song, None, fonts);
     out
 }
 
@@ -188,7 +193,7 @@ const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 
 /// Writes the `<svg>` element of one chart. `top` places it inside an outer
 /// SVG document.
-fn write_chart(out: &mut String, song: &IrealSong, top: Option<u64>) {
+fn write_chart(out: &mut String, song: &IrealSong, top: Option<u64>, fonts: Fonts) {
     let mut layout = compute_layout(song);
     annotations::make_room(song, &mut layout);
     let position = top.map_or_else(String::new, |y| format!("y=\"{y}\" "));
@@ -198,7 +203,7 @@ height=\"{PAGE_HEIGHT}\" viewBox=\"0 0 {PAGE_WIDTH} {PAGE_HEIGHT}\">\n"
     ));
     write_page_frame(out);
     write_header(out, song);
-    write_grid(out, song, &layout);
+    write_grid(out, song, &layout, fonts);
     out.push_str("</svg>\n");
 }
 
@@ -265,7 +270,7 @@ stroke=\"#E8E6EA\" stroke-width=\"1\"/>\n",
     ));
 }
 
-fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
+fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout, fonts: Fonts) {
     if layout.bars.is_empty() && layout.trailing_empties.is_empty() {
         return;
     }
@@ -340,7 +345,7 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
             _ => 0,
         };
         let insets = (chord_inset, pad_left, pad_right);
-        write_bar_chord_text(out, cell, chords, meter.numerator(), insets);
+        write_bar_chord_text(out, cell, chords, meter.numerator(), insets, fonts);
     }
 
     // Trailing empties stay invisible — the engraved chart
@@ -365,7 +370,7 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     // the bar at `*74`; emit after music symbols so an above-the-
     // bar caption can layer correctly when both happen on the same
     // bar.
-    out.push_str(&staff_texts::render_staff_texts(song, layout));
+    out.push_str(&staff_texts::render_staff_texts(song, layout, fonts));
     out.push_str("  </g>\n");
 }
 
@@ -432,6 +437,7 @@ fn write_bar_chord_text(
     chords: &[BarChord],
     beats_per_bar: u8,
     (left_inset, pad_left, pad_right): (i32, i32, i32),
+    fonts: Fonts,
 ) {
     if chords.is_empty() {
         return;
@@ -514,7 +520,7 @@ fn write_bar_chord_text(
         inner_right - pad_right,
         scale_pct,
     );
-    for ((base, typography, _), chord_x) in drawn.iter().zip(&placed.xs) {
+    for ((base, typography, item), chord_x) in drawn.iter().zip(&placed.xs) {
         let transform_attr = fit::narrow_attr(*chord_x, placed.scale);
         // Pause-slash repeats render as a single forward-slash glyph
         // in place of chord typography — the iReal Pro spec's
@@ -522,18 +528,20 @@ fn write_bar_chord_text(
         // same baseline as a chord root, sized to match, so packed
         // bars like `|C7,p,p,p,|` line up cleanly.
         let Some(typography) = typography else {
+            let width_attr = width_attr(fonts, item.width);
             out.push_str(&format!(
                 "    <text x=\"{chord_x}\" y=\"{base_y}\" font-family=\"Roboto, sans-serif\" \
-font-weight=\"700\" font-size=\"{base}\" class=\"chord slash-repeat\"{transform_attr}>/</text>\n",
+font-weight=\"700\" font-size=\"{base}\" class=\"chord slash-repeat\"{width_attr}{transform_attr}>/</text>\n",
             ));
             continue;
         };
+        let mut spans = String::new();
+        let unused_advance = write_chord_spans(&mut spans, typography, *base);
+        let width_attr = width_attr(fonts, item.width - unused_advance as f32);
         out.push_str(&format!(
             "    <text x=\"{chord_x}\" y=\"{base_y}\" font-family=\"Roboto, sans-serif\" \
-font-weight=\"700\" font-size=\"{base}\" class=\"chord\"{transform_attr}>",
+font-weight=\"700\" font-size=\"{base}\" class=\"chord\"{width_attr}{transform_attr}>{spans}</text>\n",
         ));
-        write_chord_spans(out, typography, *base);
-        out.push_str("</text>\n");
     }
 }
 
@@ -560,7 +568,7 @@ fn chord_width(typography: &ChordTypography, base_size: i32) -> f32 {
         .sum()
 }
 
-fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: i32) {
+fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: i32) -> i32 {
     // Cumulative `dy` cursor position. SVG `dy` is relative to the
     // previous span's baseline, so each transition between baseline
     // states must emit the inverse of the previous shift before
@@ -665,6 +673,7 @@ fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: 
             }
         }
     }
+    pending_dx
 }
 
 /// Returns the library version (the workspace `Cargo.toml`

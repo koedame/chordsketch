@@ -334,7 +334,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   staff text, including a note above a change of time signature. A chart too
   tall for the page is scaled down, to 60% at the least. A raised staff text is now drawn either
   above its row or below it, whichever its raise is nearer to, not at the
-  height the raise names.
+  height the raise names. Each chord and staff text in the SVG states its
+  width, so a viewer that lacks the fonts the chart was measured with cannot
+  run one into the next.
 - A repeat, double or final barline in the middle of a row of an iReal Pro
   chart is drawn; only the last one of the row was.
 - PNG and PDF export of iReal Pro charts draw their text: title, composer,

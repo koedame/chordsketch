@@ -10,7 +10,7 @@
 //! per spec and always sit below the bar.
 
 use crate::annotations::{NOTE_FONT_SIZE, NOTE_LINE_HEIGHT, is_raised, note_body, place_above};
-use crate::fit::narrow_attr;
+use crate::fit::{Fonts, narrow_attr, width_attr};
 use crate::layout::Layout;
 use crate::metrics::{Face, text_width};
 use crate::svg;
@@ -35,7 +35,7 @@ const TEXT_LEFT_INSET: i32 = 4;
 /// another to the right, after whatever else sits above the bar. A note too
 /// wide for its bar is narrowed.
 #[must_use]
-pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
+pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout, fonts: Fonts) -> String {
     let mut out = String::new();
     for (cell, above) in layout.bars.iter().zip(place_above(song, layout)) {
         // Stale `BarCoord` for a bar that no longer exists in the AST:
@@ -77,10 +77,11 @@ pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
             // SVG output stream.
             let escaped = svg::escape_xml(&body);
             let transform = narrow_attr(x, scale);
+            let width_attr = width_attr(fonts, natural);
             out.push_str(&format!(
                 "    <text x=\"{x}\" y=\"{baseline_y}\" font-family=\"serif\" \
 font-size=\"{NOTE_FONT_SIZE}\" \
-font-style=\"italic\" class=\"staff-text\"{transform}>{escaped}</text>\n",
+font-style=\"italic\" class=\"staff-text\"{width_attr}{transform}>{escaped}</text>\n",
             ));
         }
     }
@@ -119,7 +120,7 @@ mod tests {
         let mut song = IrealSong::new();
         song.sections.push(section('A', vec![Bar::new()]));
         let layout = compute_layout(&song);
-        assert!(render_staff_texts(&song, &layout).is_empty());
+        assert!(render_staff_texts(&song, &layout, Fonts::Bundled).is_empty());
     }
 
     #[test]
@@ -130,7 +131,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("solo break")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains("class=\"staff-text\""),
             "expected staff-text class, got {svg:?}"
@@ -151,7 +152,7 @@ mod tests {
             ])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">8x<"),
             "expected `8x` rendered between `<text>` tags, got {svg:?}"
@@ -169,7 +170,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("さくら")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">さくら</text>"),
             "expected `さくら` in SVG output, got {svg:?}"
@@ -189,7 +190,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("a & b < c")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">a &amp; b &lt; c</text>"),
             "expected XML-escaped body, got {svg:?}"
@@ -210,7 +211,7 @@ mod tests {
         ));
         let layout = compute_layout(&song);
         let cell = &layout.bars[0];
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let default_y = below_baseline_y(cell.y, cell.height);
         assert!(
             svg.contains(&format!("y=\"{default_y}\"")),
@@ -227,7 +228,7 @@ mod tests {
         ));
         let layout = compute_layout(&song);
         let cell = &layout.bars[0];
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let above_y = cell.y - ABOVE_ANCHOR_GAP;
         assert!(
             svg.contains(&format!("y=\"{above_y}\"")),
@@ -248,7 +249,7 @@ mod tests {
             ])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let cell = &layout.bars[0];
         let first_y = below_baseline_y(cell.y, cell.height);
         let second_y = first_y + NOTE_LINE_HEIGHT;

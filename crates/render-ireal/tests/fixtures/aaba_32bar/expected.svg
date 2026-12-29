@@ -7,77 +7,77 @@
   <line x1="40" y1="112" x2="555" y2="112" stroke="#E8E6EA" stroke-width="1"/>
   <g class="bar-grid">
     <line x1="40" y1="133" x2="40" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="133" x2="168" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="133" x2="296" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="30.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="133" x2="424" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="133" x2="555" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="40" y1="197" x2="40" y2="261" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="197" x2="168" y2="261" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.0" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="197" x2="296" y2="261" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="29.6" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="197" x2="424" y2="261" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="197" x2="555" y2="261" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="236" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="38.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="40" y1="280" x2="40" y2="344" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="280" x2="168" y2="344" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="280" x2="296" y2="344" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="30.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="280" x2="424" y2="344" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="280" x2="555" y2="344" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="319" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="40" y1="344" x2="40" y2="408" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="344" x2="168" y2="408" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.0" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="344" x2="296" y2="408" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="29.6" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="344" x2="424" y2="408" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="344" x2="555" y2="408" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="383" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="38.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="40" y1="427" x2="40" y2="491" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="48" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="168" y1="427" x2="168" y2="491" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="176" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="30.0" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="296" y1="427" x2="296" y2="491" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">G</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="304" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="42.8" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">G</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="424" y1="427" x2="424" y2="491" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="427" x2="555" y2="491" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="432" y="466" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.3" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="40" y1="491" x2="40" y2="555" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="48" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="26.8" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="168" y1="491" x2="168" y2="555" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="176" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="296" y1="491" x2="296" y2="555" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="304" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.3" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="424" y1="491" x2="424" y2="555" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="491" x2="555" y2="555" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="432" y="530" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="26.8" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="40" y1="574" x2="40" y2="638" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="574" x2="168" y2="638" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="574" x2="296" y2="638" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="30.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="574" x2="424" y2="638" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="574" x2="555" y2="638" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="613" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.7" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="40" y1="638" x2="40" y2="702" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="48" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="48" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.4" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="638" x2="168" y2="702" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="36.0" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">F</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="638" x2="296" y2="702" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="304" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="29.6" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">B</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <line x1="424" y1="638" x2="424" y2="702" stroke="black" stroke-width="1" class="barline-single"/>
     <line x1="555" y1="638" x2="555" y2="702" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="432" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="432" y="677" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="38.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">E</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <text x="26" y="161" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-num">4</text>
     <line x1="20" y1="166" x2="32" y2="166" stroke="black" stroke-width="1" class="time-sig-rule"/>
     <text x="26" y="179" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-denom">4</text>

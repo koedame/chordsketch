@@ -10,17 +10,17 @@
     <line x1="43" y1="133" x2="43" y2="197" stroke="black" stroke-width="1" class="barline-repeat-thin"/>
     <circle cx="49" cy="157" r="2" fill="black" class="barline-repeat-dot"/>
     <circle cx="49" cy="173" r="2" fill="black" class="barline-repeat-dot"/>
-    <text x="54" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
+    <text x="54" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="41.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">C</tspan><tspan class="chord-ext" font-size="16" dy="5">Δ7</tspan></text>
     <line x1="168" y1="133" x2="168" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="176" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="176" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.9" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">A</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="296" y1="133" x2="296" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
-    <text x="304" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
+    <text x="304" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="39.2" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">D</tspan><tspan class="chord-ext" font-size="16" dy="5">−7</tspan></text>
     <line x1="424" y1="133" x2="424" y2="197" stroke="black" stroke-width="1" class="barline-single"/>
     <circle cx="546" cy="157" r="2" fill="black" class="barline-repeat-dot"/>
     <circle cx="546" cy="173" r="2" fill="black" class="barline-repeat-dot"/>
     <line x1="552" y1="133" x2="552" y2="197" stroke="black" stroke-width="1" class="barline-repeat-thin"/>
     <line x1="555" y1="133" x2="555" y2="197" stroke="black" stroke-width="3" class="barline-repeat-thick"/>
-    <text x="432" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord"><tspan class="chord-root">G</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
+    <text x="432" y="172" font-family="Roboto, sans-serif" font-weight="700" font-size="32" class="chord" textLength="31.0" lengthAdjust="spacingAndGlyphs"><tspan class="chord-root">G</tspan><tspan class="chord-ext" font-size="16" dy="5">7</tspan></text>
     <text x="26" y="161" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-num">4</text>
     <line x1="20" y1="166" x2="32" y2="166" stroke="black" stroke-width="1" class="time-sig-rule"/>
     <text x="26" y="179" font-family="serif" font-weight="700" font-size="16" text-anchor="middle" class="time-sig-denom">4</text>

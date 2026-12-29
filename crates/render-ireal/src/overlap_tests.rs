@@ -3,9 +3,11 @@ use chordsketch_ireal::{
     IrealSong, JumpTarget, MusicalSymbol, Section, SectionLabel, StaffText, TimeSignature,
 };
 
+use crate::fit::Fonts;
 use crate::fonts::usvg_options;
+use crate::metrics::{Face, text_width};
 use crate::page::{PAGE_HEIGHT, PAGE_WIDTH};
-use crate::{RenderOptions, render_svg};
+use crate::{RenderOptions, render_svg, svg_document};
 
 #[cfg(not(feature = "png"))]
 use svg2pdf::usvg;
@@ -121,7 +123,7 @@ fn overlaps(svg: &str) -> Vec<String> {
 }
 
 fn assert_no_overlap(song: &IrealSong) {
-    let svg = render_svg(song, &RenderOptions::default());
+    let svg = svg_document(song, Fonts::Bundled);
     let found = overlaps(&svg);
     assert!(
         found.is_empty(),
@@ -183,8 +185,7 @@ fn song(numerator: u8, denominator: u8, sections: Vec<Section>) -> IrealSong {
     built
 }
 
-#[test]
-fn a_dense_chart_prints_nothing_over_anything_else() {
+fn dense_chart() -> IrealSong {
     let mut first = bar(vec![chord("C", "^7", 1)]);
     first.symbol = Some(MusicalSymbol::Segno);
     let mut coda = bar(vec![chord("Bb", "o7", 1), chord("Eb", "^13b5", 3)]);
@@ -199,7 +200,7 @@ fn a_dense_chart_prints_nothing_over_anything_else() {
     ending_2.symbol = Some(MusicalSymbol::Fermata);
     let mut b_first = bar(vec![chord("C", "69", 1)]);
     b_first.time_signature = TimeSignature::new(5, 8);
-    assert_no_overlap(&song(
+    song(
         3,
         4,
         vec![
@@ -216,7 +217,65 @@ fn a_dense_chart_prints_nothing_over_anything_else() {
             ),
             section('B', vec![b_first, bar(vec![chord("E", "7alt", 1)])]),
         ],
-    ));
+    )
+}
+
+#[test]
+fn a_dense_chart_prints_nothing_over_anything_else() {
+    assert_no_overlap(&dense_chart());
+}
+
+fn number_after(line: &str, key: &str) -> Option<f32> {
+    let rest = line.split_once(key)?.1;
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
+    rest[..end].parse().ok()
+}
+
+#[test]
+fn chords_and_notes_hold_a_viewer_font_to_the_width_they_were_given() {
+    let chart = dense_chart();
+    let shown = render_svg(&chart, &RenderOptions::default());
+    let mut before: Option<(f32, f32)> = None;
+    let mut held = 0;
+    for line in shown
+        .lines()
+        .filter(|l| l.contains("class=\"chord\"") || l.contains("class=\"staff-text\""))
+    {
+        assert!(
+            line.contains(" lengthAdjust=\"spacingAndGlyphs\""),
+            "{line}"
+        );
+        let x = number_after(line, " x=\"").expect("x");
+        let y = number_after(line, " y=\"").expect("y");
+        let length = number_after(line, " textLength=\"").expect("textLength");
+        let scale = number_after(line, " scale(").unwrap_or(1.0);
+        if let Some((row, end)) = before {
+            assert!(row != y || end <= x, "{end} runs into {line}");
+        }
+        before = Some((y, x + length * scale));
+        held += 1;
+    }
+    assert!(held > 10, "{shown}");
+    assert!(!svg_document(&chart, Fonts::Bundled).contains("textLength"));
+}
+
+#[test]
+fn a_chord_ending_in_a_stacked_quality_is_as_wide_as_the_text_advances() {
+    let svg = render_svg(
+        &song(
+            4,
+            4,
+            vec![section('A', vec![bar(vec![chord("F", "7b13b9", 1)])])],
+        ),
+        &RenderOptions::default(),
+    );
+    let line = svg
+        .lines()
+        .find(|l| l.contains("class=\"chord\""))
+        .expect("a chord");
+    let length = number_after(line, " textLength=\"").expect("textLength");
+    let advance = text_width("F", Face::Chord, 32) + text_width("\u{266D}9", Face::Chord, 13);
+    assert!((length - advance).abs() <= 1.0, "{length} {advance} {line}");
 }
 
 #[test]
@@ -316,7 +375,6 @@ fn a_quality_with_two_alterations_prints_no_separator() {
 
 #[test]
 fn estimated_widths_cover_the_glyphs_the_fonts_draw() {
-    use crate::metrics::{Face, text_width};
     for (text, face, family, weight, style) in [
         (
             "F\u{266F}\u{2212}7\u{266D}5/C\u{266F}",

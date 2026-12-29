@@ -177,7 +177,9 @@ Perl ChordPro does not draw iReal Pro charts, so this is a limit of
 ChordSketch rather than a difference from it. PNG and PDF export draw text
 only with fonts built into ChordSketch, never with the fonts of the machine,
 so that the result is the same everywhere. SVG output only names font
-families and leaves the choice to the program that shows it.
+families and leaves the choice to the program that shows it (each chord and
+note states the width it was given, so another font cannot run it into its
+neighbour).
 
 - Latin text is set in Roboto and in a subset of Source Serif 4. Japanese,
   Chinese (the common ideographs), Greek and Cyrillic come from Noto Sans CJK
