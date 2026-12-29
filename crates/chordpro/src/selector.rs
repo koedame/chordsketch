@@ -197,7 +197,7 @@ impl SelectorContext {
     pub fn filter_song(&self, song: &Song) -> Song {
         let ignored = || Line::SourceComment(String::new());
         let mut lines = Vec::with_capacity(song.lines.len());
-        let mut metadata = song.metadata.clone();
+        let mut metadata = Metadata::new();
         let mut metadata_so_far = Metadata::new();
         let mut selected_definition = false;
         let mut suppress_depth: usize = 0;
@@ -230,11 +230,11 @@ impl SelectorContext {
             if !matches!(directive.kind, DirectiveKind::Unknown(_)) {
                 crate::parser::Parser::populate_metadata(&mut metadata_so_far, directive);
             }
+            crate::parser::Parser::populate_metadata(&mut metadata, directive);
             if directive.selector.is_none() {
                 lines.push(line.clone());
                 continue;
             }
-            crate::parser::Parser::populate_metadata(&mut metadata, directive);
             selected_definition |= matches!(
                 directive.kind,
                 DirectiveKind::Define | DirectiveKind::ChordDirective
@@ -675,6 +675,21 @@ mod tests {
             ),
             vec!["always"]
         );
+    }
+
+    #[test]
+    fn metadata_set_inside_an_ignored_section_is_not_that_of_the_song() {
+        let song = crate::parse(
+            "{capo: 1}\n{key: C}\n{x: a}\n{start_of_verse-piano}\n{capo: 5}\n{key: G}\n\
+             {end_of_verse}",
+        )
+        .unwrap();
+        let metadata = SelectorContext::new(Some("guitar"), None)
+            .filter_song(&song)
+            .metadata;
+        assert_eq!(metadata.capo.as_deref(), Some("1"));
+        assert_eq!(metadata.keys, vec!["C"]);
+        assert_eq!(metadata.custom, vec![("x".to_string(), "a".to_string())]);
     }
 
     #[test]

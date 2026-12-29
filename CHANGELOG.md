@@ -105,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SelectorContext::matches` and `matches_directive` have a `&Metadata`
   argument, `from_config` gives `guitar` when no instrument is set, and
   `filter_song` returns a song with the same number of lines, in which ignored
-  lines are empty source comments and kept directives have no selector.
+  lines are empty source comments, kept directives have no selector, and the
+  metadata is that of the kept directives only.
   `selector::apply_selectors` filters a song the way the renderers do.
 - **Breaking: functions that returned a `String` error return a type.**
   `Config::preset_or_inline` returns `ConfigError` (new `Inline` variant),

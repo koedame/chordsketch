@@ -350,6 +350,22 @@ describe('readCapo', () => {
       '{soc}\n{capo: 6}\n{eoc}',
       '{title: a \\} b}{capo: 8}',
       '{capo: 2',
+      '{+config.instrument.type: piano}\n{capo: 1}\n{capo-piano: 3}',
+      '{capo: 1}\n{capo-piano: 3}\n{+config.instrument.type: "Piano"}',
+      '{+config.instrument.type: piano}\n{capo: 1}\n{capo-guitar: 3}',
+      '{capo: 1}\n{start_of_verse-piano}\n{capo: 5}\n{end_of_verse}',
+      '{capo: 1}\n{start_of_verse-piano}\n{capo-guitar: 5}\n{end_of_verse}\n{capo: 6}',
+      '{capo: 1}\n{sov-piano}\n{soc}\n{eoc}\n{capo: 5}\n{eov}',
+      '{capo: 1}\n{start_of_intro-guitar}\n{capo: 5}\n{end_of_intro}',
+      '{title: x}\n{capo: 1}\n{capo-title: 4}',
+      '{capo: 1}\n{capo-title: 4}\n{title: x}',
+      '{t: x}\n{capo: 1}\n{capo-title!: 4}',
+      '{title: x}\n{title: no}\n{capo: 1}\n{capo-title: 4}',
+      '{artist: x}\n{artist: no}\n{capo: 1}\n{capo-artist: 4}',
+      '{meta: live 1}\n{capo: 1}\n{capo-live: 4}',
+      '{live: 1}\n{capo: 1}\n{capo-live: 4}',
+      '{meta: live Off}\n{capo: 1}\n{capo-live: 4}',
+      '{meta: start_of_verse 1}\n{capo-piano: 4}\n{capo: 3}',
     ]) {
       const ast = JSON.parse(wasm.parseChordpro(source)) as { metadata: { capo: string | null } };
       expect(capoTransposeOffset(source), source).toBe(Number(ast.metadata.capo) || 0);
@@ -376,6 +392,22 @@ describe('readCapo', () => {
 });
 
 describe('setCapoInSource', () => {
+  test('rewrites the capo that applies and leaves the others alone', () => {
+    const piano = '{+config.instrument.type: piano}\n{capo: 1}\n{capo-piano: 3}\n[C]a';
+    expect(setCapoInSource(piano, 7)).toBe(
+      '{+config.instrument.type: piano}\n{capo: 1}\n{capo-piano: 7}\n[C]a',
+    );
+    expect(setCapoInSource(piano, 0)).toBe('{+config.instrument.type: piano}\n[C]a');
+
+    const section = '{capo: 1}\n{start_of_verse-piano}\n{capo: 5}\n{end_of_verse}\n[C]a';
+    expect(setCapoInSource(section, 7)).toBe(section.replace('{capo: 1}', '{capo: 7}'));
+    expect(setCapoInSource(section, 0)).toBe(section.replace('{capo: 1}\n', ''));
+
+    expect(setCapoInSource('{title: x}\n{capo: 1}\n{capo-title: 4}\n[C]a', 7)).toBe(
+      '{title: x}\n{capo: 1}\n{capo-title: 7}\n[C]a',
+    );
+  });
+
   test('keeps the selector of the capo it rewrites and leaves other instruments alone', () => {
     const source = '{capo: 1}\n{capo-guitar: 2}\n{capo-piano: 3}\n[C]Hi';
     expect(setCapoInSource(source, 5)).toBe(
@@ -1020,6 +1052,9 @@ describe('chordSourceEditableUnderTranspose', () => {
       chordSourceEditableUnderTranspose('{capo: 2}\n{soc-piano}\n{capo: 0}\n{eoc}\n[C]La', 0),
     ).toBe(false);
     expect(chordSourceEditableUnderTranspose('{textfont-piano: Courier}\n[C]La', 0)).toBe(true);
+    expect(
+      chordSourceEditableUnderTranspose('{capo: 2}\n{textfont-piano: Courier}\n[C]La', 2),
+    ).toBe(true);
   });
 
   test('editable when the file transpose never moves or respells a chord', () => {
@@ -1570,12 +1605,15 @@ describe('activeKeyAtLine', () => {
     expect(activeKeyAtLine('{KEY:   D }\n[D]x', 2)).toBe('D');
   });
 
-  test('ignores non-key directives, empty keys, and selector-suffixed keys', () => {
+  test('ignores non-key directives and empty keys', () => {
     expect(activeKeyAtLine('{title: Song}\n[C]x', 2)).toBeNull();
     expect(activeKeyAtLine('{key:}\n[C]x', 2)).toBeNull();
-    // A conditional `{key-guitar}` applies only under an instrument filter and
-    // does not define the plain editor view's key.
-    expect(activeKeyAtLine('{key-guitar: G}\n[G]x', 2)).toBeNull();
+  });
+
+  test('honours the keys that the preview applies', () => {
+    expect(activeKeyAtLine('{key: C}\n{key-guitar: G}\n[G]x', 3)).toBe('G');
+    expect(activeKeyAtLine('{key: C}\n{key-piano: G}\n[G]x', 3)).toBe('C');
+    expect(activeKeyAtLine('{key: C}\n{sov-piano}\n{key: G}\n{eov}\n[G]x', 5)).toBe('C');
   });
 
   test('ignores key text the core parser does not treat as a directive', () => {
