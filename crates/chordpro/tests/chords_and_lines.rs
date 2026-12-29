@@ -276,3 +276,13 @@ fn when_a_chord_uses_a_minus_or_caret_it_reads_as_minor_or_major_seventh() {
     assert_eq!(chord_tones("Co7"), chord_tones("Cdim7"));
     assert_eq!(chord_tones("Cminor"), chord_tones("Cm"));
 }
+
+#[test]
+fn words_made_of_a_note_letter_and_o_are_not_chords() {
+    for word in ["Doom", "Foo", "Bom", "Gom", "Cooo", "Dmom"] {
+        assert_eq!(parse_chord(word), None, "{word} is not a chord");
+    }
+    for chord in ["Co", "Co7", "C\u{b0}7", "C\u{f8}7", "Bbo7"] {
+        assert!(parse_chord(chord).is_some(), "{chord} is a chord");
+    }
+}

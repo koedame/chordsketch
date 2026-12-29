@@ -1118,6 +1118,10 @@ fn is_chord_suffix(s: &str) -> bool {
                 }
                 false
             }
+            // The diminished / half-diminished marks come right after the
+            // root (`Co7`, `C°7`, `Cø`); inside a word (`Doom`) they do not
+            // spell a chord.
+            'o' | '\u{b0}' | '\u{ba}' | '\u{f8}' | '\u{d8}' => rest.len() == s.len() && !after.starts_with('m'),
             c => SUFFIX_SYMBOLS.contains(&c) || DECORATIONS.contains(&c),
         };
         if !valid {
