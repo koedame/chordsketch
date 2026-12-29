@@ -64,7 +64,7 @@ pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
                 stack_y += NOTE_LINE_HEIGHT;
                 let room = (cell.width - 2 * TEXT_LEFT_INSET) as f32;
                 let scale = if natural > room {
-                    (room / natural * 100.0).floor() / 100.0
+                    (room / natural * 100.0).floor().max(1.0) / 100.0
                 } else {
                     1.0
                 };
