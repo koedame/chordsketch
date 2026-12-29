@@ -26,7 +26,9 @@ from typing import NamedTuple
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-extract_step_run = importlib.import_module("_action_yml").extract_step_run
+_action_yml = importlib.import_module("_action_yml")
+extract_step_run = _action_yml.extract_step_run
+iter_step_runs = _action_yml.iter_step_runs
 
 WORKFLOWS = SCRIPTS_DIR.parent / ".github" / "workflows"
 VSCE_SETUP = SCRIPTS_DIR.parent / ".github" / "actions" / "vscode-extension-publish-setup" / "action.yml"
@@ -121,6 +123,57 @@ class SplitTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("sha256sum"), "the steps use bash and sha256sum")
+class OnMainGuardTest(unittest.TestCase):
+    """The steps that let only commits on main be published, run as written."""
+
+    GUARDS = [
+        (workflow.name, script)
+        for workflow in sorted(WORKFLOWS.glob("*.yml"))
+        for _, script in iter_step_runs(workflow.read_text())
+        if "merge-base --is-ancestor" in script
+    ]
+
+    def git(self, repo: Path, *args: str) -> None:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+        subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True)
+
+    def clone_with_a_tag_named_like_main(self, root: Path) -> Path:
+        upstream, clone = root / "upstream", root / "clone"
+        upstream.mkdir()
+        self.git(upstream, "init", "--quiet", "--initial-branch=main")
+        self.git(upstream, "commit", "--quiet", "--allow-empty", "-m", "on main")
+        self.git(upstream, "tag", "v1.0.0")
+        self.git(upstream, "switch", "--quiet", "--create", "side")
+        self.git(upstream, "commit", "--quiet", "--allow-empty", "-m", "never merged")
+        self.git(upstream, "tag", "v9.9.9")
+        self.git(upstream, "tag", "origin/main")
+        self.git(upstream, "switch", "--quiet", "main")
+        subprocess.run(["git", "clone", "--quiet", str(upstream), str(clone)], check=True, capture_output=True)
+        return clone
+
+    def test_every_publishing_workflow_has_a_guard(self) -> None:
+        self.assertLessEqual(
+            {"desktop-release.yml", "kotlin.yml", "publish-registries.yml", "python.yml", "ruby.yml"},
+            {workflow for workflow, _ in self.GUARDS},
+        )
+
+    def test_when_a_tag_is_named_like_main_only_commits_on_main_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            clone = self.clone_with_a_tag_named_like_main(Path(scratch))
+            for tag, passes in (("v1.0.0", True), ("v9.9.9", False)):
+                self.git(clone, "checkout", "--quiet", f"refs/tags/{tag}")
+                for number, (workflow, script) in enumerate(self.GUARDS):
+                    with self.subTest(workflow=workflow, guard=number, tag=tag):
+                        done = subprocess.run(
+                            ["bash", "-euo", "pipefail", "-c", script],
+                            cwd=clone,
+                            env={**os.environ, "TAG": tag},
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
+
+
 class RecordedFilesTest(unittest.TestCase):
     def step(self, workflow: str, job: str, name: str, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
         script = extract_step_run(job_block(workflow, job), name)

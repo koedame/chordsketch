@@ -474,7 +474,7 @@ jobs:
             echo "::error::${TAG} is not a tag of this repository"
             exit 1
           }
-          git merge-base --is-ancestor "$commit" origin/main || {
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::${TAG} is not on main: only commits on main are released"
             exit 1
           }
