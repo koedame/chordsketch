@@ -538,7 +538,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   column block was opened inside the section and closed after it, so the tags
   did not nest and everything after the section fell out of the columns or
   into the wrong one. The section is now continued inside the new columns,
-  without repeating its heading.
+  without repeating its heading. A section that is never closed ends with the
+  song, and an `{end_of_...}` with no open section writes nothing.
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the
   title, and the text after `{columns: 1}` was drawn over the first column.

@@ -289,7 +289,7 @@ fn render_song_body_into(
 
     // Tracks whether a multi-column div is currently open.
     let mut columns_open = false;
-    let mut open_section: Option<String> = None;
+    let mut open_sections: Vec<String> = Vec::new();
     // Buffer for collecting SVG section content. Content is sanitized as a
     // single string on EndOfSvg to prevent multi-line tag splitting bypasses.
     let mut svg_buf: Option<String> = None;
@@ -635,9 +635,7 @@ fn render_song_body_into(
                         if !columns_open && n == 1 {
                             continue;
                         }
-                        if open_section.is_some() {
-                            html.push_str("</section>\n");
-                        }
+                        html.push_str(&"</section>\n".repeat(open_sections.len()));
                         if columns_open {
                             html.push_str("</div>\n");
                         }
@@ -648,7 +646,7 @@ fn render_song_body_into(
                                 "<div style=\"column-count: {n};column-gap: 2em;\">"
                             );
                         }
-                        if let Some(tag) = &open_section {
+                        for tag in &open_sections {
                             let _ = writeln!(html, "{tag}");
                         }
                     }
@@ -796,13 +794,18 @@ fn render_song_body_into(
                     }
                 }
                 if directive.kind.is_section_start() {
-                    open_section = html[rendered_from..]
-                        .lines()
-                        .next()
-                        .filter(|tag| tag.starts_with("<section"))
-                        .map(str::to_string);
-                } else if directive.kind.is_section_end() {
-                    open_section = None;
+                    open_sections.extend(
+                        html[rendered_from..]
+                            .lines()
+                            .next()
+                            .filter(|tag| tag.starts_with("<section"))
+                            .map(str::to_string),
+                    );
+                } else if directive.kind.is_section_end()
+                    && html[rendered_from..].starts_with("</section>")
+                    && open_sections.pop().is_none()
+                {
+                    html.truncate(rendered_from);
                 }
             }
             Line::Comment(style, text) => {
@@ -818,7 +821,7 @@ fn render_song_body_into(
         }
     }
 
-    // Close any open multi-column div.
+    html.push_str(&"</section>\n".repeat(open_sections.len()));
     if columns_open {
         html.push_str("</div>\n");
     }
@@ -3760,6 +3763,52 @@ mod transpose_tests {
             let tags = nested_blocks(&html);
             let sections = tags.iter().filter(|t| t.starts_with("section")).count();
             assert_eq!(sections, 2, "{start}: {html}");
+        }
+    }
+
+    #[test]
+    fn columns_that_end_inside_nested_sections_reopen_every_level() {
+        let html = render(
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_bridge}\nc\n{columns: 1}\n\
+             c\n{end_of_bridge}\nb\n{end_of_chorus}",
+        );
+        assert_eq!(
+            nested_blocks(&html),
+            [
+                "div style=\"column-count: 2;column-gap: 2em;\"",
+                "section class=\"chorus\"",
+                "section class=\"bridge\"",
+                "/section",
+                "/section",
+                "section class=\"chorus\"",
+                "section class=\"bridge\"",
+                "/section",
+                "/section",
+            ]
+        );
+    }
+
+    #[test]
+    fn columns_that_end_after_a_nested_section_keep_the_tags_nested() {
+        let html = render(
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_tab}\ne|--|\n{end_of_tab}\n\
+             {columns: 1}\nb\n{end_of_chorus}",
+        );
+        let chorus = "section class=\"chorus\"";
+        let tags = nested_blocks(&html);
+        assert_eq!(tags.iter().filter(|t| *t == chorus).count(), 2, "{html}");
+    }
+
+    #[test]
+    fn a_section_left_open_or_never_opened_keeps_the_tags_nested() {
+        for source in [
+            "{start_of_chorus}\na",
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_tab}\ne|--|",
+            "a\n{end_of_chorus}\nb",
+            "a\n{end_of_verse}\nb",
+            "a\n{end_of_grid}\nb",
+        ] {
+            nested_blocks(&render(source));
         }
     }
 
