@@ -84,8 +84,18 @@ project-local convention these extensions encode.
 
 | Feature | Default? | Notes |
 |---|---|---|
-| `png` | off | Enables `png::render_png` + `PngOptions` + `PngError`. Pulls in `resvg` and `tiny-skia`. Off by default to keep the SVG-only consumer's transitive-dep surface small. |
-| `pdf` | off | Enables `pdf::render_pdf` + `PdfOptions` + `PdfError`. Pulls in `svg2pdf` (and its transitive `usvg` / `pdf-writer` / `subsetter` stack). Off by default for the same reason as `png`. |
+| `png` | off | Enables `png::render_png` + `PngOptions` + `PngError`. Pulls in `resvg`, `tiny-skia` and `chordsketch-render-pdf` (for its fallback fonts). Off by default to keep the SVG-only consumer's transitive-dep surface small. |
+| `pdf` | off | Enables `pdf::render_pdf` + `PdfOptions` + `PdfError`. Pulls in `svg2pdf` (and its transitive `usvg` / `pdf-writer` / `subsetter` stack) and `chordsketch-render-pdf`. Off by default for the same reason as `png`. |
+
+## Fonts in PNG and PDF
+
+The SVG names `Roboto`, `serif` and `sans-serif` and leaves the glyphs to
+whatever displays it. PNG and PDF export draw text only with fonts built into
+the crates, never with installed fonts: the subsets of Roboto and Source Serif 4
+in `assets/` for Latin text, then the Noto fonts of `chordsketch-render-pdf` for
+music accidentals and Japanese. See
+[known deviations](https://github.com/koedame/chordsketch/blob/main/docs/known-deviations.md#fonts-of-ireal-chart-png-and-pdf-export)
+for the characters none of them has.
 
 ## PNG rasterisation
 
@@ -186,6 +196,13 @@ the OFL text is at `LICENSE-OFL.txt` and the attribution required by
 path data instead of bundling the font binary because the few glyphs it
 needs are a couple of kilobytes as outlines, against a megabyte-scale
 font file.
+
+The fonts in `assets/`, used by PNG and PDF export, are also under the SIL Open
+Font License 1.1: static subsets of Roboto (`assets/OFL-Roboto.txt`) and of
+Source Serif 4 (`assets/OFL-SourceSerif4.txt`). The Source Serif 4 subsets are
+modified versions and are named `ChordSketch Chart Serif`, because `Source` is
+a Reserved Font Name. `scripts/build-ireal-fonts.py` in the repository builds
+all of them.
 
 [bravura]: https://github.com/steinbergmedia/bravura
 [ofl]: https://openfontlicense.org

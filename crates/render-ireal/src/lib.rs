@@ -109,6 +109,8 @@
 mod barlines;
 mod bravura;
 mod chord_typography;
+#[cfg(any(feature = "png", feature = "pdf"))]
+mod fonts;
 mod layout;
 mod markers;
 mod music_symbols;
@@ -121,7 +123,7 @@ mod stack;
 mod staff_texts;
 mod svg;
 
-use chordsketch_ireal::{BarChord, BarChordKind, ChordSize, IrealSong};
+use chordsketch_ireal::{BarChord, BarChordKind, BarLine, ChordSize, IrealSong, TimeSignature};
 
 pub use chord_typography::{
     CHORD_TYPOGRAPHY_FORMAT_VERSION, ChordTypography, SpanKind, TypographySpan,
@@ -273,6 +275,8 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     // its left barline (single by default, or the kind the bar's
     // `start` field declares). The rightmost cell in a row also
     // contributes a right barline at its right edge.
+    let mut meter = song.time_signature;
+    let mut meters = String::new();
     for (idx, cell) in layout.bars.iter().enumerate() {
         let bar = song
             .sections
@@ -296,8 +300,24 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
         if !next_filled_at_same_y {
             out.push_str(&barlines::render_right_barline(cell, end_kind));
         }
+        let change = bar
+            .and_then(|b| b.time_signature)
+            .filter(|&next| next != meter);
+        meter = change.unwrap_or(meter);
+        let mut chord_inset = 0;
+        if idx == 0 || (change.is_some() && cell.x == MARGIN_X) {
+            write_time_signature(&mut meters, meter, cell.x - 14, cell);
+        } else if change.is_some() {
+            let past_dots = if start_kind == BarLine::OpenRepeat {
+                8
+            } else {
+                0
+            };
+            write_time_signature(&mut meters, meter, cell.x + 14 + past_dots, cell);
+            chord_inset = 20 + past_dots;
+        }
         let chords = chords_for_bar(song, cell);
-        write_bar_chord_text(out, cell, chords, song.time_signature.numerator());
+        write_bar_chord_text(out, cell, chords, meter.numerator(), chord_inset);
     }
 
     // Trailing empties stay invisible — the engraved chart
@@ -309,8 +329,7 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     for _empty in &layout.trailing_empties {
         // intentionally empty — see comment above.
     }
-    // Time signature on line 1.
-    write_time_signature(out, song, layout);
+    out.push_str(&meters);
     // Section labels (black-filled square with letter), ending
     // brackets, and music-symbol glyphs all sit ABOVE the cells in
     // the row's gap area. Paint them last so they layer above the
@@ -327,22 +346,12 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     out.push_str("  </g>\n");
 }
 
-/// Stacked numerator/denominator at the very start of line 1, in
-/// the reserved indent area before the first bar's left barline.
-/// Renders only when the AST carries a non-default time signature
-/// or always — iReal Pro charts always show the time signature on
-/// line 1.
-fn write_time_signature(out: &mut String, song: &IrealSong, layout: &Layout) {
-    let Some(first) = layout.bars.first() else {
-        return;
-    };
-    let num = song.time_signature.numerator();
-    let denom = song.time_signature.denominator();
-    // Centre the digits in the indent area immediately to the left
-    // of the first bar's barline, vertically centred against the
-    // bar's chord row.
-    let cx = first.x - 14;
-    let cy = first.y + first.height / 2;
+/// Stacked numerator/denominator centred on `cx`, against the chord row of
+/// `cell`.
+fn write_time_signature(out: &mut String, meter: TimeSignature, cx: i32, cell: &BarCoord) {
+    let num = meter.numerator();
+    let denom = meter.denominator();
+    let cy = cell.y + cell.height / 2;
     let num_y = cy - 4;
     let denom_y = cy + 14;
     out.push_str(&format!(
@@ -394,7 +403,13 @@ fn chords_for_bar<'a>(song: &'a IrealSong, cell: &BarCoord) -> &'a [BarChord] {
 /// numerator), and emitted as one `<text>` element per chord with
 /// its own `x` anchor. This produces the metric placement the
 /// reference shows without requiring full grid lines.
-fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], beats_per_bar: u8) {
+fn write_bar_chord_text(
+    out: &mut String,
+    cell: &BarCoord,
+    chords: &[BarChord],
+    beats_per_bar: u8,
+    left_inset: i32,
+) {
     if chords.is_empty() {
         return;
     }
@@ -403,9 +418,10 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
     // Inset the beat columns inside the bar so glyphs don't kiss
     // the barlines. 6 px on each side keeps the chord ink clear of
     // the 1 px barline strokes at the bar boundaries.
-    let inner_left = cell.x + 8;
+    let inner_left = cell.x + 8 + left_inset;
     let inner_right = cell.x + cell.width - 4;
     let inner_w = (inner_right - inner_left).max(0);
+    let room = inner_w as f32 / (inner_w + left_inset).max(1) as f32;
     // Chord baseline sits ~62 % of the way down the bar so the
     // engraved cap-line lands roughly at the bar's centre and the
     // descender clears the lower barline area.
@@ -432,6 +448,7 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
     let by_beat = chord_limit <= beats as usize && unique_beats.len() == chord_limit;
     let compact = (chord_limit as i32) > beats || !by_beat;
     let scale_pct: f32 = if compact { 0.7 } else { 1.0 };
+    let scale_pct = (scale_pct * room * 100.0).round() / 100.0;
     for (i, bc) in chords.iter().take(chord_limit).enumerate() {
         let slot = if by_beat {
             let beat = bc.position.beat.get() as i32;
@@ -440,7 +457,7 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
             ((i as i32) * inner_w) / (chord_limit as i32)
         };
         let chord_x = inner_left + slot;
-        let transform_attr = if compact {
+        let transform_attr = if scale_pct < 1.0 {
             // SVG transforms compose right-to-left around the
             // origin: pre-translate to the anchor, scale, then
             // un-translate so the chord stays centred on its slot.

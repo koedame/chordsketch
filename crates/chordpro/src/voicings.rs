@@ -875,19 +875,15 @@ pub fn defined_directive_diagram(
     frets_shown: usize,
 ) -> Option<DefinedDiagram> {
     let definition = song.definition(value);
-    let keys: Vec<u8> = definition
-        .keys
-        .iter()
-        .flatten()
-        .filter_map(|&k| u8::try_from(k).ok().filter(|k| *k <= 127))
-        .collect();
-    if let Some(&root_key) = keys.first() {
-        return Some(DefinedDiagram::Keyboard(KeyboardVoicing {
-            name: definition.name,
-            display_name: definition.display,
-            keys,
-            root_key,
-        }));
+    if definition.diagram_is_off() {
+        return None;
+    }
+    if let Some(offsets) = &definition.keys {
+        let notes = keyboard_notes(&definition.name, offsets);
+        let defines = [(definition.name.clone(), notes)];
+        let mut voicing = lookup_keyboard_voicing(&definition.name, &defines)?;
+        voicing.display_name = definition.display;
+        return Some(DefinedDiagram::Keyboard(voicing));
     }
     let raw = definition.raw?;
     let keyboard = matches!(instrument, "piano" | "keyboard" | "keys");
@@ -1318,6 +1314,19 @@ pub fn keyboard_voicing(chord_name: &str) -> Option<KeyboardVoicing> {
     None
 }
 
+fn keyboard_root(chord_name: &str) -> u8 {
+    60 + crate::chord::root_pitch_class(chord_name).unwrap_or(0)
+}
+
+pub(crate) fn keyboard_notes(chord_name: &str, offsets: &[i32]) -> Vec<i32> {
+    let root = i32::from(keyboard_root(chord_name));
+    offsets
+        .iter()
+        .map(|&offset| root.saturating_add(offset))
+        .filter(|note| (0..=127).contains(note))
+        .collect()
+}
+
 /// Looks up a keyboard voicing by chord name using a prioritised chain.
 ///
 /// # Lookup order
@@ -1334,12 +1343,11 @@ pub fn keyboard_voicing(chord_name: &str) -> Option<KeyboardVoicing> {
 /// - `keyboard_defines` — list of `(name, keys)` pairs from keyboard `{define}`
 ///   directives. Obtain via [`Song::keyboard_defines`](crate::ast::Song::keyboard_defines).
 ///
-/// # Root key convention
+/// # Root key
 ///
-/// When a voicing is constructed from a song-level `{define}` entry, the
-/// **first key in the `keys` list** is treated as the root key. Song authors
-/// should list the root note first (e.g., `{define: Am keys 57 60 64}` where
-/// 57 = A3 is the root). Built-in voicings always have the root first.
+/// For a song-level `{define}` entry, the marked root key is the first key
+/// that sounds the root note of `chord_name`, so an inversion marks the right
+/// key. Built-in voicings list the root first.
 #[must_use]
 pub fn lookup_keyboard_voicing(
     chord_name: &str,
@@ -1364,7 +1372,12 @@ pub fn lookup_keyboard_voicing(
             })
             .collect();
         if !keys_u8.is_empty() {
-            let root = keys_u8[0];
+            let wanted = keyboard_root(chord_name);
+            let root = keys_u8
+                .iter()
+                .copied()
+                .find(|k| k % 12 == wanted % 12)
+                .unwrap_or(wanted);
             return Some(KeyboardVoicing {
                 name: chord_name.to_string(),
                 display_name: None,
@@ -1406,9 +1419,9 @@ pub fn lookup_keyboard_voicing(
 /// condition under which the renderers draw nothing), or when the resolved
 /// diagram sounds no strings/keys.
 ///
-/// `defines` is the song's fretted `{define}` list (as for [`lookup_diagram`]);
-/// it is ignored for keyboard instruments, mirroring the diagram renderers'
-/// current keyboard path. `frets_shown` matches the value passed to the SVG
+/// `defines` lists `(name, body)` pairs, where the body is what follows the
+/// name in a `{define}`; `keys` and `diagram off` apply as they do to the
+/// rendered diagrams. `frets_shown` matches the value passed to the SVG
 /// lookup so the resolved voicing is identical.
 ///
 /// # Examples
@@ -1432,26 +1445,22 @@ pub fn diagram_pitches(
     instrument: &str,
     frets_shown: usize,
 ) -> Option<Vec<u8>> {
+    let tables = crate::ast::DefineTables::from_pairs(defines);
+    if tables
+        .diagrams_off
+        .contains(&crate::chord_diagram_impl::canonical_chord_name(chord_name))
+    {
+        return None;
+    }
     match instrument.to_ascii_lowercase().as_str() {
         "piano" | "keyboard" | "keys" => {
-            // Keyboard diagrams carry no fretted `{define}` data; the SVG path
-            // passes an empty keyboard-defines slice today, so audition the
-            // same built-in / synthesised voicing it draws.
-            let voicing = lookup_keyboard_voicing(chord_name, &[])?;
+            let voicing = lookup_keyboard_voicing(chord_name, &tables.keyboard)?;
             let (keys, _root) =
                 crate::chord_diagram_impl::normalise_keyboard_keys(&voicing.keys, voicing.root_key);
-            // `normalise_keyboard_keys` is length-preserving (maps 1-to-1,
-            // no filtering). This call passes `&[]` for keyboard_defines, so
-            // `lookup_keyboard_voicing` only reaches the curated or synthesiser
-            // paths. Curated voicings always have at least one key (an empty
-            // entry would also break the SVG renderer). The synthesiser path
-            // goes through `chord_pitches`, which always includes the root
-            // interval when it returns `Some`. So `keys` is guaranteed
-            // non-empty here; the `?` above already handles the no-voicing case.
             Some(keys)
         }
         _ => {
-            let data = lookup_diagram(chord_name, defines, instrument, frets_shown)?;
+            let data = lookup_diagram(chord_name, &tables.fretted, instrument, frets_shown)?;
             let tuning = crate::voicing_synth::instrument_tuning(instrument);
             let pitches = data.voiced_pitches(tuning);
             if pitches.is_empty() {

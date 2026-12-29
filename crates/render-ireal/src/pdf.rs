@@ -26,7 +26,7 @@
 //! than the SVG renderer's 4096-bar cap are truncated by the
 //! SVG renderer well before any PDF page would overflow.
 
-use crate::{RenderOptions, render_svg};
+use crate::{RenderOptions, fonts, render_svg};
 use chordsketch_ireal::IrealSong;
 use std::fmt;
 
@@ -96,8 +96,7 @@ impl std::error::Error for PdfError {}
 #[must_use = "the PDF bytes produced by render_pdf are expected to be consumed"]
 pub fn render_pdf(song: &IrealSong, _options: &PdfOptions) -> Result<Vec<u8>, PdfError> {
     let svg = render_svg(song, &RenderOptions::default());
-    let usvg_options = svg2pdf::usvg::Options::default();
-    let tree = svg2pdf::usvg::Tree::from_str(&svg, &usvg_options)
+    let tree = svg2pdf::usvg::Tree::from_str(&svg, &fonts::usvg_options())
         .map_err(|e| PdfError::SvgParse(e.to_string()))?;
 
     let conversion_options = svg2pdf::ConversionOptions::default();

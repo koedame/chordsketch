@@ -220,12 +220,8 @@ export function ChordDiagram({
     ? {
         role: 'button' as const,
         tabIndex: 0,
-        // `aria-label` / `data-chord` name the chord this diagram DEPICTS
-        // (the `chord` prop). For a `{define} display=` override the inline
-        // / grid call sites look the diagram up by — and pass here — the
-        // display spelling, while the audio config they inject auditions
-        // the raw name; the two are intentionally distinct (the label /
-        // hook match the visible glyph, the sound matches the real chord).
+        // `aria-label` / `data-chord` name the chord this diagram was looked
+        // up by (the `chord` prop).
         'aria-label': `Play chord ${chord} (${instrument})`,
         'data-chord': chord,
         onClick: () => handlePlay(),

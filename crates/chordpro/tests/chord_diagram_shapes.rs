@@ -179,7 +179,7 @@ fn a_copy_of_an_earlier_definition_takes_that_shape() {
 
 #[test]
 fn copyall_takes_the_display_name_and_copy_does_not() {
-    let source = "{define: One frets 0 0 0 0 0 0 display=\"Uno\"}\n\
+    let source = "{define: One frets 0 0 0 0 0 0 display \"Uno\"}\n\
                   {define: Two copy One}\n{define: Three copyall One}";
     let displays = parse(source).unwrap().define_displays();
     assert_eq!(displays.get("Two"), None);
@@ -211,7 +211,7 @@ fn copies_that_name_each_other_or_nothing_end() {
 
 #[test]
 fn a_copied_keyboard_definition_takes_the_source_keys() {
-    let song = parse("{define: One keys 60 63 67}\n{define: Two copy One}").unwrap();
+    let song = parse("{define: One keys 0 3 7}\n{define: Two copy One}").unwrap();
     let voicing = lookup_keyboard_voicing("Two", &song.keyboard_defines()).unwrap();
     assert_eq!(voicing.keys, vec![60, 63, 67]);
 }

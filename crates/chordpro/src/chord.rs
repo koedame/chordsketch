@@ -277,6 +277,14 @@ pub fn chord_pitches(chord_name: &str) -> Option<Vec<u8>> {
     Some(pitches)
 }
 
+pub(crate) fn root_pitch_class(chord_name: &str) -> Option<u8> {
+    let note = |length| chord_name.get(..length).and_then(parse_chord);
+    let detail = parse_chord(chord_name)
+        .or_else(|| note(2))
+        .or_else(|| note(1))?;
+    Some(root_semitone(detail.root, detail.root_accidental) % 12)
+}
+
 // ---------------------------------------------------------------------------
 // Key audition (scale + tonic triad)
 // ---------------------------------------------------------------------------

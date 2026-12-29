@@ -31,6 +31,11 @@ export interface ChordproSong {
   metadata: ChordproMetadata;
   /** One entry per source line, starting at `firstLine`. */
   lines: ChordproLine[];
+  /**
+   * Chord names, as spelled in the song, whose `{define}` says `diagram off`.
+   * Left out when there are none.
+   */
+  diagramsOff?: string[];
 }
 
 /** Metadata extracted from `{title}`, `{artist}`, etc. */
@@ -142,7 +147,7 @@ export interface ChordproChord {
   /** Parsed components — `null` when notation could not be recognised. */
   detail: ChordproChordDetail | null;
   /**
-   * Text to show instead of `name`: the `{define}` `display=` override, or
+   * Text to show instead of `name`: the `{define}` `display` override, or
    * the text of an annotation (`[*Coda]`) without its `*`.
    */
   display: string | null;
@@ -173,12 +178,13 @@ export interface ChordproImageAttributes {
 
 export interface ChordproChordDefinition {
   name: string;
-  /** Keyboard MIDI note offsets, when defined as `keys …`. */
+  /** Semitones above the root, when defined as `keys …`. */
   keys: number[] | null;
   copy: string | null;
   copyall: string | null;
   display: string | null;
   format: string | null;
+  diagram: string | null;
   raw: string | null;
   transposable: boolean;
 }

@@ -1807,7 +1807,7 @@ mod tests {
 
     #[test]
     fn test_song_overrides_when_warning_cap_reached_stops_adding_warnings() {
-        use crate::render_result::MAX_WARNINGS;
+        use crate::warning::MAX_WARNINGS;
         let earlier = Warning::new(WarningKind::Unsupported, "earlier warning");
         let mut warnings = vec![earlier; MAX_WARNINGS];
         let overrides = [("not.allowed.a", "1"), ("not.allowed.b", "2")];

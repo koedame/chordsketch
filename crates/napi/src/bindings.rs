@@ -226,7 +226,7 @@ pub fn render_text(
         &input,
         &config,
         transpose,
-        chordsketch_render_text::render_songs_with_warnings,
+        chordsketch_render_text::render_songs,
     ))
 }
 
@@ -242,7 +242,7 @@ pub fn render_html(
         &input,
         &config,
         transpose,
-        chordsketch_render_html::render_songs_with_warnings,
+        chordsketch_render_html::render_songs,
     ))
 }
 
@@ -258,7 +258,7 @@ pub fn render_pdf(
         &input,
         &config,
         transpose,
-        chordsketch_render_pdf::render_songs_with_warnings,
+        chordsketch_render_pdf::render_songs,
     );
     Ok(bytes.into())
 }
@@ -332,7 +332,7 @@ pub fn render_text_with_warnings(
         &input,
         &config,
         transpose,
-        chordsketch_render_text::render_songs_with_warnings,
+        chordsketch_render_text::render_songs,
     );
     Ok(TextRenderWithWarnings {
         output,
@@ -352,7 +352,7 @@ pub fn render_html_with_warnings(
         &input,
         &config,
         transpose,
-        chordsketch_render_html::render_songs_with_warnings,
+        chordsketch_render_html::render_songs,
     );
     Ok(TextRenderWithWarnings {
         output,
@@ -392,7 +392,7 @@ pub fn render_html_body(
         &input,
         &config,
         transpose,
-        chordsketch_render_html::render_songs_body_with_warnings,
+        chordsketch_render_html::render_songs_body,
     ))
 }
 
@@ -408,7 +408,7 @@ pub fn render_html_body_with_warnings(
         &input,
         &config,
         transpose,
-        chordsketch_render_html::render_songs_body_with_warnings,
+        chordsketch_render_html::render_songs_body,
     );
     Ok(TextRenderWithWarnings {
         output,

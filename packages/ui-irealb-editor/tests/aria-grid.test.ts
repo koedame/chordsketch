@@ -774,3 +774,19 @@ describe('live region announces structural edits', () => {
     }
   });
 });
+
+describe('time signature changes', () => {
+  test('a bar that changes the time signature shows the new one and names it', () => {
+    const song = makeSongWithBars(2);
+    song.sections[0]!.bars[1]!.time_signature = { numerator: 3, denominator: 4 };
+    const editor = createIrealbEditor({ initialValue: SAMPLE_URL, wasm: makeStubWasm(song) });
+    try {
+      const cells = editor.element.querySelectorAll('.irealb-editor__bar');
+      expect(cells[1]!.getAttribute('aria-label')).toBe('Edit bar 2 (3/4): C');
+      const meters = editor.element.querySelectorAll('.irealb-editor__bar-meter');
+      expect([...meters].map((m) => m.textContent)).toEqual(['3/4']);
+    } finally {
+      editor.destroy();
+    }
+  });
+});

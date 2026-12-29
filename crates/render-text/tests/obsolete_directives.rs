@@ -8,8 +8,8 @@
 //! contains one.
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line};
-use chordsketch_chordpro::parse;
-use chordsketch_render_text::render_song;
+use chordsketch_chordpro::{RenderOptions, parse};
+use chordsketch_render_text::render_songs;
 
 const BEFORE: &str = "[G]Line before";
 const AFTER: &str = "[C]Line after";
@@ -48,8 +48,9 @@ fn assert_accepted_and_ignored(directive: &str) {
     assert_lyrics(&song.lines[2], "C", "Line after");
 
     let without = parse(&format!("{BEFORE}\n{AFTER}\n")).expect("parse failed");
-    let output = render_song(&song);
-    assert_eq!(output, render_song(&without));
+    let render = |song| render_songs(std::slice::from_ref(song), &RenderOptions::new()).output;
+    let output = render(&song);
+    assert_eq!(output, render(&without));
     assert_eq!(output, "G\nLine before\nC\nLine after\n");
 }
 

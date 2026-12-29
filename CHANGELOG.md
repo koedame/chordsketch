@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the Rust text, HTML and PDF renderers have one API.** Each crate
+  offers `render(input, &RenderOptions)` for ChordPro source and
+  `render_songs(&[Song], &RenderOptions)` for parsed songs, and both return the
+  output with its warnings. `RenderOptions` holds the transposition, the
+  configuration and the image folders. The HTML crate keeps `render_body`,
+  `render_songs_body` and `css` for pages of your own. The `render_song*`,
+  `*_with_transpose`, `*_with_warnings`, `try_render` and
+  `render_songs_with_image_dirs` functions and the `MAX_WARNINGS` re-exports
+  are removed. `render` now draws every song of the source, leaves out a line
+  it cannot parse and reports it as a warning instead of returning a parse
+  error, and prints nothing to standard error. The CLI and the bindings behave
+  as before. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#one-api-for-the-renderers).
+- **Breaking: `{define}` follows the ChordPro specification for `keys`,
+  `display`, `format` and `diagram`.** `keys` values are semitones above the
+  root of the chord (`{define: Am keys 0 3 7}` shows A, C and E), not numbers
+  counted from C. `display` and `format` are written without `=`
+  (`{define: Am display "A minor"}`). `{define: … diagram off}` hides the
+  diagram of that chord. The React renderer looks up and plays a chord by its
+  name, not by its `display` text. In Rust, `Song::keyboard_defines` returns
+  MIDI note numbers, `ChordDefinition` has a `diagram` field, and
+  `diagram_pitches` honours `keys` and `diagram off`; JSON documents carry
+  `diagram` on chord definitions and `diagramsOff` on the song. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#chord-definitions).
 - **Breaking: Rust types that can grow are `#[non_exhaustive]`.** The public
   enums and structs of the Rust crates that can gain variants or fields are
   now `#[non_exhaustive]`, so that adding one after 1.0.0 is not a breaking
@@ -56,7 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: an iReal bar can change the time signature.**
   `chordsketch_ireal::Bar` has a `time_signature` field, and `IrealSong`'s
   `time_signature` is now the one the chart opens with instead of the last one
-  in it. See the [v0.12 migration guide](docs/migration/v0.12.md#time-changes-in-ireal-charts).
+  in it. The chart SVG, `<IrealBarGrid>`, the iReal editor grid and the
+  playground chart now draw each change at the bar where it happens. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#time-changes-in-ireal-charts).
 - **Breaking: chord diagram data changed with the diagram fixes below.**
   `DiagramData::from_raw*` returns `None` for a shape past fret 24 instead of
   clamping it, `DiagramData::fingers` holds a letter finger as its ASCII code
@@ -300,6 +326,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- PNG and PDF export of iReal Pro charts draw their text: title, composer,
+  style, chords, time signatures, section and ending labels and staff text
+  were all missing. The fonts are built in, Japanese included; see
+  [known deviations](docs/known-deviations.md#fonts-of-ireal-chart-png-and-pdf-export)
+  for the scripts they do not cover.
 - Naming a section Chorus, Outro or Bridge in the iReal Pro editors labels it
   with its first letter, the only part an `irealb://` URL can store;
   `serializeIrealb` rejected the chart.
@@ -371,8 +402,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: the PDF renderer of the CLI reads `{image}` files next to the
   song** (changes where relative image paths are looked up). They were looked
   up in the directory the command ran in, so a song rendered from elsewhere
-  lost its pictures. `chordsketch_render_pdf::render_songs_with_image_dirs`
-  takes the directory of each song. See
+  lost its pictures. Rust callers of the PDF renderer give the directory of
+  each song in `RenderOptions::image_dirs`. See
   [the migration note](docs/migration/v0.12.md#images-in-pdf-output).
 - **PDF output no longer loses lyrics at the right edge.** Long lyrics, chord
   lines, comments, titles and section labels wrap between words, inside the
@@ -503,6 +534,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI: converting several files keeps them apart.** When a file did not end
   in a newline, `convert` put `{new_song}` on the same line as its last text.
 
+- **HTML output: `{columns}` inside a section keeps the page intact.** The
+  column block was opened inside the section and closed after it, so the tags
+  did not nest and everything after the section fell out of the columns or
+  into the wrong one. The section is now continued inside the new columns,
+  without repeating its heading. A section that is never closed ends with the
+  song, and an `{end_of_...}` with no open section writes nothing.
 - **PDF output: `{columns}` in the middle of a page no longer overlaps text.**
   The second and later columns started at the top of the page, next to the
   title, and the text after `{columns: 1}` was drawn over the first column.

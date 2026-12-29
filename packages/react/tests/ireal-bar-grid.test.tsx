@@ -384,3 +384,18 @@ describe('<IrealBarGrid> with a playlist', () => {
     });
   });
 });
+
+describe('<IrealBarGrid> time signature changes', () => {
+  test('a bar that changes the time signature shows the new one and names it', async () => {
+    const song = songFixture();
+    const bars = song.sections[0]!.bars;
+    bars.push({ ...bars[0]!, time_signature: { numerator: 3, denominator: 4 } });
+    const stub = makeStub(song);
+    const { container } = render(
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />,
+    );
+    await waitFor(() => expect(screen.getByLabelText('Edit bar 2 (3/4): C-7')).toBeTruthy());
+    const meters = container.querySelectorAll('.chordsketch-ireal-bar-grid__bar-meter');
+    expect([...meters].map((m) => m.textContent)).toEqual(['3/4']);
+  });
+});

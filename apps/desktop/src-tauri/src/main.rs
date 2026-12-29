@@ -5,12 +5,11 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use chordsketch_chordpro::RenderResult;
-use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::input_limit::{
     MAX_INPUT_BYTES, ReadLimitedError, read_to_string_limited,
 };
 use chordsketch_chordpro::parse_multi_lenient;
+use chordsketch_chordpro::{RenderOptions, RenderResult};
 
 /// Parse the supplied ChordPro source, render every song it contains
 /// with the requested transposition, and write the result to `path`.
@@ -24,7 +23,7 @@ use chordsketch_chordpro::parse_multi_lenient;
 /// error message format) does not drift against the other.
 ///
 /// Warning parity with the WASM path (playground / desktop live
-/// preview): both use each renderer's `render_songs_with_warnings`
+/// preview): both use each renderer's `render_songs`
 /// variant, so the warning messages and ordering are identical across
 /// browser, in-process desktop export, and the CLI (see
 /// `crates/wasm/src/lib.rs` `flush_warnings`). Parser warnings are not
@@ -41,7 +40,7 @@ fn render_and_write<R>(
     render: R,
 ) -> Result<Vec<String>, String>
 where
-    R: Fn(&[chordsketch_chordpro::ast::Song], i8, &Config) -> RenderResult<Vec<u8>>,
+    R: Fn(&[chordsketch_chordpro::ast::Song], &RenderOptions) -> RenderResult<Vec<u8>>,
 {
     if path.is_empty() {
         return Err("Refusing to write: destination path is empty".to_string());
@@ -57,10 +56,10 @@ where
             MAX_INPUT_BYTES
         ));
     }
-    let config = Config::defaults();
+    let options = RenderOptions::new().with_transpose(transpose);
     let parse_result = parse_multi_lenient(chordpro);
     let songs: Vec<_> = parse_result.results.into_iter().map(|r| r.song).collect();
-    let result = render(&songs, transpose, &config);
+    let result = render(&songs, &options);
     fs::write(path, result.output).map_err(|e| format!("Failed to write {path}: {e}"))?;
     Ok(result.warnings.into_iter().map(|w| w.message).collect())
 }
@@ -80,7 +79,7 @@ fn export_pdf(
         &path,
         &chordpro,
         transpose.unwrap_or(0),
-        chordsketch_render_pdf::render_songs_with_warnings,
+        chordsketch_render_pdf::render_songs,
     )
 }
 
@@ -99,8 +98,8 @@ fn export_html(
         &path,
         &chordpro,
         transpose.unwrap_or(0),
-        |songs, t, config| {
-            let r = chordsketch_render_html::render_songs_with_warnings(songs, t, config);
+        |songs, options| {
+            let r = chordsketch_render_html::render_songs(songs, options);
             RenderResult::with_warnings(r.output.into_bytes(), r.warnings)
         },
     )
@@ -289,7 +288,7 @@ mod tests {
             "chordsketch-desktop-{}-export.pdf",
             std::process::id()
         ));
-        let err = render_and_write(&target.to_string_lossy(), &source, 0, |_, _, _| {
+        let err = render_and_write(&target.to_string_lossy(), &source, 0, |_, _| {
             RenderResult::new(Vec::new())
         })
         .unwrap_err();

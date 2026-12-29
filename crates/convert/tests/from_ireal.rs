@@ -69,10 +69,11 @@ fn converted_song_renders_via_render_text() {
     // output format (where directives surface, how barlines
     // render) is render-text's own concern; this test guards
     // only the structural integrity of the converter's output.
-    use chordsketch_render_text::render_song;
+    use chordsketch_render_text::render_songs;
     let ireal = parse(TINY_IREAL_URL).expect("parse tiny");
     let song = ireal_to_chordpro(&ireal).expect("convert").output;
-    let text = render_song(&song);
+    let options = chordsketch_chordpro::RenderOptions::new();
+    let text = render_songs(&[song], &options).output;
     assert!(!text.is_empty(), "render-text returned empty");
     // The bar boundaries we emit are inline `|` text segments;
     // they must survive the renderer.
@@ -238,4 +239,22 @@ fn untitled_ending_emits_bare_period_text_marker() {
         !text.contains("0. "),
         "untitled ending must NOT emit a '0.' digit label, got: {text:?}"
     );
+}
+
+#[test]
+fn rendered_text_has_no_trailing_space_when_the_chart_ends_without_a_chord() {
+    let mut chart = parse(TINY_IREAL_URL).expect("parse tiny");
+    for section in &mut chart.sections {
+        for bar in &mut section.bars {
+            bar.chords.clear();
+            bar.no_chord = true;
+        }
+    }
+    let url = chordsketch_ireal::irealb_serialize(&chart);
+
+    let text = chordsketch_convert::strings::irealb_to_chordpro_text(&url)
+        .expect("convert")
+        .output;
+
+    assert!(text.ends_with("N.C.  |\n"), "got: {text:?}");
 }

@@ -39,6 +39,7 @@ mod key;
 mod lexer;
 pub mod notation;
 mod parser;
+mod render_options;
 mod render_result;
 #[path = "rrjson.rs"]
 mod rrjson_impl;
@@ -86,6 +87,7 @@ pub use parser::{
     parse_lenient_with_options, parse_multi, parse_multi_lenient, parse_multi_lenient_with_options,
     parse_multi_with_options, parse_with_options,
 };
+pub use render_options::{RenderError, RenderOptions};
 pub use render_result::RenderResult;
 pub use token::{Position, Span};
 pub use voicings::{
@@ -130,7 +132,7 @@ pub mod internal {
     }
     pub mod render_result {
         pub use crate::render_result::{
-            MAX_WARNINGS, push_warning, render_lenient, validate_ambiguous_chords, validate_capo,
+            push_warning, render_lenient, render_source, validate_ambiguous_chords, validate_capo,
             validate_keys, validate_multiple_capo, validate_strict_key,
         };
     }

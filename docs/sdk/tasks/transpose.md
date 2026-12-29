@@ -24,18 +24,15 @@ Expected: chords become `[A] [A7] [D] [A]`.
 ## Rust
 
 ```rust
-use chordsketch_chordpro::{config::Config, parse};
-use chordsketch_render_html::render_song_with_transpose;
+use chordsketch_chordpro::RenderOptions;
 
-let song = parse(input)?;
-let html: String = render_song_with_transpose(&song, 2, &Config::defaults());
+let options = RenderOptions::new().with_transpose(2);
+let html: String = chordsketch_render_html::render(input, &options)?.output;
 ```
 
-`render_song_with_transpose(&song, 2, &Config::defaults())` is the
-direct API. The `_text` and `_pdf` renderer crates expose the same
-shape (`render_song_with_transpose` returning `String` / `Vec<u8>`).
-
-For multi-song input use `render_songs_with_transpose(&songs, 2, &Config::defaults())`.
+The `_text` and `_pdf` renderer crates take the same `RenderOptions` and
+return `String` / `Vec<u8>` output. For songs already parsed, pass them to
+`render_songs(&songs, &options)`.
 
 ## `@chordsketch/wasm`
 
@@ -119,12 +116,12 @@ namespace is required (lowercase rest).
 - **Saturated transpositions**: A few rendering paths emit a
   warning when transposition produces a chord that the renderer
   cannot place faithfully (e.g. extreme accidental spelling).
-  Structured warning capture is available through the
-  `_with_warnings` variants in every binding: Rust
-  (`render_*_with_warnings`), WASM and NAPI
+  In Rust every render call returns them in the `warnings` field of its
+  result. Structured warning capture in the bindings is available
+  through the `_with_warnings` variants: WASM and NAPI
   (`render*WithWarnings`), and Python / Swift / Kotlin / Ruby
   (`render_*_with_warnings` in the language's naming), which return
-  the rendered output together with a list of warnings. The other
+  the rendered output together with a list of warnings. Their other
   entry points forward warnings to stderr (`console.warn` in WASM).
 
 ## Next step

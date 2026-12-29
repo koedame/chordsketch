@@ -1,6 +1,4 @@
-use chordsketch_chordpro::config::Config;
-use chordsketch_chordpro::parse;
-use chordsketch_render_pdf::render_song_with_warnings;
+use chordsketch_chordpro::{RenderOptions, RenderResult, parse};
 
 const RIGHT_EDGE: f32 = 595.0 - 56.0;
 
@@ -11,8 +9,13 @@ struct Run {
     text: String,
 }
 
+fn render_parsed(input: &str) -> RenderResult<Vec<u8>> {
+    let songs = [parse(input).unwrap()];
+    chordsketch_render_pdf::render_songs(&songs, &RenderOptions::new())
+}
+
 fn render(input: &str) -> Vec<u8> {
-    render_song_with_warnings(&parse(input).unwrap(), 0, &Config::defaults()).output
+    render_parsed(input).output
 }
 
 fn runs(pdf: &[u8]) -> Vec<Run> {
@@ -134,7 +137,7 @@ fn long_comments_and_titles_wrap_inside_the_page() {
 }
 
 fn warnings(input: &str) -> Vec<(String, Option<usize>, String)> {
-    render_song_with_warnings(&parse(input).unwrap(), 0, &Config::defaults())
+    render_parsed(input)
         .warnings
         .into_iter()
         .map(|w| {

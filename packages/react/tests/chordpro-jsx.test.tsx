@@ -39,7 +39,7 @@ const EMPTY_META: ChordproSong['metadata'] = {
   custom: [],
 };
 
-type SongBody = Pick<ChordproSong, 'metadata' | 'lines'>;
+type SongBody = Pick<ChordproSong, 'metadata' | 'lines' | 'diagramsOff'>;
 
 /** Render a document holding one song that starts on the first source line. */
 function renderOneSong(song: SongBody, options?: RenderChordproAstOptions): JSX.Element {
@@ -4301,8 +4301,8 @@ describe('renderChordproAst inline / hover diagrams', () => {
   // before any SVG resolves, since the audio props apply to the
   // loading / not-found branches too).
 
-  // A define-override song: the chord renders/looks-up under its
-  // `display` spelling but must AUDITION the raw `name`.
+  // A define-override song: the chord renders under its `display`
+  // spelling but is looked up and auditioned by the raw `name`.
   function displayOverrideSong(mode: string | null): SongBody {
     return {
       metadata: EMPTY_META,
@@ -4368,6 +4368,35 @@ describe('renderChordproAst inline / hover diagrams', () => {
     fireEvent.click(diagram);
     // Plays the parseable raw name "Am", NOT the "A−" display label.
     expect(play).toHaveBeenCalledWith('Am');
+  });
+
+  test('end-of-song grid: a display-override chord is looked up by its own name', () => {
+    const { container } = render(
+      renderOneSong(displayOverrideSong(null), {
+        chordDiagrams: { instrument: 'guitar' },
+        chordAudio: { enabled: true, play: vi.fn() },
+      }),
+    );
+    const diagram = container.querySelector('.chord-diagrams .chordsketch-diagram--audio');
+    expect(diagram?.getAttribute('data-chord')).toBe('Am');
+  });
+
+  test('a chord listed in diagramsOff gets no grid entry and no inline diagram', () => {
+    const grid = render(
+      renderOneSong(
+        { ...songWithDiagramsValues(null), diagramsOff: ['C'] },
+        { chordDiagrams: { instrument: 'guitar' } },
+      ),
+    );
+    expect(grid.container.querySelector('.chord-diagrams')).toBeNull();
+    const inline = render(
+      renderOneSong(
+        { ...songWithDiagramsValues('inline'), diagramsOff: ['C'] },
+        { chordDiagrams: { instrument: 'guitar' } },
+      ),
+    );
+    expect(inline.container.querySelector('.chord-block-inline-diagram')).toBeNull();
+    expect(inline.container.querySelector('.chord-block .chord')?.textContent).toBe('C');
   });
 
   test('grid diagrams stay inert when chord-audio is off', () => {

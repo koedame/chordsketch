@@ -1,19 +1,6 @@
-//! PDF converter tests.
-//!
-//! Uses **structural** assertions rather than byte- or content-hash
-//! equality. `svg2pdf` embeds the system `fontdb` snapshot in the
-//! output stream when text rendering is required, so a strict byte-
-//! exact snapshot would diverge across runner OSes the same way the
-//! PNG suite would (CI Linux fonts vs developer macOS fonts vs
-//! Windows fonts). Structural checks catch the defect classes the
-//! PDF output is meant to guard against:
-//!
-//! - SVG produced by `render_svg` becomes invalid (parse failure).
-//! - `svg2pdf::to_pdf` stops emitting the `%PDF-` header / `%%EOF`
-//!   trailer.
-//! - PDF dimensions stop matching the SVG viewBox at 72 DPI.
-
 #![cfg(feature = "pdf")]
+
+mod text;
 
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
@@ -146,4 +133,38 @@ fn pdf_error_display_covers_each_variant() {
     let conv = format!("{}", PdfError::Conversion("write failure".into()));
     assert!(conv.contains("PDF conversion failed"));
     assert!(conv.contains("write failure"));
+}
+
+#[test]
+fn text_that_differs_between_two_charts_changes_the_document() {
+    let options = PdfOptions::default();
+    let unchanged: Vec<&str> = text::pairs_differing_only_in_text()
+        .into_iter()
+        .filter(|(_, a, b)| {
+            render_pdf(a, &options).expect("render_pdf")
+                == render_pdf(b, &options).expect("render_pdf")
+        })
+        .map(|(name, _, _)| name)
+        .collect();
+    assert!(unchanged.is_empty(), "not drawn: {unchanged:?}");
+}
+
+#[test]
+fn text_is_set_in_the_bundled_fonts() {
+    let mut song = build_basic_song();
+    song.title = "\u{591C}\u{7A7A}".into();
+    song.sections[0].bars[0].chords[0].chord.root = ChordRoot::new('B', Accidental::Flat).unwrap();
+    let bytes = render_pdf(&song, &PdfOptions::default()).expect("render_pdf");
+    let document = String::from_utf8_lossy(&bytes);
+    let missing: Vec<&str> = [
+        "Roboto",
+        "ChordSketchChartSerif-Bold",
+        "ChordSketchChartSerif-Italic",
+        "NotoSansCJK",
+        "NotoSansJP-Bold",
+    ]
+    .into_iter()
+    .filter(|font| !document.contains(font))
+    .collect();
+    assert!(missing.is_empty(), "not embedded: {missing:?}");
 }

@@ -719,8 +719,8 @@ mod tests {
 
     #[test]
     fn a_chord_is_displayed_as_the_definition_that_applies_says() {
-        let source = "{define-guitar: Am display=\"guitar Am\"}\n\
-                      {define-piano: Am display=\"piano Am\"}\n[Am]Hello";
+        let source = "{define-guitar: Am display \"guitar Am\"}\n\
+                      {define-piano: Am display \"piano Am\"}\n[Am]Hello";
         let song = crate::parse(source).unwrap();
         let displayed = |instrument: &str| {
             let filtered = SelectorContext::new(Some(instrument), None).filter_song(&song);

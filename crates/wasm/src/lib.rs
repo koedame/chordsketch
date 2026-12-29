@@ -64,6 +64,15 @@ pub(crate) fn resolve_config_inner(
     binding_error::resolve_config(opts.config.as_deref())
 }
 
+fn core_options(
+    config: &chordsketch_chordpro::config::Config,
+    transpose: i8,
+) -> chordsketch_chordpro::RenderOptions {
+    chordsketch_chordpro::RenderOptions::new()
+        .with_transpose(transpose)
+        .with_config(config.clone())
+}
+
 /// Forward each warning in a [`RenderResult`] to `console.warn` and
 /// unwrap the output. Single source of truth for the warning side
 /// effect, called by both [`do_render_string`] and [`do_render_bytes`].
@@ -89,12 +98,11 @@ pub(crate) fn do_render_string(
     transpose: i8,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<String>,
 ) -> String {
     flush_warnings(render_lenient(input, |songs| {
-        render_fn(songs, transpose, config)
+        render_fn(songs, &core_options(config, transpose))
     }))
 }
 
@@ -111,12 +119,11 @@ pub(crate) fn do_render_bytes(
     transpose: i8,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<Vec<u8>>,
 ) -> Vec<u8> {
     flush_warnings(render_lenient(input, |songs| {
-        render_fn(songs, transpose, config)
+        render_fn(songs, &core_options(config, transpose))
     }))
 }
 
@@ -128,12 +135,13 @@ pub(crate) fn render_string_with_warnings_core(
     opts: &RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<String>,
 ) -> Result<(String, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let result = render_lenient(input, |songs| render_fn(songs, opts.transpose, &config));
+    let result = render_lenient(input, |songs| {
+        render_fn(songs, &core_options(&config, opts.transpose))
+    });
     Ok((result.output, result.warnings))
 }
 
@@ -148,12 +156,13 @@ pub(crate) fn render_bytes_with_warnings_core(
     opts: &RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<Vec<u8>>,
 ) -> Result<(Vec<u8>, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let result = render_lenient(input, |songs| render_fn(songs, opts.transpose, &config));
+    let result = render_lenient(input, |songs| {
+        render_fn(songs, &core_options(&config, opts.transpose))
+    });
     Ok((result.output, result.warnings))
 }
 
@@ -626,7 +635,7 @@ mod tests {
             input,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_html::render_songs_with_warnings,
+            chordsketch_render_html::render_songs,
         )
     }
 
@@ -645,7 +654,7 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         );
         assert!(!text.is_empty());
         assert!(text.contains("Test"));
@@ -658,7 +667,7 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         );
         assert!(!bytes.is_empty());
         // PDF files start with %PDF
@@ -677,7 +686,7 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_html::render_songs_body_with_warnings,
+            chordsketch_render_html::render_songs_body,
         );
         // Body-only contract — none of the document-level wrappers
         // emitted by `render_html` may appear here.
@@ -697,9 +706,7 @@ mod tests {
 
     #[test]
     fn test_render_html_css_returns_canonical_block() {
-        let css = chordsketch_render_html::render_html_css_with_config(
-            &chordsketch_chordpro::config::Config::defaults(),
-        );
+        let css = chordsketch_render_html::css(&chordsketch_chordpro::config::Config::defaults());
         // Pin the load-bearing selectors that make the
         // chord-over-lyrics layout work.
         assert!(css.contains(".chord-block"));
@@ -807,18 +814,12 @@ mod tests {
     fn test_with_warnings_cores_report_syntax_errors_with_their_position() {
         let input = "{title: T}\n[C]kept\n[G]lost [Am line";
         let opts = RenderOptions::default();
-        let (_, text) = render_string_with_warnings_core(
-            input,
-            &opts,
-            chordsketch_render_text::render_songs_with_warnings,
-        )
-        .unwrap();
-        let (_, pdf) = render_bytes_with_warnings_core(
-            input,
-            &opts,
-            chordsketch_render_pdf::render_songs_with_warnings,
-        )
-        .unwrap();
+        let (_, text) =
+            render_string_with_warnings_core(input, &opts, chordsketch_render_text::render_songs)
+                .unwrap();
+        let (_, pdf) =
+            render_bytes_with_warnings_core(input, &opts, chordsketch_render_pdf::render_songs)
+                .unwrap();
         for warnings in [text, pdf] {
             let position = warnings
                 .iter()
@@ -845,17 +846,15 @@ mod tests {
     fn test_with_warnings_core_renderers_return_output_and_empty_warnings_on_clean_input() {
         let parse = chordsketch_chordpro::parse_multi_lenient(MINIMAL_INPUT);
         let songs: Vec<_> = parse.results.into_iter().map(|r| r.song).collect();
-        let text = chordsketch_render_text::render_songs_with_warnings(
+        let text = chordsketch_render_text::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(!text.output.is_empty());
         assert!(text.warnings.is_empty());
-        let html = chordsketch_render_html::render_songs_with_warnings(
+        let html = chordsketch_render_html::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(html.output.contains("<html"));
         assert!(html.warnings.is_empty());
@@ -871,10 +870,9 @@ mod tests {
     fn test_with_warnings_pdf_renderer_returns_pdf_bytes_on_clean_input() {
         let parse = chordsketch_chordpro::parse_multi_lenient(MINIMAL_INPUT);
         let songs: Vec<_> = parse.results.into_iter().map(|r| r.song).collect();
-        let pdf = chordsketch_render_pdf::render_songs_with_warnings(
+        let pdf = chordsketch_render_pdf::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(pdf.output.starts_with(b"%PDF"));
         assert!(pdf.warnings.is_empty());
@@ -1708,7 +1706,7 @@ mod tests {
         let (output, warnings) = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_html::render_songs_with_warnings,
+            chordsketch_render_html::render_songs,
         )
         .unwrap();
         assert!(output.contains("<html"), "must emit a full HTML document");
@@ -1725,7 +1723,7 @@ mod tests {
         let (_output, warnings) = render_string_with_warnings_core(
             "{title: T}\n{transpose: 100}\n[C]Hello",
             &opts,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap();
         assert!(
@@ -1743,7 +1741,7 @@ mod tests {
         let err = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &opts,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap_err();
         assert!(
@@ -1757,7 +1755,7 @@ mod tests {
         let (output, _) = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap();
         // Text path emits no HTML envelope.
@@ -1771,7 +1769,7 @@ mod tests {
         let (bytes, warnings) = render_bytes_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         )
         .unwrap();
         assert!(bytes.starts_with(b"%PDF"));
@@ -1788,7 +1786,7 @@ mod tests {
         let err = render_bytes_with_warnings_core(
             MINIMAL_INPUT,
             &opts,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         )
         .unwrap_err();
         assert!(err.message.contains("not a known preset"));
@@ -1802,13 +1800,13 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         );
         let shifted = do_render_string(
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             2,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         );
         assert_ne!(zero, shifted, "transpose=2 must alter rendered text");
     }
@@ -1820,13 +1818,13 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         );
         let shifted = do_render_bytes(
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             2,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         );
         assert_ne!(zero, shifted, "transpose=2 must alter PDF byte stream");
         assert!(zero.starts_with(b"%PDF"));
@@ -2065,8 +2063,8 @@ mod tests {
         for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
             let config = resolve_config_inner(&options(config)).unwrap();
             for render in [
-                chordsketch_render_text::render_songs_with_warnings,
-                chordsketch_render_html::render_songs_with_warnings,
+                chordsketch_render_text::render_songs,
+                chordsketch_render_html::render_songs,
             ] {
                 assert_eq!(
                     do_render_string(WITH_SELECTORS, &config, 0, render),
@@ -2079,13 +2077,8 @@ mod tests {
                     WITH_SELECTORS,
                     &config,
                     0,
-                    chordsketch_render_pdf::render_songs_with_warnings
-                ) == do_render_bytes(
-                    expected,
-                    &config,
-                    0,
-                    chordsketch_render_pdf::render_songs_with_warnings
-                )
+                    chordsketch_render_pdf::render_songs
+                ) == do_render_bytes(expected, &config, 0, chordsketch_render_pdf::render_songs)
             );
         }
     }
