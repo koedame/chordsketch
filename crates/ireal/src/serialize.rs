@@ -2416,6 +2416,20 @@ mod tests {
     }
 
     #[test]
+    fn serialize_open_protocol_collection_writes_equals_in_name_as_full_width() {
+        let song = populated_open_protocol_song();
+        let plain = serialize_open_protocol_collection(std::slice::from_ref(&song), None);
+        let url = serialize_open_protocol_collection(std::slice::from_ref(&song), Some("a=b"));
+        // U+FF1D percent-encodes to %EF%BC%9D; a raw `=` would be `%3D`.
+        assert!(url.ends_with("a%EF%BC%9Db"), "name must use U+FF1D: {url}");
+        assert_eq!(
+            url.matches("%3D").count(),
+            plain.matches("%3D").count() + 1,
+            "only the name separator may add a %3D: {url}"
+        );
+    }
+
+    #[test]
     fn serialize_time_signature_packed_covers_spec_cases() {
         // The packed-digit form maps each `TimeSignature` to the
         // exact field-5 string the spec's worked example uses.
