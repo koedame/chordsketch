@@ -171,6 +171,24 @@ differences:
   plain text and PDF show the label and leave the body out with a note. In the
   HTML run above, Perl failed on the corpus files that use these tools.
 
+## Fonts of iReal chart PNG and PDF export
+
+Perl ChordPro does not draw iReal Pro charts, so this is a limit of
+ChordSketch rather than a difference from it. PNG and PDF export draw text
+only with fonts built into ChordSketch, never with the fonts of the machine,
+so that the result is the same everywhere. SVG output only names font
+families and leaves the choice to the program that shows it.
+
+- Latin text is set in Roboto and in a subset of Source Serif 4. Japanese,
+  Chinese (the common ideographs), Greek and Cyrillic come from Noto Sans CJK
+  JP, and `♭` `♮` `♯` from Noto Sans JP.
+- Noto Sans CJK JP is carried in one weight and upright only, so Japanese text
+  in a bold title or an italic line is drawn in that face.
+- A character in none of these fonts is drawn as an empty box. Examples are
+  Korean Hangul, Arabic, Hebrew, Thai, Indic scripts, Vietnamese vowels with
+  two marks (`ệ`), emoji, rarer ideographs, and symbols such as `♪`, `→`, `①`
+  and `Ⅱ`.
+
 ## Chord diagrams
 
 - `copy` of a chord that the song does not define takes ChordSketch's built-in

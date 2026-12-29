@@ -109,6 +109,8 @@
 mod barlines;
 mod bravura;
 mod chord_typography;
+#[cfg(any(feature = "png", feature = "pdf"))]
+mod fonts;
 mod layout;
 mod markers;
 mod music_symbols;

@@ -98,6 +98,16 @@ static ACCIDENTALS_REGULAR_FONT_BYTES: &[u8] =
 static ACCIDENTALS_BOLD_FONT_BYTES: &[u8] =
     include_bytes!("../assets/NotoSansJP-Accidentals-Bold.otf");
 
+/// The bundled fonts that cover what a Latin text font lacks, in the order to
+/// try them: the bold `♭` `♮` `♯` subset, then the Noto Sans CJK JP subset.
+///
+/// Both are under the SIL Open Font License 1.1. A renderer that draws its own
+/// text can use them without carrying a second copy in the same binary.
+#[must_use]
+pub fn fallback_fonts() -> [&'static [u8]; 2] {
+    [ACCIDENTALS_BOLD_FONT_BYTES, CJK_FONT_BYTES]
+}
+
 /// The accidentals that chord names are typeset with (`♭`, `♮`, `♯`).
 fn is_accidental_symbol(c: char) -> bool {
     matches!(c, '\u{266D}'..='\u{266F}')

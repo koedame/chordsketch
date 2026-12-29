@@ -326,6 +326,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- PNG and PDF export of iReal Pro charts draw their text: title, composer,
+  style, chords, time signatures, section and ending labels and staff text
+  were all missing. The fonts are built in, Japanese included; see
+  [known deviations](docs/known-deviations.md#fonts-of-ireal-chart-png-and-pdf-export)
+  for the scripts they do not cover.
 - Naming a section Chorus, Outro or Bridge in the iReal Pro editors labels it
   with its first letter, the only part an `irealb://` URL can store;
   `serializeIrealb` rejected the chart.

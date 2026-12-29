@@ -1,21 +1,6 @@
-//! PNG rasteriser tests.
-//!
-//! Uses **structural** assertions rather than byte- or pixel-hash
-//! equality. Font rasterisation is non-deterministic across
-//! `fontdb` populations (CI Linux fonts vs developer macOS fonts vs
-//! Windows fonts), so a strict pixel-hash snapshot would either be
-//! permanently flaky on non-Linux runners or force the test to skip
-//! on every platform that does not match the snapshot author's box.
-//! Structural checks let every supported platform exercise the full
-//! rasterisation pipeline (`render_svg` → `usvg::Tree::from_str` →
-//! `resvg::render` → `tiny_skia::Pixmap::encode_png`) and catch the
-//! defect classes the PNG output is meant to guard against:
-//!
-//! - SVG produced by `render_svg` becomes invalid (parse failure).
-//! - The image dimensions drift from the documented DPI scaling.
-//! - The encoder stops emitting a valid PNG header / IEND marker.
-
 #![cfg(feature = "png")]
+
+mod text;
 
 use chordsketch_ireal::{
     Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
@@ -209,4 +194,18 @@ fn png_error_display_covers_remaining_variants() {
     let encode = format!("{}", PngError::PngEncode("io error".into()));
     assert!(encode.contains("PNG encode failed"));
     assert!(encode.contains("io error"));
+}
+
+#[test]
+fn text_that_differs_between_two_charts_changes_the_pixels() {
+    let options = PngOptions::with_dpi(96);
+    let unchanged: Vec<&str> = text::pairs_differing_only_in_text()
+        .into_iter()
+        .filter(|(_, a, b)| {
+            render_png(a, &options).expect("render_png")
+                == render_png(b, &options).expect("render_png")
+        })
+        .map(|(name, _, _)| name)
+        .collect();
+    assert!(unchanged.is_empty(), "not drawn: {unchanged:?}");
 }

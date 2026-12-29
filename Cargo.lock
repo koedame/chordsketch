@@ -890,6 +890,7 @@ name = "chordsketch-render-ireal"
 version = "0.11.0"
 dependencies = [
  "chordsketch-ireal",
+ "chordsketch-render-pdf",
  "resvg",
  "svg2pdf",
 ]

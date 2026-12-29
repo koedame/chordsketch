@@ -647,7 +647,7 @@ directory, so a package you download carries its own copy.
 | `packages/playground/` (the web playground) | [AGPL-3.0-only](packages/playground/LICENSE) |
 | `packages/ui-irealb-editor/` (the iReal Pro editor the playground and the desktop app embed) | [AGPL-3.0-only](packages/ui-irealb-editor/LICENSE) |
 | `crates/`, the other `packages/`, `syntaxes/`, `design-system/`, `docs/`, `scripts/`, `packaging/` | [MIT](LICENSE) |
-| The Bravura music font glyphs (`chordsketch-render-html`, `chordsketch-render-ireal`, `@chordsketch/react`) and the Noto Sans CJK JP subset (`chordsketch-render-pdf`) | [SIL OFL 1.1](NOTICE) — any crate or package that embeds one of these fonts, directly or by depending on one of these crates, declares `MIT AND OFL-1.1` |
+| The Bravura music font glyphs (`chordsketch-render-html`, `chordsketch-render-ireal`, `@chordsketch/react`), the Noto Sans CJK JP subset (`chordsketch-render-pdf`) and the Roboto and Source Serif 4 subsets (`chordsketch-render-ireal`) | [SIL OFL 1.1](NOTICE) — any crate or package that embeds one of these fonts, directly or by depending on one of these crates, declares `MIT AND OFL-1.1` |
 
 `@chordsketch/react` and the other published libraries are MIT, so you can
 embed them in a closed-source product. The desktop app, the playground and
