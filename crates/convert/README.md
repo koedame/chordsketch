@@ -46,9 +46,8 @@ match chordpro_to_ireal(&song) {
 | Item | Signature | Notes |
 |---|---|---|
 | `chordpro_to_ireal`, `ireal_to_chordpro` | `fn(&Song) / fn(&IrealSong) -> Result<ConversionOutput<_>, ConversionError>` | The two conversion directions. |
-| `ConversionOutput<T>` | struct with `output: T` and `warnings: Vec<ConversionWarning>` | Successful (possibly lossy) result. `lossless(t)` and `with_warnings(t, ws)` constructors. |
+| `ConversionOutput<T>` | struct with `output: T` and `warnings: Vec<chordsketch_chordpro::warning::Warning>` | Successful (possibly lossy) result. `lossless(t)` and `with_warnings(t, ws)` constructors. |
 | `ConversionError` | enum (`InvalidSource`, `UnrepresentableTarget`) | Failure modes; new variants are appended only. |
-| `ConversionWarning`, `WarningKind` | struct + 3-variant enum (`LossyDrop`, `Approximated`, `Unsupported`) | Non-fatal information loss surfaced to the caller. |
 
 The lossy and approximated cases are listed in
 [`known-deviations.md`](https://github.com/koedame/chordsketch/blob/main/crates/convert/known-deviations.md).

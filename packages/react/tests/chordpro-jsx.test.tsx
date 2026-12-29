@@ -1356,8 +1356,24 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    for (const opts of [{}, { transposedKey: 'A' }, { transposedKey: null }, { transposedKey: 'G' }]) {
-      const { container } = render(renderChordproAst(ast, opts));
+    for (const soundingKey of [undefined, 'A', 'G']) {
+      const { container } = render(
+        renderChordproAst({
+          ...ast,
+          lines: [
+            {
+              kind: 'directive',
+              value: {
+                name: 'key',
+                value: 'G',
+                kind: { tag: 'key' },
+                selector: null,
+                soundingKey,
+              },
+            },
+          ],
+        }),
+      );
       const params = container.querySelector('.meta--params');
       const chipText = Array.from(params?.querySelectorAll('.meta__chip') ?? [])
         .map((c) => c.textContent)
@@ -2483,11 +2499,17 @@ describe('renderChordproAst', () => {
       lines: [
         {
           kind: 'directive',
-          value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
+          value: {
+            name: 'key',
+            value: 'G major',
+            kind: { tag: 'key' },
+            selector: null,
+            soundingKey: 'A major',
+          },
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast, { transposedKey: 'A major' }));
+    const { container } = render(renderChordproAst(ast));
     const marker = container.querySelector('.meta-inline--key-pair');
     expect(marker).not.toBeNull();
     const groups = marker?.querySelectorAll('.meta-inline__group');
@@ -2502,120 +2524,51 @@ describe('renderChordproAst', () => {
     expect(groups?.[1]?.querySelector('.music-glyph--key')).not.toBeNull();
   });
 
-  test('inline {key} marker stays single when transpose is null or matches written key', () => {
-    const ast: ChordproSong = {
-      metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
-      lines: [
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
-        },
-      ],
-    };
-    for (const opts of [{ transposedKey: null }, { transposedKey: 'G major' }, {}]) {
-      const { container } = render(renderChordproAst(ast, opts));
-      expect(container.querySelector('.meta-inline--key-pair')).toBeNull();
-      // Single marker has just one label, "Key:".
-      expect(container.querySelector('.meta-inline--key .meta-inline__label')?.textContent).toBe(
-        'Key:',
-      );
-    }
-  });
-
-  test('mid-song {key} falls back to single chip when only transposedKey is supplied (back-compat)', () => {
-    // Hosts that haven't been updated to thread
-    // `transposedKeyDirectives` still get the older behaviour:
-    // only the primary `{key:}` directive (the one whose value
-    // matches `metadata.key`) gets the pair display, mid-song
-    // directives stay authored. The map-based path supersedes
-    // this and is exercised by the next test.
-    const ast: ChordproSong = {
-      metadata: { ...EMPTY_META, key: 'D major', keys: ['G major', 'D major'] },
-      lines: [
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
-        },
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'D major', kind: { tag: 'key' }, selector: null },
-        },
-      ],
-    };
-    const { container } = render(renderChordproAst(ast, { transposedKey: 'E major' }));
-    const markers = container.querySelectorAll('.meta-inline--key');
-    expect(markers).toHaveLength(2);
-    // First `{key: G}` — not the primary, no map → single chip.
-    expect(markers[0]?.classList.contains('meta-inline--key-pair')).toBe(false);
-    // Second `{key: D}` — primary, gets the Written + Sounding pair.
-    expect(markers[1]?.classList.contains('meta-inline--key-pair')).toBe(true);
-  });
-
-  // #2525: mid-song `{key:}` directives now reach the same
-  // canonical transpose path the Rust renderers use, surfaced
-  // via the host's `transposedKeyDirectives` map. The walker
-  // emits an Original → Playing pair for every directive whose
-  // authored value appears in the map.
-  test('mid-song {key} renders Original → Playing pair when transposedKeyDirectives covers it', () => {
-    const ast: ChordproSong = {
-      metadata: { ...EMPTY_META, key: 'G major', keys: ['G major', 'D major'] },
-      lines: [
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
-        },
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'D major', kind: { tag: 'key' }, selector: null },
-        },
-      ],
-    };
+  test('inline {key} marker stays single when its line carries no sounding key', () => {
     const { container } = render(
-      renderChordproAst(ast, {
-        transposedKey: 'A major',
-        // The map is keyed by the canonicalised directive value.
-        transposedKeyDirectives: { 'G major': 'A major', 'D major': 'E major' },
-      }),
-    );
-    const markers = container.querySelectorAll('.meta-inline--key');
-    expect(markers).toHaveLength(2);
-    // Primary `{key: G}` → Original G major → Playing A major.
-    expect(markers[0]?.classList.contains('meta-inline--key-pair')).toBe(true);
-    const primaryGroups = markers[0]?.querySelectorAll('.meta-inline__group');
-    expect(primaryGroups?.[0]?.querySelector('.meta-inline__value')?.textContent).toBe('G major');
-    expect(primaryGroups?.[1]?.querySelector('.meta-inline__value')?.textContent).toBe('A major');
-    // Mid-song `{key: D}` → Original D major → Playing E major (the
-    // bug #2525 closed — before the fix this was a single `Key: D`
-    // chip ignoring the transpose).
-    expect(markers[1]?.classList.contains('meta-inline--key-pair')).toBe(true);
-    const midGroups = markers[1]?.querySelectorAll('.meta-inline__group');
-    expect(midGroups?.[0]?.querySelector('.meta-inline__value')?.textContent).toBe('D major');
-    expect(midGroups?.[1]?.querySelector('.meta-inline__value')?.textContent).toBe('E major');
-  });
-
-  test('mid-song {key} stays single when transposedKeyDirectives entry equals the authored value', () => {
-    // Wasm already filters out no-op entries (transpose=0 or
-    // identity transpose), but the walker also guards in case a
-    // host hand-builds the map. Pair display only fires when
-    // original !== transposed.
-    const ast: ChordproSong = {
-      metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
-      lines: [
-        {
-          kind: 'directive',
-          value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
-        },
-      ],
-    };
-    const { container } = render(
-      renderChordproAst(ast, {
-        transposedKeyDirectives: { 'G major': 'G major' },
+      renderChordproAst({
+        metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
+        lines: [
+          {
+            kind: 'directive',
+            value: { name: 'key', value: 'G major', kind: { tag: 'key' }, selector: null },
+          },
+        ],
       }),
     );
     expect(container.querySelector('.meta-inline--key-pair')).toBeNull();
+    // Single marker has just one label, "Key:".
     expect(container.querySelector('.meta-inline--key .meta-inline__label')?.textContent).toBe(
       'Key:',
     );
+  });
+
+  // Two identical `{key}` directives can sound differently when a
+  // `{transpose}` sits between them, so the sounding key belongs to the
+  // line, not to the written value.
+  test('each {key} marker shows the sounding key carried by its own line', () => {
+    const keyLine = (soundingKey?: string) => ({
+      kind: 'directive' as const,
+      value: {
+        name: 'key',
+        value: 'G major',
+        kind: { tag: 'key' as const },
+        selector: null,
+        soundingKey,
+      },
+    });
+    const { container } = render(
+      renderChordproAst({
+        metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
+        lines: [keyLine(), keyLine('A major'), keyLine('B♭ major')],
+      }),
+    );
+    const sounding = Array.from(container.querySelectorAll('.meta-inline--key')).map(
+      (marker) =>
+        marker.querySelectorAll('.meta-inline__group')[1]?.querySelector('.meta-inline__value')
+          ?.textContent ?? null,
+    );
+    expect(sounding).toEqual([null, 'A major', 'B♭ major']);
   });
 
   test('extended metadata lands in tiered rows: attribution / params / supplementary / tags', () => {
@@ -2952,6 +2905,41 @@ describe('renderChordproAst', () => {
     expect(recall).not.toBeNull();
     expect(recall?.querySelector('.section-label')?.textContent).toBe('Refrain');
     expect(recall?.querySelector('.line')).toBeNull();
+  });
+
+  test('{chorus} recall replays the lines the parser supplies for that position', () => {
+    const directive = (
+      name: string,
+      tag: 'startOfChorus' | 'endOfChorus' | 'chorus',
+      extra: object = {},
+    ) => ({
+      kind: 'directive' as const,
+      value: { name, value: null, kind: { tag }, selector: null, ...extra },
+    });
+    const chordLine = (chord: string) => ({
+      kind: 'lyrics' as const,
+      value: {
+        segments: [{ chord: { name: chord, detail: null, display: null }, text: 'la', spans: [] }],
+      },
+    });
+    const { container } = render(
+      renderChordproAst({
+        metadata: EMPTY_META,
+        lines: [
+          directive('start_of_chorus', 'startOfChorus'),
+          chordLine('C'),
+          directive('end_of_chorus', 'endOfChorus'),
+          directive('chorus', 'chorus', {
+            recall: { startLine: 2, lines: [chordLine('Eb')] },
+          }),
+          directive('chorus', 'chorus'),
+        ],
+      }),
+    );
+    const recalls = Array.from(container.querySelectorAll('.chorus-recall')).map((recall) =>
+      Array.from(recall.querySelectorAll('.chord')).map((el) => el.textContent),
+    );
+    expect(recalls).toEqual([['E♭'], ['C']]);
   });
 
   test('renders comment lines with the right classes', () => {

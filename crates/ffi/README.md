@@ -79,17 +79,17 @@ surface for all language bindings).
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `parse_and_render_text_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | Plain text + captured warnings |
-| `parse_and_render_html_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | HTML + captured warnings |
-| `parse_and_render_pdf_with_warnings(input, config_json, transpose)` | `PdfRenderWithWarnings { output: bytes, warnings: list[str] }` | PDF + captured warnings |
-| `parse_and_render_html_body_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | Body-only HTML fragment + captured warnings (body counterpart to `parse_and_render_html_with_warnings`) |
+| `parse_and_render_text_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Plain text + captured warnings |
+| `parse_and_render_html_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | HTML + captured warnings |
+| `parse_and_render_pdf_with_warnings(input, config_json, transpose)` | `PdfRenderWithWarnings { output: bytes, warnings: list[ChordSketchWarning] }` | PDF + captured warnings |
+| `parse_and_render_html_body_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Body-only HTML fragment + captured warnings (body counterpart to `parse_and_render_html_with_warnings`) |
 
 ### iReal Pro conversion
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `convert_chordpro_to_irealb(input)` | `ConversionWithWarnings { output: str, warnings: list[str] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
-| `convert_irealb_to_chordpro_text(input)` | `ConversionWithWarnings { output: str, warnings: list[str] }` | Convert an `irealb://` URL to rendered ChordPro text |
+| `convert_chordpro_to_irealb(input)` | `ConversionWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
+| `convert_irealb_to_chordpro_text(input)` | `ConversionWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Convert an `irealb://` URL to rendered ChordPro text |
 | `render_ireal_svg(input)` | `str` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `render_ireal_png(input)` | `bytes` (PNG byte stream) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `render_ireal_pdf(input)` | `bytes` (PDF byte stream) | Render an `irealb://` URL as a single-page A4 PDF document |
@@ -99,13 +99,14 @@ surface for all language bindings).
 `output` of `convert_irealb_to_chordpro_text` is the rendered text
 representation of the converted song (`chordsketch-render-text`
 output), not raw ChordPro source. Each `warnings` entry is a
-`"<kind>: <message>"` string (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`).
+`ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 ```python
 result = chordsketch.convert_chordpro_to_irealb("{title: Test}\n[C]Hello")
 print(result.output)    # "irealb://..."
-print(result.warnings)  # ["lossy-drop: lyrics are dropped", ...]
+print([f"{w.kind}: {w.message}" for w in result.warnings])  # ["lossy-drop: lyrics are dropped", ...]
 
 text = chordsketch.convert_irealb_to_chordpro_text(result.output)
 print(text.output)

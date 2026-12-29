@@ -9,6 +9,8 @@
 
 use crate::ast::{Chord, ChordDefinition, Directive, DirectiveKind, Line, LyricsSegment, Song};
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::formatting::BodySection;
+use crate::grid::transpose_grid_row;
 
 /// The chromatic scale using sharps for enharmonic equivalents.
 const SHARP_NAMES: [(Note, Option<Accidental>); 12] = [
@@ -317,20 +319,16 @@ pub fn transpose(song: &Song, semitones: i8) -> Song {
     // landed in Eb. Falls back to per-chord style preservation
     // when the song has no parseable `{key}`.
     let prefer_flat = transposed_key_prefers_flat(&song.metadata, semitones);
+    let mut section = BodySection::default();
     let new_lines = song
         .lines
         .iter()
-        .map(|line| match line {
-            Line::Lyrics(lyrics_line) => Line::Lyrics(transpose_lyrics_with_style(
-                lyrics_line,
-                semitones,
-                prefer_flat,
-            )),
-            Line::Directive(directive) => Line::Directive(
-                transpose_transposable_define_with_style(directive, semitones, prefer_flat)
-                    .unwrap_or_else(|| directive.clone()),
-            ),
-            other => other.clone(),
+        .map(|line| {
+            let in_grid = section.is_grid();
+            if let Line::Directive(directive) = line {
+                section.apply(&directive.kind);
+            }
+            transpose_line_with_style(line, semitones, prefer_flat, in_grid)
         })
         .collect();
 
@@ -343,6 +341,36 @@ pub fn transpose(song: &Song, semitones: i8) -> Song {
     Song {
         metadata: song.metadata.clone(),
         lines: new_lines,
+    }
+}
+
+/// `line` with its chords, or its transposable `{define}` / `{chord}` name,
+/// shifted by `semitones` and spelled on the given side. The chords of a row
+/// inside a grid are in its text.
+pub(crate) fn transpose_line_with_style(
+    line: &Line,
+    semitones: i8,
+    prefer_flat: bool,
+    in_grid: bool,
+) -> Line {
+    match line {
+        Line::Lyrics(lyrics_line) if in_grid => {
+            let mut row = lyrics_line.clone();
+            for segment in &mut row.segments {
+                segment.text = transpose_grid_row(&segment.text, semitones, prefer_flat);
+            }
+            Line::Lyrics(row)
+        }
+        Line::Lyrics(lyrics_line) => Line::Lyrics(transpose_lyrics_with_style(
+            lyrics_line,
+            semitones,
+            prefer_flat,
+        )),
+        Line::Directive(directive) => Line::Directive(
+            transpose_transposable_define_with_style(directive, semitones, prefer_flat)
+                .unwrap_or_else(|| directive.clone()),
+        ),
+        other => other.clone(),
     }
 }
 
@@ -625,6 +653,7 @@ fn transpose_lyrics_with_style(
                 // source: the `[` stays at the same source column, so carry
                 // the original through unchanged (#2634).
                 source_column: seg.source_column,
+                position: seg.position,
             }
         })
         .collect();
@@ -672,6 +701,7 @@ fn transpose_transposable_define_with_style(
         value: Some(new_value),
         kind: directive.kind.clone(),
         selector: directive.selector.clone(),
+        position: directive.position,
     })
 }
 

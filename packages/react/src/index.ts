@@ -95,6 +95,7 @@ export {
 export {
   useChordproAst,
   type ChordproAstResult,
+  type ChordSketchWarning,
   type ChordproParseOptions,
 } from './use-chordpro-ast';
 export type {

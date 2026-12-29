@@ -341,6 +341,7 @@ impl PlainTextImporter {
                             // lyrics text, not inline `[chord]` source, so no
                             // inline-source column applies (#2634).
                             source_column: None,
+                            position: None,
                         }],
                     }));
                     i += 1;
@@ -719,6 +720,7 @@ fn pair_chords_with_lyric(positions: &[(usize, String)], lyric: &str) -> LyricsL
                 text: lyric.to_string(),
                 spans: vec![],
                 source_column: None,
+                position: None,
             }],
         };
     }
@@ -767,6 +769,7 @@ fn pair_chords_with_lyric(positions: &[(usize, String)], lyric: &str) -> LyricsL
                 text: lyric[cursor..text_start].to_string(),
                 spans: vec![],
                 source_column: None,
+                position: None,
             });
         }
 
@@ -778,6 +781,7 @@ fn pair_chords_with_lyric(positions: &[(usize, String)], lyric: &str) -> LyricsL
             text,
             spans: vec![],
             source_column: None,
+            position: None,
         });
         cursor = text_end.min(lyric_len);
     }

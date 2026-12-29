@@ -62,7 +62,7 @@ where
     let songs: Vec<_> = parse_result.results.into_iter().map(|r| r.song).collect();
     let result = render(&songs, transpose, &config);
     fs::write(path, result.output).map_err(|e| format!("Failed to write {path}: {e}"))?;
-    Ok(result.warnings)
+    Ok(result.warnings.into_iter().map(|w| w.message).collect())
 }
 
 /// Renders `chordpro` to PDF with the optional `transpose` offset and
