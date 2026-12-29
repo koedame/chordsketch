@@ -797,6 +797,7 @@ const MAX_IMAGES: usize = 1_000;
 ///
 /// [`RenderError::InputTooLarge`] when the source is over the input size
 /// limit.
+#[must_use = "callers must handle the input size error"]
 pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<Vec<u8>>, RenderError> {
     render_source(input, |songs| match options.image_dirs.first() {
         Some(dir) => render_songs(

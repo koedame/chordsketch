@@ -173,6 +173,7 @@ impl FormattingState {
 ///
 /// [`RenderError::InputTooLarge`] when the source is over the input size
 /// limit.
+#[must_use = "callers must handle the input size error"]
 pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<String>, RenderError> {
     render_source(input, |songs| render_songs(songs, options))
 }
@@ -935,6 +936,7 @@ fn render_song_body_into(
 ///
 /// [`RenderError::InputTooLarge`] when the source is over the input size
 /// limit.
+#[must_use = "callers must handle the input size error"]
 pub fn render_body(
     input: &str,
     options: &RenderOptions,
