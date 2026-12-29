@@ -61,7 +61,7 @@ Song {
             Directive {
                 name: "define",
                 value: Some(
-                    "Am7 copy Am display=\"Alt\"",
+                    "Am7 copy Am display \"Alt\"",
                 ),
                 kind: Define,
                 selector: None,

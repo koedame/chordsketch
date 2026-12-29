@@ -808,13 +808,17 @@ fn render_song_body_into(
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
         let fretted_defines = walked.song.fretted_defines();
         let keyboard_defines = walked.song.keyboard_defines();
+        let diagrams_off = walked.song.diagrams_off();
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
         let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
-            .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
+            .filter(|name| {
+                let canonical = canonical_chord_name(name);
+                !inline_defined.contains(&canonical) && !diagrams_off.contains(&canonical)
+            })
             .collect();
         for name in &chord_names {
             if let Some(warning) = chordsketch_chordpro::diagram_warning(
@@ -3105,7 +3109,7 @@ mod tests {
         // `{diagrams: off}` keeps the define from rendering inline, so the
         // chord is drawn by the end-of-song grid instead.
         let html = render(
-            "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
+            "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display \"Aminor\"}\n\
              {diagrams: guitar}\n[Am]Hi",
         );
         let grid = html
@@ -3121,7 +3125,7 @@ mod tests {
     #[test]
     fn test_define_display_name_in_auto_keyboard_diagram_grid_title() {
         let html = render(
-            "{diagrams: off}\n{define: Am keys 57 60 64 display=\"Aminor\"}\n\
+            "{diagrams: off}\n{define: Am keys 0 3 7 display \"Aminor\"}\n\
              {diagrams: piano}\n[Am]Hi",
         );
         let grid = html
@@ -3136,7 +3140,7 @@ mod tests {
 
     #[test]
     fn test_define_display_name_in_html_output() {
-        let html = render("{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"}");
+        let html = render("{define: Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"}");
         assert!(
             html.contains("A minor"),
             "display name should appear in rendered HTML output"
@@ -4296,9 +4300,8 @@ Verse text\n\
     }
 
     #[test]
-    fn test_define_keyboard_absolute_midi_renders_svg() {
-        // Absolute MIDI note numbers (as in the issue spec example).
-        let html = render("{define: Cmaj7 keys 60 64 67 71}");
+    fn test_define_keyboard_seventh_renders_svg() {
+        let html = render("{define: Cmaj7 keys 0 4 7 11}");
         assert!(html.contains("<svg"));
         assert!(html.contains("keyboard-diagram"));
         assert!(html.contains("Cmaj7"));

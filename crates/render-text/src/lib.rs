@@ -4,6 +4,7 @@
 //! formatted plain text with chords aligned above their corresponding lyrics.
 
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord_diagram::{
     default_diagrams_instrument, resolve_diagrams_instrument,
@@ -300,9 +301,12 @@ fn render_song_impl(
         );
         let fretted_defines = walked.song.fretted_defines();
         let keyboard_defines = walked.song.keyboard_defines();
-        for name in walked.used_chord_names() {
+        let diagrams_off = walked.song.diagrams_off();
+        let mut chord_names = walked.used_chord_names();
+        chord_names.retain(|name| !diagrams_off.contains(&canonical_chord_name(name)));
+        for name in &chord_names {
             if let Some(warning) = chordsketch_chordpro::diagram_warning(
-                &name,
+                name,
                 &fretted_defines,
                 &keyboard_defines,
                 instrument,
@@ -315,8 +319,7 @@ fn render_song_impl(
             // Plain-text rendering of keyboard diagrams is not supported; emit a note
             // listing the chord names so the reader knows which chords are in use.
             let displays = walked.song.define_displays();
-            let voicings: Vec<_> = walked
-                .used_chord_names()
+            let voicings: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
@@ -349,8 +352,7 @@ fn render_song_impl(
             }
         } else {
             let displays = walked.song.define_displays();
-            let diagrams: Vec<_> = walked
-                .used_chord_names()
+            let diagrams: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
@@ -1708,7 +1710,7 @@ mod define_display_tests {
     #[test]
     fn test_auto_diagram_title_uses_define_display_name() {
         let song = chordsketch_chordpro::parse(
-            "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
+            "{define: Am base-fret 1 frets x 0 2 2 1 0 display \"Aminor\"}\n\
              {diagrams: guitar}\n[Am]Hi",
         )
         .unwrap();
@@ -1726,7 +1728,7 @@ mod define_display_tests {
     #[test]
     fn test_auto_keyboard_diagram_title_uses_define_display_name() {
         let song = chordsketch_chordpro::parse(
-            "{define: Am keys 57 60 64 display=\"Aminor\"}\n{diagrams: piano}\n[Am]Hi",
+            "{define: Am keys 0 3 7 display \"Aminor\"}\n{diagrams: piano}\n[Am]Hi",
         )
         .unwrap();
         let output = render_song(&song);

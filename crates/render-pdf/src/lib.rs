@@ -1358,11 +1358,15 @@ fn render_song_into_doc(
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
         let fretted_defines = walked.song.fretted_defines();
         let keyboard_defines = walked.song.keyboard_defines();
+        let diagrams_off = walked.song.diagrams_off();
         // Skip chords rendered inline via {define} while show_diagrams was true.
         let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
-            .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
+            .filter(|name| {
+                let canonical = canonical_chord_name(name);
+                !inline_defined.contains(&canonical) && !diagrams_off.contains(&canonical)
+            })
             .collect();
         for name in &chord_names {
             if let Some(warning) = chordsketch_chordpro::diagram_warning(
@@ -5099,7 +5103,7 @@ Sing along
 
     #[test]
     fn test_define_display_name_in_pdf_output() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"}";
+        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"}";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let bytes = render_song(&song);
         let content = String::from_utf8_lossy(&bytes);
@@ -5115,7 +5119,7 @@ Sing along
         // chord's diagram comes from the end-of-song block. The display name
         // then appears twice: once as the chord above the lyric, once as the
         // diagram's title.
-        let input = "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
+        let input = "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display \"Aminor\"}\n\
                      {diagrams: guitar}\n[Am]Hi";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let bytes = render_song(&song);
@@ -6780,8 +6784,8 @@ mod chord_diagram_pdf_tests {
     }
 
     #[test]
-    fn test_define_keyboard_absolute_midi_pdf() {
-        let input = "{define: Cmaj7 keys 60 64 67 71}\n[Cmaj7]Hello";
+    fn test_define_keyboard_seventh_pdf() {
+        let input = "{define: Cmaj7 keys 0 4 7 11}\n[Cmaj7]Hello";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let bytes = render_song(&song);
         assert!(bytes.starts_with(b"%PDF-1.4"));

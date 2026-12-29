@@ -22,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, and prints nothing to standard error. The CLI and the bindings behave
   as before. See the
   [v0.12 migration guide](docs/migration/v0.12.md#one-api-for-the-renderers).
+- **Breaking: `{define}` follows the ChordPro specification for `keys`,
+  `display`, `format` and `diagram`.** `keys` values are semitones above the
+  root of the chord (`{define: Am keys 0 3 7}` shows A, C and E), not numbers
+  counted from C. `display` and `format` are written without `=`
+  (`{define: Am display "A minor"}`). `{define: … diagram off}` hides the
+  diagram of that chord. The React renderer looks up and plays a chord by its
+  name, not by its `display` text. In Rust, `Song::keyboard_defines` returns
+  MIDI note numbers, `ChordDefinition` has a `diagram` field, and
+  `diagram_pitches` honours `keys` and `diagram off`; JSON documents carry
+  `diagram` on chord definitions and `diagramsOff` on the song. See the
+  [v0.12 migration guide](docs/migration/v0.12.md#chord-definitions).
 - **Breaking: Rust types that can grow are `#[non_exhaustive]`.** The public
   enums and structs of the Rust crates that can gain variants or fields are
   now `#[non_exhaustive]`, so that adding one after 1.0.0 is not a breaking

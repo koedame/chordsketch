@@ -19,6 +19,7 @@ use crate::ast::{
     LyricsLine, LyricsSegment, Metadata, Song,
 };
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::chord_diagram_impl::canonical_chord_name;
 use crate::config::Config;
 use crate::inline_markup::{SpanAttributes, TextSpan};
 use crate::render_result;
@@ -241,6 +242,34 @@ fn write_walked_song(out: &mut String, walked: &TransposedSong, first_line: usiz
         write_walked_line(out, line, walked.sounding_keys.get(&index), recall);
     }
     out.push(']');
+    write_diagrams_off(out, walked);
+}
+
+fn write_diagrams_off(out: &mut String, walked: &TransposedSong) {
+    let off = walked.song.diagrams_off();
+    if off.is_empty() {
+        return;
+    }
+    let defined = walked.song.lines.iter().filter_map(|line| match line {
+        Line::Directive(directive)
+            if matches!(
+                directive.kind,
+                DirectiveKind::Define | DirectiveKind::ChordDirective
+            ) =>
+        {
+            let value = directive.value.as_deref()?;
+            Some(ChordDefinition::parse_value(value).name)
+        }
+        _ => None,
+    });
+    let mut names: Vec<String> = Vec::new();
+    for name in walked.used_chord_names().into_iter().chain(defined) {
+        if off.contains(&canonical_chord_name(&name)) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    out.push_str(",\"diagramsOff\":");
+    write_str_array(out, &names);
 }
 
 fn write_walked_line(
@@ -559,6 +588,8 @@ impl ToJson for ChordDefinition {
         write_opt_str(out, &self.display);
         out.push_str(",\"format\":");
         write_opt_str(out, &self.format);
+        out.push_str(",\"diagram\":");
+        write_opt_str(out, &self.diagram);
         out.push_str(",\"raw\":");
         write_opt_str(out, &self.raw);
         out.push_str(",\"transposable\":");
@@ -1134,13 +1165,13 @@ mod tests {
         let mut def = ChordDefinition::parse_value("Am keys 0 3 7");
         assert_eq!(
             def.to_json_string(),
-            r#"{"name":"Am","keys":[0,3,7],"copy":null,"copyall":null,"display":null,"format":null,"raw":null,"transposable":false}"#
+            r#"{"name":"Am","keys":[0,3,7],"copy":null,"copyall":null,"display":null,"format":null,"diagram":null,"raw":null,"transposable":false}"#
         );
         def.transposable = true;
         def.keys = None;
         assert_eq!(
             def.to_json_string(),
-            r#"{"name":"Am","keys":null,"copy":null,"copyall":null,"display":null,"format":null,"raw":null,"transposable":true}"#
+            r#"{"name":"Am","keys":null,"copy":null,"copyall":null,"display":null,"format":null,"diagram":null,"raw":null,"transposable":true}"#
         );
     }
 

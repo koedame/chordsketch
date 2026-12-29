@@ -45,7 +45,7 @@ Song {
             Directive {
                 name: "define",
                 value: Some(
-                    "Am keys 0 3 7 display=\"A minor\"",
+                    "Am keys 0 3 7 display \"A minor\"",
                 ),
                 kind: Define,
                 selector: None,
@@ -61,7 +61,7 @@ Song {
             Directive {
                 name: "define",
                 value: Some(
-                    "Dm keys 2 5 9 format=\"minor\"",
+                    "Dm keys 0 3 7 format \"minor\"",
                 ),
                 kind: Define,
                 selector: None,

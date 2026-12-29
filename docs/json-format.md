@@ -74,6 +74,7 @@ and is neither transposed nor key-canonicalised.
 | `transposedKey` | string or null | The key the song's `{key}` sounds in, when transposition moves it away from the written one. |
 | `metadata` | [Metadata](#metadata) | Values collected from the song's metadata directives. |
 | `lines` | array of [Line](#line) | Every line of the song in order. A line that cannot be parsed is `empty` and is reported in the warnings. |
+| `diagramsOff` | array of string, optional | The chord names that get no diagram because their `{define}` says `diagram off`, spelled as in `lines`. |
 
 Chord names in `lines` are transposed. `metadata` holds the values as
 written. `{key}` values that can be read as a key are spelled canonically
@@ -128,7 +129,7 @@ A chord and the lyric text that starts under it.
 |---|---|---|
 | `name` | string | The chord as written, after transposition. |
 | `detail` | object or null | The parsed parts, null when the name is not recognised as a chord. |
-| `display` | string or null | Text to show instead of `name`: a `{define}` `display=` value, or an annotation (`[*Coda]`) without its `*`. |
+| `display` | string or null | Text to show instead of `name`: a `{define}` `display` value, or an annotation (`[*Coda]`) without its `*`. |
 
 `detail` is `{ root, rootAccidental, quality, extension, bassNote }`:
 

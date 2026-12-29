@@ -11,8 +11,8 @@ use tempfile::NamedTempFile;
 const SOURCE: &str = r#"{title: Selectors}
 {title-guitar: For guitar}
 {title-piano: For piano}
-{define-guitar: Am display="gAm"}
-{define-piano: Am display="pAm"}
+{define-guitar: Am display "gAm"}
+{define-piano: Am display "pAm"}
 {comment-piano: PianoComment}
 {ci-piano: PianoItalic}
 {comment_box-piano: PianoBox}
@@ -34,7 +34,7 @@ const SOURCE: &str = r#"{title: Selectors}
 const FOR_GUITAR: &str = r#"{title: Selectors}
 {title: For guitar}
 #
-{define: Am display="gAm"}
+{define: Am display "gAm"}
 #
 #
 #
@@ -56,7 +56,7 @@ const FOR_PIANO: &str = r#"{title: Selectors}
 #
 {title: For piano}
 #
-{define: Am display="pAm"}
+{define: Am display "pAm"}
 {comment: PianoComment}
 {ci: PianoItalic}
 {comment_box: PianoBox}

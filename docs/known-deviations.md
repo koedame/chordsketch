@@ -179,6 +179,9 @@ differences:
   adds rows when open strings or a wide shape prevent that. Shapes past fret 24
   are not drawn.
 - A chord name that ChordSketch only partly understands gets no diagram.
+- A colour given to `diagram` in a `{define}` shows the diagram without that
+  colour.
+- The `keys` of a chord name that starts with no note letter count from C.
 
 ## Font, size and colour directives
 

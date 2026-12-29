@@ -1376,7 +1376,7 @@ mod tests {
 
     #[test]
     fn test_transpose_song_preserves_display() {
-        let song = crate::parse("{define: Am display=\"A minor\"}\n[Am]Hello").unwrap();
+        let song = crate::parse("{define: Am display \"A minor\"}\n[Am]Hello").unwrap();
         let t = transpose(&song, 3);
         // First line is the {define} directive; lyrics are second.
         let lyrics_line = t.lines.iter().find_map(|line| {
