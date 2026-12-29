@@ -4,6 +4,10 @@ description: >
   `ovsx` from. Shared by those two jobs and by `publishable.yml`, which
   runs it before every merge: v0.6.0's publish jobs both died here
   with `tsup: not found`, on a path no pull request had exercised.
+
+  The jobs that call this hand a registry token to the installed CLI, so
+  nothing is built here and no package runs code at install time: `npm ci`
+  takes the versions the lockfile pins, with install scripts off.
 runs:
   using: "composite"
   steps:
@@ -14,18 +18,15 @@ runs:
         cache: "npm"
         cache-dependency-path: packages/vscode-extension/package-lock.json
 
-    # `npm ci` below installs the `file:../react` dep, which runs the
-    # React package's `prepare` build (npm runs it for `file:` deps even
-    # under --ignore-scripts). Without React's own devDeps that build
-    # dies with `tsup: not found` (#2527, #2886).
-    - name: Install and build @chordsketch/react
-      shell: bash
-      working-directory: packages/react
-      run: |
-        npm install --no-audit --no-fund
-        npm run build
-
-    - name: Install dependencies (for vsce and ovsx)
+    # npm still runs the `prepare` script of a `file:` dependency under
+    # --ignore-scripts, and the only one here (`../react`) would run its
+    # build, so its scripts are dropped from this checkout first; neither
+    # CLI loads that package.
+    - name: Install vsce and ovsx (no install scripts)
       shell: bash
       working-directory: packages/vscode-extension
-      run: npm ci
+      run: |
+        set -euo pipefail
+        jq 'del(.scripts)' ../react/package.json > "$RUNNER_TEMP/react-package.json"
+        mv "$RUNNER_TEMP/react-package.json" ../react/package.json
+        npm ci --ignore-scripts --no-audit --no-fund

@@ -69,6 +69,7 @@ import { KeySignatureButton } from './key-signature-button';
 import { MetronomeButton } from './metronome-button';
 import type {
   ChordproChord,
+  ChordproChorusRecall,
   ChordproDirective,
   ChordproDirectiveKind,
   ChordproImageAttributes,
@@ -442,8 +443,55 @@ function renderLyricsTextWithChars(
 // public surface).
 export { unicodeAccidentals } from './music-glyphs';
 
+function isAnnotationName(name: string): boolean {
+  return name.length > 1 && name.startsWith('*');
+}
+
+function typesetChordName(name: string): string {
+  return isAnnotationName(name) ? name.slice(1) : unicodeAccidentals(name);
+}
+
 function renderChord(chord: ChordproChord): string {
-  return unicodeAccidentals(chord.display ?? chord.name);
+  return isAnnotationName(chord.name)
+    ? chord.display ?? chord.name.slice(1)
+    : unicodeAccidentals(chord.display ?? chord.name);
+}
+
+function sectionLabelValue(value: string | null): string | null {
+  if (value === null) return null;
+  let rest = value.trim();
+  let label: string | null = null;
+  let count = 0;
+  let allQuoted = true;
+  while (rest !== '') {
+    const name = /^[A-Za-z][A-Za-z0-9_-]*/.exec(rest)?.[0];
+    if (name === undefined) return value;
+    let after = rest.slice(name.length).trimStart();
+    if (!after.startsWith('=')) return value;
+    after = after.slice(1).trimStart();
+    const quote = after[0];
+    if (quote === undefined) return value;
+    let attribute: string;
+    let tail: string;
+    if (quote === '"' || quote === "'") {
+      const close = after.indexOf(quote, 1);
+      if (close < 0) return value;
+      attribute = after.slice(1, close);
+      tail = after.slice(close + 1);
+    } else {
+      allQuoted = false;
+      const space = after.search(/\s/);
+      const end = space < 0 ? after.length : space;
+      attribute = after.slice(0, end);
+      tail = after.slice(end);
+    }
+    if (tail !== '' && !/^\s/.test(tail)) return value;
+    if (label === null && name.toLowerCase() === 'label') label = attribute;
+    count += 1;
+    rest = tail.trimStart();
+  }
+  if (label !== null) return label;
+  return count > 0 && allQuoted ? null : value;
 }
 
 // ---- Grid line tokeniser ------------------------------------------
@@ -652,7 +700,7 @@ function renderGridLine(
   const raw = line.segments
     .map((s) => {
       if (s.chord) {
-        return `[${unicodeAccidentals(renderChord(s.chord))}]${s.text}`;
+        return `[${s.chord.name}]${s.text}`;
       }
       return s.text;
     })
@@ -1037,7 +1085,7 @@ function renderGridLine(
           return (
             <span key={idx} className="grid-beat">
               <span className="grid-chord" style={chordStyle ?? undefined}>
-                {unicodeAccidentals(slot.names[0]!)}
+                {typesetChordName(slot.names[0]!)}
               </span>
             </span>
           );
@@ -1055,7 +1103,7 @@ function renderGridLine(
                   </span>
                 ) : null}
                 <span className="grid-chord" style={chordStyle ?? undefined}>
-                  {name.length > 0 ? unicodeAccidentals(name) : ''}
+                  {name.length > 0 ? typesetChordName(name) : ''}
                 </span>
               </Fragment>
             ))}
@@ -1795,13 +1843,11 @@ function ChordCell(props: {
   // here. Looked up by `chordName` (the rendered/`display` spelling) to match
   // the diagram drawn; falls back to the raw-name block voicing when the
   // diagram has no pitches (unparseable display, stale bundle).
-  const hoverDiagramPitches = useChordDiagramPitches(
-    chordName,
+  const hoverDiagramPitches = useChordDiagramPitches(chordName, {
     instrument,
-    undefined,
     defines,
-    audioOn && mode === 'hover',
-  );
+    enabled: audioOn && mode === 'hover',
+  });
   const playHoverChord = (): void => {
     if (chordAudio?.playPitches && hoverDiagramPitches && hoverDiagramPitches.length > 0) {
       chordAudio.playPitches(hoverDiagramPitches);
@@ -2340,7 +2386,9 @@ function LyricsLine({
         // usable while audio plays (#2652 follow-up). When no selection
         // is wired (e.g. a preview-only host), the chord is a pure play
         // button.
-        const audioEnabled = Boolean(chordAudio?.enabled) && isRealChord;
+        const isAnnotation =
+          segment.chord != null && isAnnotationName(segment.chord.name);
+        const audioEnabled = Boolean(chordAudio?.enabled) && isRealChord && !isAnnotation;
         const selectionEnabled = reposition != null && nudgeCtx != null && isRealChord;
         const playChord = (el: HTMLElement): void => {
           chordAudio?.play(segment.chord?.name ?? '');
@@ -2434,6 +2482,7 @@ function LyricsLine({
           <span key={i} className="chord-block">
             {segment.chord ? (
               diagrams &&
+              !isAnnotation &&
               (diagrams.mode === 'inline' || diagrams.mode === 'hover') ? (
                 // chordsketch inline / hover diagram above the lyric.
                 // `<ChordCell>` is a component so its
@@ -2975,34 +3024,6 @@ function splitBodyMeasuresBeats(body: string): [number, number] | null {
 /** Optional render hints the walker accepts from its caller. */
 export interface RenderChordproAstOptions {
   /**
-   * Transposed key string when the song has been transposed
-   * (computed library-side by `parseChordproWithWarnings*` and
-   * returned via `useChordproAst`'s `transposedKey`). When
-   * present alongside `metadata.key`, the metadata strip shows
-   * "Original Key X · Play Key Y" instead of "Key X" so the
-   * user sees both the source and the now-playing key at a
-   * glance. Pass `null` to fall back to the single-key form.
-   */
-  transposedKey?: string | null;
-  /**
-   * Per-directive transposed-key map keyed by the **canonical**
-   * `{key:}` directive value (spelled-out form, e.g.
-   * `{ "G major": "A major", "D major": "E major" }` for a song
-   * with both directives transposed +2). Plumbed in from
-   * `useChordproAst`'s `transposedKeyDirectives`, which is
-   * sourced from the wasm `ParseChordproResult` (#2525).
-   *
-   * When present, the walker uses it for EVERY `{key:}`
-   * directive — primary AND mid-song — to emit a paired
-   * "Original → Playing" chip, achieving four-way parity with
-   * the Rust text / HTML / PDF renderers.
-   * When omitted, the walker
-   * falls back to the older `transposedKey`-only path that
-   * shows the pair for the primary directive only and leaves
-   * mid-song directives authored.
-   */
-  transposedKeyDirectives?: Record<string, string>;
-  /**
    * Append a chord-diagram grid showing each unique chord used in
    * the lyrics + each chord declared via `{define}`. Mirrors the
    * `<section class="chord-diagrams">` block
@@ -3190,10 +3211,15 @@ function collectChordNames(song: ChordproSong): GridChord[] {
     seen.add(name);
     out.push({ name, rawName: rawName ?? name });
   };
-  for (const line of song.lines) {
+  const lines = song.lines.flatMap((line) =>
+    line.kind === 'directive' && line.value.recall ? line.value.recall.lines : [line],
+  );
+  for (const line of lines) {
     if (line.kind === 'lyrics') {
       for (const seg of line.value.segments) {
-        if (seg.chord) add(seg.chord.display ?? seg.chord.name, seg.chord.name);
+        if (seg.chord && !isAnnotationName(seg.chord.name)) {
+          add(seg.chord.display ?? seg.chord.name, seg.chord.name);
+        }
       }
     } else if (line.kind === 'directive') {
       const kind = line.value.kind;
@@ -3666,8 +3692,7 @@ function collectMetadataLines(song: ChordproSong): MetadataLines {
  * Build a `<span>` for a single metadata value, decorated with the
  * source line attribute + `line--active` modifier when the caret
  * is on that line. Returns the value text alone when no source
- * line is provided (e.g. transposedKey, which has no directive of
- * its own).
+ * line is provided.
  */
 function metaSpan(
   key: string,
@@ -3995,6 +4020,11 @@ interface WalkContext {
    */
   lastChorusLabel: string | null;
   /**
+   * Formatting state in force where the last chorus opened, for a recall
+   * that has to render the chorus lines again.
+   */
+  chorusFmt: FormattingState | null;
+  /**
    * 1-indexed source line whose corresponding rendered element
    * should pick up the `line--active` modifier (see
    * `RenderChordproAstOptions.activeSourceLine`). `undefined`
@@ -4023,45 +4053,6 @@ interface WalkContext {
   caretColumn?: number;
   /** Raw line length (SOURCE characters) for the same purpose. */
   caretLineLength?: number;
-  /**
-   * The song's PRIMARY `{key}` value (last-wins `metadata.key`),
-   * cached here so the body's `{key}` inline marker can detect
-   * whether a given `{key}` directive is the song-primary one
-   * and therefore the target of the host's `transposedKey`
-   * option. Pre-computed to avoid passing `song.metadata`
-   * through the body-line walker. `null` when no key is set.
-   */
-  primaryKey: string | null;
-  /**
-   * Sounding key (concert pitch) after the host's
-   * `RenderChordproAstOptions.transposedKey` was applied to the
-   * primary written key. When set AND different from
-   * `primaryKey`, the body's `{key}` inline marker emits a
-   * paired "Written / Sounding" display matching the Perl
-   * `key_print` / `key_sound` distinction. `null` when no
-   * transposition is active or it lands on the same key.
-   *
-   * Retained as a back-compat path for hosts that supply only
-   * the primary `transposedKey` and not the full
-   * `transposedKeyDirectives` map; the body walker prefers the
-   * map when it has an entry for the directive's value (#2525).
-   */
-  soundingKey: string | null;
-  /**
-   * Per-directive transposed-key map keyed by the **canonical**
-   * `{key:}` directive value (spelled-out form, e.g.
-   * `{ "G major": "A major", "D major": "E major" }` for a song
-   * with both directives transposed +2). Sister-site to the
-   * Rust renderers' inline `canonical_transposed_key_with_style`
-   * calls per `{key:}` directive — without this channel the
-   * walker only knew the song-primary's transposition and fell
-   * back to the authored value for every other directive,
-   * diverging from the static-output renderers. The host
-   * supplies this map via
-   * `RenderChordproAstOptions.transposedKeyDirectives`; closes
-   * #2525.
-   */
-  transposedKeyDirectives: Record<string, string>;
   /**
    * Chord drag-and-drop callback (see
    * `RenderChordproAstOptions.onChordReposition`). When
@@ -4379,6 +4370,7 @@ function handleDirective(
     // affect the rest of the song.
     if (kind.tag === 'startOfChorus') {
       ctx.savedFmt = cloneFormattingState(ctx.fmt);
+      ctx.chorusFmt = cloneFormattingState(ctx.fmt);
     }
     // For grid sections the directive's `value` may carry an
     // attribute payload (`shape="..." label="..."`) or a
@@ -4396,7 +4388,7 @@ function handleDirective(
           if (!v.includes('=')) return v.length > 0 ? v : null;
           return null;
         })()
-      : (directive.value ?? null);
+      : sectionLabelValue(directive.value ?? null);
     ctx.section = {
       name: SECTION_TAG_TO_NAME[kind.tag]!,
       label: gridLabel,
@@ -4418,7 +4410,7 @@ function handleDirective(
       // `{start_of_<name>}` directives. Sanitisation is the same
       // JS port as `sanitize_css_class` above.
       name: `section-${sanitizeCssClass(kind.value)}`,
-      label: directive.value ?? null,
+      label: sectionLabelValue(directive.value ?? null),
       children: [],
       startLine: key,
       gridShape: null,
@@ -4451,8 +4443,11 @@ function handleDirective(
   // been declared the recall has nothing to replay; emit just
   // the label so the CSS hook still lands.
   if (kind.tag === 'chorus') {
-    const labelText = directive.value ?? ctx.lastChorusLabel ?? 'Chorus';
-    const replay = ctx.lastChorusBody;
+    const labelText =
+      sectionLabelValue(directive.value ?? null) ?? ctx.lastChorusLabel ?? 'Chorus';
+    const replay = directive.recall
+      ? renderRecalledChorus(ctx, directive.recall)
+      : ctx.lastChorusBody;
     pushElement(
       ctx,
       <div key={key} className="chorus-recall">
@@ -4502,26 +4497,7 @@ function handleDirective(
   // the metronome).
   if (kind.tag === 'key' && directive.value && directive.value.trim().length > 0) {
     const keyName = directive.value.trim();
-    // Resolve the sounding (transposed) value for this specific
-    // directive. Prefer the per-directive map (#2525) — it
-    // covers every `{key:}` directive in the song, primary and
-    // mid-song alike, computed via the same
-    // `canonical_transposed_key_with_style` +
-    // `transposed_key_prefers_flat` pair the Rust renderers use,
-    // so the four surfaces agree on the displayed transposed
-    // value. Fall back to the older `soundingKey` channel (which
-    // only knows the song-primary's transposition) for hosts
-    // that haven't been updated yet — that path's behaviour is
-    // unchanged: it pairs the primary `{key:}` only and leaves
-    // mid-song directives authored.
-    const mappedSounding = ctx.transposedKeyDirectives[keyName];
-    const soundingFromMap =
-      mappedSounding !== undefined && mappedSounding !== keyName ? mappedSounding : null;
-    const soundingFromPrimary =
-      ctx.soundingKey != null && ctx.primaryKey != null && keyName === ctx.primaryKey
-        ? ctx.soundingKey
-        : null;
-    const sounding = soundingFromMap ?? soundingFromPrimary;
+    const sounding = directive.soundingKey ?? null;
     // The whole chip is an interactive key-audition control: clicking
     // anywhere on it plays the key's scale + tonic triad (major or minor)
     // via the `useKeyAudio` Web Audio hook. `<KeySignatureButton>` renders
@@ -4716,6 +4692,23 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
 }
 
 /**
+ * Render the lines a `{chorus}` recall carries, for a recall that sounds
+ * different from the chorus definition.
+ */
+function renderRecalledChorus(ctx: WalkContext, recall: ChordproChorusRecall): JSX.Element[] {
+  const recalled: WalkContext = {
+    ...ctx,
+    section: null,
+    out: [],
+    fmt: cloneFormattingState(ctx.chorusFmt ?? ctx.fmt),
+    savedFmt: null,
+  };
+  recall.lines.forEach((line, i) => renderLine(recalled, line, recall.startLine + i));
+  flushSection(recalled, recall.startLine + recall.lines.length);
+  return recalled.out;
+}
+
+/**
  * Top-level renderer: AST → React tree. The output is wrapped in
  * `<div class="song">` to match `chordsketch-render-html`'s
  * top-level container so existing CSS (and any consumer
@@ -4723,10 +4716,8 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
  *
  * @param song    Parsed AST returned by
  *                `@chordsketch/wasm::parseChordpro*`.
- * @param options Optional render hints — currently just the
- *                transposed key string so the metadata strip can
- *                show "Original Key X · Play Key Y". Pass `{}`
- *                (or omit) to keep the legacy single-key form.
+ * @param options Optional render hints (caret marker, chord selection
+ *                and editing). Pass `{}` or omit for a static sheet.
  */
 export function renderChordproAst(
   song: ChordproSong,
@@ -4746,6 +4737,7 @@ export function renderChordproAst(
     out: [],
     lastChorusBody: null,
     lastChorusLabel: null,
+    chorusFmt: null,
     fmt: emptyFormattingState(),
     savedFmt: null,
     bodySections: new Set(),
@@ -4763,17 +4755,6 @@ export function renderChordproAst(
         : undefined,
     caretColumn: effectiveCaretColumn,
     caretLineLength: effectiveCaretLineLength,
-    primaryKey: song.metadata.key,
-    // `transposedKey` is the host-computed sounding key for the
-    // song-primary written key. Only treat it as a real
-    // sounding-key value when it actually differs from the
-    // primary; otherwise downstream code can skip the dual
-    // display.
-    soundingKey:
-      options.transposedKey && options.transposedKey !== song.metadata.key
-        ? options.transposedKey
-        : null,
-    transposedKeyDirectives: options.transposedKeyDirectives ?? {},
     onChordReposition: options.onChordReposition,
     chordSelection: options.chordSelection,
     setChordSelection: options.setChordSelection,

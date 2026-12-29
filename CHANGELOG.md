@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: warnings have a kind and a position.** Every warning list that
+  held plain strings now holds records with a `kind` name, a `message` and,
+  when the warning belongs to one place in the source, a `line` and a
+  `column`. This covers `RenderResult::warnings`, the config and RRJSON
+  parsers, the converters, the `*_with_warnings` functions and the
+  conversion results of the npm, Python, Swift, Kotlin and Ruby packages,
+  and `ConversionWithWarnings`, whose entries are no longer
+  `"<kind>: <message>"` strings. `chordsketch_convert::ConversionWarning`
+  and `chordsketch_convert::WarningKind` are replaced by
+  `chordsketch_chordpro::warning::{Warning, WarningKind}`. To carry the
+  position, `ast::Directive` and `ast::LyricsSegment` have a `position`
+  field, and `DirectiveKind::Image` now holds a `Box<ImageAttributes>`. The kind names are
+  the same everywhere. `--warnings-json` adds `kind`, `line` and `column`, and
+  the warnings of the MCP server's `validate_chordpro` are objects. The
+  [v0.12 migration guide](docs/migration/v0.12.md#warnings) shows the change
+  for each surface.
 - **Breaking: configuration keys that changed nothing are removed.** The
   built-in defaults and the configuration guide listed keys that no renderer
   read: `settings.columns`, `settings.suppress_empty_chords`,
@@ -45,9 +61,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have only one (for example `chordsketch_chordpro::parse`, not
   `chordsketch_chordpro::parser::parse`). `ToJson` and `FromJson` can no
   longer be implemented outside their crate. The `#[doc(hidden)]` `internal`
-  modules are not public API. The bindings and the CLI behave as before. The
+  modules are not public API. This change does not affect the bindings or the
+  CLI. The
   [v0.12 migration guide](docs/migration/v0.12.md#rust-api) lists every name
   that moved or was removed.
+
+- **The parse-to-AST result carries sounding keys and chorus recalls on the
+  lines they belong to** (breaking for `@chordsketch/wasm` and
+  `@chordsketch/react`). A `{key}` directive line has `soundingKey` when its key
+  sounds different from what is written, and a `{chorus}` line has `recall` when
+  the replayed chorus differs from the definition. The
+  `transposedKeyDirectives` field of `parseChordproWithWarnings*` is removed, as
+  are the `transposedKey` and `transposedKeyDirectives` options of
+  `renderChordproAst`. See [the migration note](docs/migration/v0.12.md).
+
 - **Breaking: more font, size and colour directives change the output.** HTML
   now applies the `tab`, `grid`, `chorus`, `label` and `title` directives, and
   PDF applies their size and colour as well as `{textcolour}` and
@@ -61,6 +88,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied anywhere;
   [known deviations](docs/known-deviations.md#font-size-and-colour-directives)
   has the full table.
+- **Breaking: the React, Vue and Svelte packages share one public shape.**
+  `useChordRender`, `useChordDiagram` and `useChordDiagramPitches` in
+  `@chordsketch/react` take `(input, options, loader)` like their Vue and
+  Svelte counterparts, and `useChordRender` with `format: 'html'` returns the
+  body fragment instead of a complete HTML document. `PdfExport` and
+  `usePdfExport` moved from the Vue and Svelte package roots to
+  `@chordsketch/vue/pdf` and `@chordsketch/svelte/pdf`. Several React
+  component props were renamed (`onSourceChange`, `defaultSource`,
+  `wasmLoader`, `pdfFilename`, `showUrl` / `showBars` / `showPreview`). All
+  three packages now export `TRANSPOSE_MIN`, `TRANSPOSE_MAX`,
+  `TRANSPOSE_DEFAULT_MIN` and `TRANSPOSE_DEFAULT_MAX`. The
+  [v0.12 migration guide](docs/migration/v0.12.md#react-vue-and-svelte-packages)
+  shows each change.
+- **Breaking: `version` is a function in `@chordsketch/chordpro-lite` and
+  `@chordsketch/react-ui`.** Call `version()`, as in the other packages.
 - **Breaking: the MusicXML converter moved into `chordsketch-convert`.** The
   `chordsketch-convert-musicxml` crate is no longer published; use
   `chordsketch_convert::musicxml` for `from_musicxml`, `to_musicxml`,
@@ -96,6 +138,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`{transpose}` directives stack** (changes the output of songs that use more
+  than one). A later value now adds to the one in force instead of replacing it,
+  `{transpose}` without a value goes back to the transposition before the latest
+  one instead of to none, and `{transpose: 0}` or an unreadable value changes
+  nothing instead of resetting. `{transpose}` also adds to
+  `{+config.settings.transpose}` instead of replacing it. This matches the Perl
+  reference implementation and the specification's "possibly restoring a
+  preceding transposition". See
+  [the migration note](docs/migration/v0.12.md).
+- **`{transpose: 3f}` and `{transpose: 3s}` transpose the song.** The `f` or `s`
+  suffix that the ChordPro specification allows was rejected with a warning and
+  the song was not transposed. The value now transposes, and the suffix spells
+  the result with flats or sharps (`b`, `♭`, `#`, `♯` and `k` are accepted too).
+- **Chord diagrams follow the transposition.** Diagrams from `{diagrams}` showed
+  the written chords while the lyrics showed the transposed ones, and a guitar
+  or ukulele diagram for `Bb` was titled `A#`.
+- **React preview: `{transpose}` in the file is applied.** The parse-to-AST
+  entry points ignored `{transpose}` and `+config.settings.transpose`, so only
+  the host's `transpose` option moved the chords. While the file itself
+  transposes, chords cannot be repositioned from the preview. The `config`
+  option now counts there too: `settings.transpose` is applied, and an
+  invalid configuration is an error, as in the renderers.
 - **`settings.transpose` works in the bindings.** Only the CLI applied it. A
   configuration passed to the npm, WebAssembly, Python, Swift, Kotlin or Ruby
   packages, or to a Rust renderer, now transposes the chords too, on top of the
@@ -108,6 +172,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagrams of chords the song `{define}`s; `Am`, `C` and the other built-in
   shapes always showed five frets. A value smaller than a shape needs shows as
   many frets as the shape needs.
+- **Chords in a grid follow transposition and `{capo}`.** `--transpose`,
+  `{transpose}` and `{capo}` moved the chords over the lyrics but left the
+  chords inside `{start_of_grid}` as written, in the text, HTML and PDF
+  renderers and in `transpose()`. The chords under a `{chorus}` recall that
+  holds a grid now move too.
+- **Chord diagrams below a song match its chords.** The diagrams were drawn
+  for the chords as written, so a transposed or capo song showed diagrams for
+  chords that no longer appeared above the lyrics. A chord written `Eb` or
+  `Db` also keeps its flat in the diagram title (it was titled `D♯`, `C♯`),
+  and the chord diagram functions of the library and the bindings now name a
+  diagram as it was asked for.
+- **Grid chords are typeset with `♭` and `♯` in every output.** HTML did this
+  already; text and PDF printed `b` and `#` in grids.
+- **PDF: `♭` and `♯` no longer overlap the next character in Courier text**,
+  such as grid rows and tab lines.
+- **Annotations are no longer read as chords.** `[*Coda]` was drawn as a chord
+  named `*Coda`. The text, HTML, PDF and React outputs now print `Coda`
+  without the `*`, never transpose or re-spell it, and draw no diagram for it;
+  MusicXML export writes no harmony for it. In the AST and its JSON, an
+  annotation keeps `*Coda` in `name` and carries `Coda` in `display`, and
+  `Song::used_chord_names` leaves annotations out.
+- **A `label` attribute on a section is read as the label.**
+  `{start_of_verse: label="V 1"}` was headed `[Verse: label="V 1"]`; it is now
+  headed `[Verse: V 1]`, also in `{chorus}` recalls and MusicXML section names.
 - **PDF: enlarged text no longer overlaps.** Text made larger with a size
   directive was drawn over the line above it, and over its own chords. A
   `{chorus}` recall now also keeps the directives set inside the chorus.
@@ -115,6 +203,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   property that is present but `undefined`, which is what the React, Vue and
   Svelte components pass when only one of the two is set, was rejected as an
   invalid type. It now selects the default.
+- **React: the capo and key helpers read directives the way the parser does.**
+  The last `{capo}` wins, the `{capo 2}` and `{meta: capo 2}` forms are read,
+  and a directive inside a comment, a lyric line or a verbatim block such as
+  `{start_of_tab}` is ignored. Setting the capo rewrites the directive that is
+  in effect. The iReal bar-grid section prompt no longer turns a typed `ß`
+  into `SS`.
+- **Language server: accepting a completion no longer doubles what was
+  typed.** In VS Code, completing `{start_of_` wrote
+  `{start_of_start_of_chorus`. Each completion now says which text it
+  replaces.
+- **VS Code: Export As… follows the transposition of the preview.** While a
+  song's preview is transposed, the exported HTML, text or PDF is in that
+  key. It used to be in the written key.
+- **VS Code: changing the capo in the preview keeps edits made since.** If the
+  song had been closed and reopened while its preview stayed open, the change
+  was written from the old text and dropped the later edits. Only the capo
+  lines are rewritten now, and they are found the way the parser reads them.
+- **Desktop: the report button on the error screen opens the issue form.** It
+  did nothing before.
+- **Vue and Svelte: `<ChordSheet>` and the preview of `<ChordTextarea>` follow
+  the format their output was rendered in.** `useChordRender` now also returns
+  `outputFormat`, the format of `output`.
 - **Ruby: `rescue Chordsketch::ChordSketchError` now catches the errors of the
   gem.** The generated error classes did not belong to it, so that clause
   caught none of them.

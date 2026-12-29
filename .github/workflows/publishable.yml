@@ -107,7 +107,7 @@ jobs:
         run: npm --version
 
       - name: Unit tests
-        run: python3 -m unittest -v scripts/test_publish_checks.py scripts/test_release.py scripts/test_publish_registries.py scripts/test_publish_jobs.py
+        run: python3 -m unittest -v scripts/test_publish_checks.py scripts/test_release.py scripts/test_publish_registries.py scripts/test_publish_jobs.py scripts/test_maven_central_upload.py
 
   # The longest check. It is its own job so that it starts as soon as `scope`
   # has answered and the rest finish while it runs.
@@ -162,6 +162,13 @@ jobs:
 
       # The publish jobs' own setup — where v0.6.0's publish failed.
       - uses: ./.github/actions/vscode-extension-publish-setup
+
+      # The setup runs no install scripts; both CLIs still have to start.
+      - name: Start the CLIs the publish jobs run
+        working-directory: packages/vscode-extension
+        run: |
+          ./node_modules/.bin/vsce --version
+          ./node_modules/.bin/ovsx --version
 
       - name: Check the set the publish jobs would upload
         run: python3 scripts/check-publishable.py vsix --dir packages/vscode-extension

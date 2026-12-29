@@ -302,8 +302,72 @@ describe('readCapo', () => {
     expect(readCapo('{capo: }\nlyrics')).toBe(0);
   });
 
-  test('honours only the first {capo} occurrence', () => {
-    expect(readCapo('{capo: 2}\n{capo: 7}\n[C]Hi')).toBe(2);
+  test('honours the last {capo} occurrence, like the core parser', () => {
+    expect(readCapo('{capo: 2}\n{capo: 7}\n[C]Hi')).toBe(7);
+  });
+
+  test('reads every spelling of the directive the core parser accepts', () => {
+    for (const line of ['{CAPO: 2}', '{capo 2}', '{meta: capo 2}', '{meta capo 2}']) {
+      expect(readCapo(`${line}\n[C]Hello`), line).toBe(2);
+      expect(capoTransposeOffset(`${line}\n[C]Hello`), line).toBe(2);
+      expect(chordSourceEditableUnderTranspose(`${line}\n[C]Hello`, 0), line).toBe(false);
+    }
+  });
+
+  test('ignores {capo} text that is not a directive', () => {
+    for (const source of [
+      '{title: Demo}\n# {capo: 2}\n[C]Hello',
+      '[C]Hello {capo: 2}',
+      '  {capo: 2}\n[C]Hello',
+      '{start_of_tab}\n{capo: 2}\n{end_of_tab}',
+      '{sog}\n{capo: 2}\n{eog}',
+      '{capo-guitar: 2}\n[C]Hello',
+    ]) {
+      expect(readCapo(source), source).toBe(0);
+      expect(capoTransposeOffset(source), source).toBe(0);
+    }
+  });
+
+  test('agrees with the core parser on the effective capo', async () => {
+    const wasm = await import('@chordsketch/wasm');
+    if (typeof wasm.default === 'function') await wasm.default();
+    for (const source of [
+      '{capo: 2}\n{capo: 7}',
+      '{capo: 2}\n{capo}',
+      '{capo: 2}\n{capo: x}',
+      '{capo: +3}',
+      '{Meta: CAPO 4}',
+      '{meta-guitar: capo 4}',
+      '{title: a}{capo: 5}',
+      '{title: a} {capo: 5}',
+      '\uFEFF{capo: 5}',
+      '{capo: 2}\r\n[C]Hi\r\n',
+      '{start_of_tab}\n{capo: 2}\n{eot}\n{capo: 3}',
+      '{soc}\n{capo: 6}\n{eoc}',
+      '{title: a \\} b}{capo: 8}',
+      '{capo: 2',
+    ]) {
+      const ast = JSON.parse(wasm.parseChordpro(source)) as { metadata: { capo: string | null } };
+      expect(capoTransposeOffset(source), source).toBe(Number(ast.metadata.capo) || 0);
+    }
+  });
+
+  test('matches the directive name case-insensitively, like the core parser', () => {
+    // Directive names are case-insensitive in ChordPro, so the core folds
+    // `{CAPO: 3}` into the effective transpose exactly like `{capo: 3}`.
+    const source = '{CAPO: 3}\n[C]Hello';
+    expect(readCapo(source)).toBe(3);
+    expect(capoTransposeOffset(source)).toBe(3);
+    // The AST is transposed by 3, so source-coordinate editing is unsafe.
+    expect(chordSourceEditableUnderTranspose(source, 0)).toBe(false);
+  });
+
+  test('ignores a {capo} directive inside a hash comment line', () => {
+    // The core parser treats a line that starts with `#` as a comment, so a
+    // commented-out `{capo}` does not transpose the song.
+    const source = '{title: Demo}\n# {capo: 2}\n[C]Hello';
+    expect(readCapo(source)).toBe(0);
+    expect(capoTransposeOffset(source)).toBe(0);
   });
 });
 
@@ -311,6 +375,43 @@ describe('setCapoInSource', () => {
   test('updates an existing directive in place', () => {
     const source = '{title: Demo}\n{capo: 2}\n[C]Hello';
     expect(setCapoInSource(source, 5)).toBe('{title: Demo}\n{capo: 5}\n[C]Hello');
+  });
+
+  test('replaces a differently-cased {capo} instead of adding a second one', () => {
+    expect(setCapoInSource('{CAPO: 2}\n[C]Hello', 5)).toBe('{capo: 5}\n[C]Hello');
+    expect(setCapoInSource('{Capo: 2}\n[C]Hello', 0)).toBe('[C]Hello');
+  });
+
+  test('inserts after a differently-cased metadata anchor', () => {
+    expect(setCapoInSource('{TITLE: Demo}\n[C]Hello', 4)).toBe(
+      '{TITLE: Demo}\n{capo: 4}\n[C]Hello',
+    );
+  });
+
+  test('leaves a commented-out {capo} alone', () => {
+    // Choosing a capo must add a real directive, not rewrite the comment.
+    const source = '{title: Demo}\n# {capo: 2}\n[C]Hello';
+    expect(setCapoInSource(source, 5)).toBe('{title: Demo}\n{capo: 5}\n# {capo: 2}\n[C]Hello');
+    // Clearing the capo removes the live directive, not the commented one.
+    expect(setCapoInSource('{title: Demo}\n{capo: 2}\n# {capo: 7}\n[C]Hello', 0)).toBe(
+      '{title: Demo}\n# {capo: 7}\n[C]Hello',
+    );
+  });
+
+  test('rewrites a `{capo 2}` / `{meta: capo 2}` line instead of adding one', () => {
+    expect(setCapoInSource('{capo 2}\n[C]Hello', 3)).toBe('{capo: 3}\n[C]Hello');
+    expect(setCapoInSource('{meta: capo 2}\n[C]Hello', 3)).toBe('{capo: 3}\n[C]Hello');
+  });
+
+  test('keeps the blank lines and indentation below the directive', () => {
+    expect(setCapoInSource('{capo: 2}\n\n\n  [D]Hi', 3)).toBe('{capo: 3}\n\n\n  [D]Hi');
+    expect(setCapoInSource('{capo: 2}\r\n\r\n  [D]Hi', 0)).toBe('\r\n  [D]Hi');
+  });
+
+  test('rewrites the last {capo}, and removes all of that song when 0', () => {
+    expect(setCapoInSource('{capo: 1}\n{capo: 2}', 3)).toBe('{capo: 1}\n{capo: 3}');
+    expect(setCapoInSource('{capo: 1}\n{capo: 2}\n[C]x', 0)).toBe('[C]x');
+    expect(setCapoInSource('{capo: 1}\n{new_song}\n{capo: 2}', 0)).toBe('{capo: 1}\n{new_song}');
   });
 
   test('removes the directive (and its trailing newline) when capo is 0', () => {
@@ -874,6 +975,31 @@ describe('chordSourceEditableUnderTranspose', () => {
     // And the genuine no-op at capo 18 / transpose 18 stays editable.
     expect(chordSourceEditableUnderTranspose('{capo: 18}\nLa', 18)).toBe(true);
   });
+
+  test('NOT editable when the file transposes or respells any part', () => {
+    for (const source of [
+      '{transpose: 2}\n[C]La',
+      '{transpose 2}\n[C]La',
+      '[C]La\n{Transpose: -1}\n[C]La',
+      '{transpose: 0f}\n[C#]La',
+      '{transpose: 3s}\n[C]La',
+      '{+config.settings.transpose: 2}\n[C]La',
+      '{+config.settings.transpose 2}\n[C]La',
+      '{transpose-guitar: 2}\n[C]La',
+      '{transpose : 2}\n[C]La',
+    ]) {
+      expect(chordSourceEditableUnderTranspose(source, 0), source).toBe(false);
+    }
+    // Cancels only the part of the song the directive covers.
+    expect(chordSourceEditableUnderTranspose('[C]La\n{transpose: -2}\n[C]La', 2)).toBe(false);
+  });
+
+  test('editable when the file transpose never moves or respells a chord', () => {
+    expect(chordSourceEditableUnderTranspose('{transpose}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: 0}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: up}\n[C]La', 0)).toBe(true);
+    expect(chordSourceEditableUnderTranspose('{transpose: 2}\n[C]La', -2)).toBe(false);
+  });
 });
 
 describe('chordLayoutForLine', () => {
@@ -1422,6 +1548,13 @@ describe('activeKeyAtLine', () => {
     // A conditional `{key-guitar}` applies only under an instrument filter and
     // does not define the plain editor view's key.
     expect(activeKeyAtLine('{key-guitar: G}\n[G]x', 2)).toBeNull();
+  });
+
+  test('ignores key text the core parser does not treat as a directive', () => {
+    expect(activeKeyAtLine('{key: C}\n# {key: G}\n[Am]x', 3)).toBe('C');
+    expect(activeKeyAtLine('# {key: G}\n[Am]x', 2)).toBeNull();
+    expect(activeKeyAtLine('  # {key: G}\n[Am]x', 2)).toBeNull();
+    expect(activeKeyAtLine('{sot}\n{key: G}\n{eot}', 3)).toBeNull();
   });
 
   test('a later key directive does not leak to lines above it', () => {

@@ -33,6 +33,7 @@
 
 use chordsketch_chordpro::binding_error::{self, BindingError, ErrorCode};
 use chordsketch_chordpro::config::Config;
+use chordsketch_chordpro::warning::Warning;
 use napi::ValueType;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -202,6 +203,33 @@ pub fn render_pdf(input: String) -> Result<Buffer> {
     Ok(bytes.into())
 }
 
+#[napi(object)]
+pub struct ChordSketchWarning {
+    pub kind: String,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+impl From<Warning> for ChordSketchWarning {
+    fn from(warning: Warning) -> Self {
+        Self {
+            kind: warning.kind.as_str().to_string(),
+            line: warning
+                .position
+                .map(|p| u32::try_from(p.line).unwrap_or(u32::MAX)),
+            column: warning
+                .position
+                .map(|p| u32::try_from(p.column).unwrap_or(u32::MAX)),
+            message: warning.message,
+        }
+    }
+}
+
+fn binding_warnings(warnings: Vec<Warning>) -> Vec<ChordSketchWarning> {
+    warnings.into_iter().map(ChordSketchWarning::from).collect()
+}
+
 /// Structured render result returned by the `*_with_warnings` family
 /// (string outputs).
 ///
@@ -216,7 +244,7 @@ pub struct TextRenderWithWarnings {
     /// Rendered text or HTML output.
     pub output: String,
     /// Renderer warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Structured render result for PDF output. See
@@ -226,14 +254,14 @@ pub struct PdfRenderWithWarnings {
     /// PDF byte stream.
     pub output: Buffer,
     /// Renderer warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Render ChordPro input as plain text, returning both output and
 /// captured warnings.
 ///
 /// This is the structured variant of [`render_text`]. Warnings are
-/// returned as an array of strings instead of being forwarded to
+/// returned as structured records instead of being forwarded to
 /// process stderr via `eprintln!`. Callers that do not need warnings
 /// should keep using the plain `render_text`.
 #[must_use = "callers must handle render errors"]
@@ -245,7 +273,10 @@ pub fn render_text_with_warnings(input: String) -> Result<TextRenderWithWarnings
         0,
         chordsketch_render_text::render_songs_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render ChordPro input as HTML, returning both output and captured
@@ -261,7 +292,10 @@ pub fn render_html_with_warnings(input: String) -> Result<TextRenderWithWarnings
         0,
         chordsketch_render_html::render_songs_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render ChordPro input as a PDF document, returning the byte stream
@@ -275,7 +309,7 @@ pub fn render_pdf_with_warnings(input: String) -> Result<PdfRenderWithWarnings> 
         do_render_pdf_with_warnings(&input, &chordsketch_chordpro::config::Config::defaults(), 0);
     Ok(PdfRenderWithWarnings {
         output: bytes.into(),
-        warnings,
+        warnings: binding_warnings(warnings),
     })
 }
 
@@ -346,7 +380,10 @@ pub fn render_text_with_warnings_and_options(
         transpose,
         chordsketch_render_text::render_songs_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render ChordPro input as HTML with options, returning both output and
@@ -366,7 +403,10 @@ pub fn render_html_with_warnings_and_options(
         transpose,
         chordsketch_render_html::render_songs_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render ChordPro input as a PDF document with options, returning the byte
@@ -383,7 +423,7 @@ pub fn render_pdf_with_warnings_and_options(
     let (bytes, warnings) = do_render_pdf_with_warnings(&input, &config, transpose);
     Ok(PdfRenderWithWarnings {
         output: bytes.into(),
-        warnings,
+        warnings: binding_warnings(warnings),
     })
 }
 
@@ -449,7 +489,10 @@ pub fn render_html_body_with_warnings(input: String) -> Result<TextRenderWithWar
         0,
         chordsketch_render_html::render_songs_body_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render ChordPro input as a body-only HTML fragment with options,
@@ -471,7 +514,10 @@ pub fn render_html_body_with_warnings_and_options(
         transpose,
         chordsketch_render_html::render_songs_body_with_warnings,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Returns the canonical chord-over-lyrics CSS that
@@ -780,13 +826,13 @@ pub fn chord_diagram_svg_with_defines_orientation(
 ///
 /// Mirrors the FFI / WASM `ConversionWithWarnings` shape so every
 /// binding exposes the same surface: `output` is the converted
-/// string, `warnings` is a list of human-readable diagnostics.
+/// string, `warnings` is a list of [`ChordSketchWarning`] records.
 #[napi(object)]
 pub struct ConversionWithWarnings {
     /// Converted output string.
     pub output: String,
     /// Warnings captured during conversion.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Convert a ChordPro source string into an `irealb://` URL
@@ -803,7 +849,10 @@ pub struct ConversionWithWarnings {
 #[napi]
 pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
     let (output, warnings) = do_convert_chordpro_to_irealb(&input).map_err(js_error)?;
-    Ok(ConversionWithWarnings { output, warnings })
+    Ok(ConversionWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Convert an `irealb://` URL into rendered ChordPro text
@@ -821,7 +870,10 @@ pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarning
 #[napi]
 pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
     let (output, warnings) = do_convert_irealb_to_chordpro_text(&input).map_err(js_error)?;
-    Ok(ConversionWithWarnings { output, warnings })
+    Ok(ConversionWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style SVG chart

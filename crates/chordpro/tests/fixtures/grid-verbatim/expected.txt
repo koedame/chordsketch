@@ -29,6 +29,12 @@ Song {
                 value: None,
                 kind: StartOfGrid,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -39,6 +45,7 @@ Song {
                         text: "| Am . | C . |",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -51,6 +58,7 @@ Song {
                         text: "| G  . | D . |",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },
@@ -61,6 +69,12 @@ Song {
                 value: None,
                 kind: EndOfGrid,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 4,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -86,6 +100,12 @@ Song {
                         spans: [],
                         source_column: Some(
                             0,
+                        ),
+                        position: Some(
+                            Position {
+                                line: 5,
+                                column: 1,
+                            },
                         ),
                     },
                 ],

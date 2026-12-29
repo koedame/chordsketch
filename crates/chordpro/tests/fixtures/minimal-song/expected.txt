@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -43,6 +49,7 @@ Song {
                         text: "Hello, world!",
                         spans: [],
                         source_column: None,
+                        position: None,
                     },
                 ],
             },

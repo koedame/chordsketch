@@ -20,6 +20,9 @@
 
 use core::fmt;
 
+use crate::token::Position;
+use crate::warning::{Warning, WarningKind};
+
 // ---------------------------------------------------------------------------
 // Value type
 // ---------------------------------------------------------------------------
@@ -260,7 +263,7 @@ pub struct ParseResult {
     pub value: Value,
     /// Non-fatal warnings encountered during parsing (e.g., unsupported
     /// include directives).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Parse a RRJSON string into a [`Value`].
@@ -324,7 +327,7 @@ struct Parser<'a> {
     input: &'a str,
     pos: usize,
     depth: usize,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 impl<'a> Parser<'a> {
@@ -809,9 +812,15 @@ impl<'a> Parser<'a> {
                         self.pos = self.input.len();
                         line_text
                     };
-                    self.warnings.push(format!(
-                        "RRJSON include directives are not supported (line {line} column {col}): {directive_line}"
-                    ));
+                    self.warnings.push(
+                        Warning::new(
+                            WarningKind::UnsupportedInclude,
+                            format!(
+                                "RRJSON include directives are not supported (line {line} column {col}): {directive_line}"
+                            ),
+                        )
+                        .at(Position::new(line, col)),
+                    );
                     continue;
                 }
             }
@@ -868,8 +877,8 @@ impl<'a> Parser<'a> {
 
     /// Insert a value at a potentially dot-separated key path.
     ///
-    /// For example, `pdf.chorus.indent` with value `20` becomes:
-    /// `{"pdf": {"chorus": {"indent": 20}}}`
+    /// For example, `pdf.margins.top` with value `36` becomes:
+    /// `{"pdf": {"margins": {"top": 36}}}`
     fn insert_dotted_key(&self, entries: &mut Vec<(String, Value)>, key: &str, value: Value) {
         if let Some(dot_pos) = key.find('.') {
             let first = &key[..dot_pos];
@@ -1341,7 +1350,11 @@ mod tests {
         let result = parse_rrjson_with_warnings(input).unwrap();
         assert_eq!(result.value["key"], Value::String("value".to_string()));
         assert_eq!(result.warnings.len(), 1);
-        assert!(result.warnings[0].contains("include directives are not supported"));
+        assert!(
+            result.warnings[0]
+                .message
+                .contains("include directives are not supported")
+        );
     }
 
     #[test]

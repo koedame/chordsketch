@@ -1,22 +1,9 @@
 // Smoke verification for the multi-`{key}` transpose integration.
 //
-// Regression guard for the Map-vs-object serialization bug: the wasm
-// `parseChordproWithWarningsAndOptions` entry point returns
-// `transposedKeyDirectives` (every `{key:}` directive's transposed
-// value). `serde_wasm_bindgen` serializes Rust maps as ES `Map` by
-// default, but the React JSX walker indexes the field with
-// plain-object bracket access (`transposedKeyDirectives[keyName]`),
-// which is `undefined` on a `Map`. The symptom was that a transposed
-// song with several `{key:}` directives rendered the
-// "Original → Playing" pair for only the song-primary key and left
-// every other key chip unpaired.
-//
-// This is precisely the integration class a browser smoke
-// exists for: the React unit tests hand-build the map as a
-// plain JS object literal and the Rust unit tests call the parser
-// directly, so neither layer ever observes the real wasm boundary.
-// Only loading the deployed bundle in a browser proves the map
-// crosses the boundary in a shape the walker can read.
+// Every `{key:}` directive line carries its own `soundingKey` across the
+// wasm boundary. The React unit tests hand-build the AST and the Rust unit
+// tests call the parser directly, so only loading the bundle in a browser
+// shows that the walker reads what the parser writes.
 //
 // Structural assertions only (DOM class names + text content).
 
@@ -84,6 +71,44 @@ test.describe("multi-{key} transpose", () => {
     );
     expect(playing).toEqual(["A major", "E major", "B major"]);
 
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("in-source {transpose}", () => {
+  test("when the source transposes with f and s suffixes, the preview spells each section accordingly and replays the chorus transposed", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+
+    await page.goto("chordpro/", { waitUntil: "networkidle" });
+    await setSource(
+      page,
+      [
+        "{key: C}",
+        "{start_of_chorus}",
+        "[C]chorus line",
+        "{end_of_chorus}",
+        "{transpose: 3f}",
+        "[C]one [F]two [G]three",
+        "{transpose}",
+        "{transpose: 3s}",
+        "[C]one [F]two [G]three",
+        "{chorus}",
+      ].join("\n"),
+    );
+
+    await expect(page.locator(".song .line .chord")).toHaveText([
+      "C",
+      "E♭",
+      "A♭",
+      "B♭",
+      "D♯",
+      "G♯",
+      "A♯",
+      "D♯",
+    ]);
     expect(errors).toEqual([]);
   });
 });

@@ -79,17 +79,17 @@ surface for all language bindings).
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `parse_and_render_text_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | Plain text + captured warnings |
-| `parse_and_render_html_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | HTML + captured warnings |
-| `parse_and_render_pdf_with_warnings(input, config_json, transpose)` | `PdfRenderWithWarnings { output: bytes, warnings: list[str] }` | PDF + captured warnings |
-| `parse_and_render_html_body_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[str] }` | Body-only HTML fragment + captured warnings (body counterpart to `parse_and_render_html_with_warnings`) |
+| `parse_and_render_text_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Plain text + captured warnings |
+| `parse_and_render_html_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | HTML + captured warnings |
+| `parse_and_render_pdf_with_warnings(input, config_json, transpose)` | `PdfRenderWithWarnings { output: bytes, warnings: list[ChordSketchWarning] }` | PDF + captured warnings |
+| `parse_and_render_html_body_with_warnings(input, config_json, transpose)` | `TextRenderWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Body-only HTML fragment + captured warnings (body counterpart to `parse_and_render_html_with_warnings`) |
 
 ### iReal Pro conversion
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `convert_chordpro_to_irealb(input)` | `ConversionWithWarnings { output: str, warnings: list[str] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
-| `convert_irealb_to_chordpro_text(input)` | `ConversionWithWarnings { output: str, warnings: list[str] }` | Convert an `irealb://` URL to rendered ChordPro text |
+| `convert_chordpro_to_irealb(input)` | `ConversionWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) |
+| `convert_irealb_to_chordpro_text(input)` | `ConversionWithWarnings { output: str, warnings: list[ChordSketchWarning] }` | Convert an `irealb://` URL to rendered ChordPro text |
 | `render_ireal_svg(input)` | `str` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `render_ireal_png(input)` | `bytes` (PNG byte stream) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `render_ireal_pdf(input)` | `bytes` (PDF byte stream) | Render an `irealb://` URL as a single-page A4 PDF document |
@@ -99,13 +99,14 @@ surface for all language bindings).
 `output` of `convert_irealb_to_chordpro_text` is the rendered text
 representation of the converted song (`chordsketch-render-text`
 output), not raw ChordPro source. Each `warnings` entry is a
-`"<kind>: <message>"` string (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`).
+`ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 ```python
 result = chordsketch.convert_chordpro_to_irealb("{title: Test}\n[C]Hello")
 print(result.output)    # "irealb://..."
-print(result.warnings)  # ["lossy-drop: lyrics are dropped", ...]
+print([f"{w.kind}: {w.message}" for w in result.warnings])  # ["lossy-drop: lyrics are dropped", ...]
 
 text = chordsketch.convert_irealb_to_chordpro_text(result.output)
 print(text.output)
@@ -135,7 +136,7 @@ for e in errors:
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `chord_diagram_svg(chord, instrument)` | `str \| None` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `None` when the chord is not in the built-in voicing database; raises `ChordSketchError.UnknownInstrument` on unknown instrument. |
-| `chord_diagram_svg_with_defines(chord, instrument, defines)` | `str \| None` | Same as `chord_diagram_svg` but consults song-level `{define}` voicings first. `defines` is a list of `(name, raw)` tuples. |
+| `chord_diagram_svg_with_defines(chord, instrument, defines)` | `str \| None` | Same as `chord_diagram_svg` but consults song-level `{define}` voicings first. `defines` is a list of `ChordDefine(name=..., raw=...)`, where `raw` is what follows `{define: <name> ` in the directive. |
 | `chord_diagram_svg_with_orientation(chord, instrument, orientation=None)` | `str \| None` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. |
 | `chord_diagram_svg_with_defines_orientation(chord, instrument, defines, orientation=None)` | `str \| None` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
 | `chord_pitches(chord)` | `list[int] \| None` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below); `None` when the chord is not parseable. |

@@ -8,15 +8,16 @@ use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord_diagram::{
     default_diagrams_instrument, resolve_diagrams_instrument,
 };
+use chordsketch_chordpro::internal::formatting::BodySection;
+use chordsketch_chordpro::internal::grid::display_grid_row;
 use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
+    transpose_walk,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::transpose::{
-    canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
-};
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
     RenderResult,
     internal::render_result::{
@@ -96,7 +97,7 @@ fn render_song_impl(
     song: &Song,
     cli_transpose: i8,
     config: &Config,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> String {
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     // The effective config is used for diagram instrument selection and
@@ -116,9 +117,11 @@ fn render_song_impl(
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
+    let transpose_at_top = transpose.clone();
     // The most recently defined chorus body, re-rendered at recall time so
     // the current transpose offset is applied.
     let mut chorus = ChorusTracker::default();
+    let mut section = BodySection::default();
 
     // #1971: parity with the PDF renderer (#1825). When inside a
     // `{start_of_<tag>} … {end_of_<tag>}` pair for a notation block
@@ -134,8 +137,8 @@ fn render_song_impl(
     let default_instrument = default_diagrams_instrument(_config);
     let mut auto_diagrams_instrument: Option<String> = None;
 
-    validate_capo(&song.metadata, warnings);
-    validate_keys(&song.metadata, warnings);
+    validate_capo(song, warnings);
+    validate_keys(song, warnings);
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, _config, warnings);
@@ -151,10 +154,15 @@ fn render_song_impl(
         match line {
             Line::Lyrics(lyrics_line) => {
                 chorus.record(line);
-                let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose.offset());
-                render_lyrics(lyrics_line, transpose.offset(), prefer_flat, &mut output);
+                let at = transpose.at(&song.metadata);
+                if section.is_grid() {
+                    render_grid_row(lyrics_line, at, &mut output);
+                } else {
+                    render_lyrics(lyrics_line, at, &mut output);
+                }
             }
             Line::Directive(directive) => {
+                section.apply(&directive.kind);
                 // Metadata directives are already rendered via song.metadata;
                 // skip them in the body to avoid duplicate output —
                 // except `{key}` / `{tempo}` / `{time}`, which are
@@ -174,46 +182,15 @@ fn render_song_impl(
                     {
                         match directive.kind {
                             DirectiveKind::Key => {
-                                // Apply the active transpose offset to the
-                                // displayed key so it matches the chord
-                                // lines, which are transposed in-place via
-                                // `transpose_chord_with_style`. Routes
-                                // through `_with_style` so we can pass the
-                                // SAME `prefer_flat` the chord lines use —
-                                // otherwise a multi-`{key}` song where
-                                // `metadata.key` (the last `{key}`) lands
-                                // on the sharp side but the directive
-                                // being rendered would land on the flat
-                                // side would surface `[Key: A♭]` next to
-                                // chord lines spelled with `G#` for the
-                                // same pitch (see #2522). The helper also
-                                // preserves the modal qualifier
-                                // (`{key: C dorian}` ↦ `D dorian`) and
-                                // the slash-bass (`{key: G/B}` ↦ `A/C#`),
-                                // which the simpler `canonical_transposed_key`
-                                // drops. Falls back to the authored value
-                                // when the directive value doesn't even
-                                // start with a note letter. Sister-site to
-                                // render-html / render-pdf / the React JSX
-                                // walker;
-                                // closes #2522. Typeset `Bb` / `F#` with
-                                // Unicode accidentals.
-                                // Render the canonical key: the
-                                // editor accepts lenient spellings
-                                // (`G minor`, `Gmin`, …) but the rendered
-                                // marker always shows `Gm` / `G` / `C dorian`.
-                                // At a non-zero transpose this also applies the
-                                // song-wide flat/sharp side. Falls back to the
-                                // authored value when it isn't a key (chord
-                                // extensions, no note root).
-                                let prefer_flat =
-                                    transposed_key_prefers_flat(&song.metadata, transpose.offset());
-                                let displayed = canonical_key_for_display(
-                                    Some(value),
-                                    transpose.offset(),
-                                    prefer_flat,
-                                )
-                                .unwrap_or_else(|| value.to_string());
+                                // The marker shows the key with the same
+                                // offset and accidentals as the chords at
+                                // this position, canonicalised (`Gmin` →
+                                // `G minor`). A value that is not a key is
+                                // shown as authored.
+                                let displayed = transpose
+                                    .at(&song.metadata)
+                                    .key(value)
+                                    .unwrap_or_else(|| value.to_string());
                                 output.push(format!("[Key: {}]", unicode_accidentals(&displayed)));
                             }
                             DirectiveKind::Tempo => {
@@ -242,8 +219,9 @@ fn render_song_impl(
                 // flip the skip window on. The section header still
                 // renders so readers see where the block was.
                 if let Some(kind) = NotationKind::from_start_directive(&directive.kind) {
-                    render_section_header(kind.label(), &directive.value, &mut output);
-                    let placeholder = notation_skip.begin(kind, "Text", warnings);
+                    render_section_header(kind.label(), &directive.label_value(), &mut output);
+                    let placeholder =
+                        notation_skip.begin(kind, "Text", directive.position, warnings);
                     output.push(placeholder);
                     continue;
                 }
@@ -260,7 +238,7 @@ fn render_song_impl(
                 }
                 if directive.kind == DirectiveKind::Transpose {
                     // {transpose: N} sets the in-file transposition amount.
-                    transpose.apply_directive(directive.value.as_deref(), warnings);
+                    transpose.apply_directive(directive, warnings);
                     continue;
                 }
                 match &directive.kind {
@@ -271,14 +249,11 @@ fn render_song_impl(
                     }
                     DirectiveKind::EndOfChorus => chorus.end(),
                     DirectiveKind::Chorus => {
-                        if chorus.try_recall(warnings) {
-                            let offset = transpose.offset();
-                            let prefer_flat = transposed_key_prefers_flat(&song.metadata, offset);
+                        if chorus.try_recall(directive.position, warnings) {
                             render_chorus_recall(
-                                &directive.value,
+                                &directive.label_value(),
                                 chorus.body(),
-                                offset,
-                                prefer_flat,
+                                transpose.at(&song.metadata),
                                 &mut output,
                                 warnings,
                             );
@@ -313,12 +288,13 @@ fn render_song_impl(
 
     // Auto-inject ASCII diagram block when {diagrams} (or {diagrams: guitar/ukulele/charango/piano}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
+        let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
         if instrument == "piano" {
             // Plain-text rendering of keyboard diagrams is not supported; emit a note
             // listing the chord names so the reader knows which chords are in use.
-            let kbd_defines = song.keyboard_defines();
-            let displays = song.define_displays();
-            let voicings: Vec<_> = song
+            let kbd_defines = walked.song.keyboard_defines();
+            let displays = walked.song.define_displays();
+            let voicings: Vec<_> = walked
                 .used_chord_names()
                 .into_iter()
                 .filter_map(|name| {
@@ -355,9 +331,9 @@ fn render_song_impl(
                 chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
                 |n| (n as usize).max(1),
             );
-            let defines = song.fretted_defines();
-            let displays = song.define_displays();
-            let diagrams: Vec<_> = song
+            let defines = walked.song.fretted_defines();
+            let displays = walked.song.define_displays();
+            let diagrams: Vec<_> = walked
                 .used_chord_names()
                 .into_iter()
                 .filter_map(|name| {
@@ -546,12 +522,7 @@ fn expand_tabs(text: &str, start_col: usize) -> String {
 ///
 /// Alignment is based on Unicode display width (`UnicodeWidthStr::width()`),
 /// which correctly handles full-width CJK characters and other wide glyphs.
-fn render_lyrics(
-    lyrics_line: &LyricsLine,
-    transpose_offset: i8,
-    prefer_flat: bool,
-    output: &mut Vec<String>,
-) {
+fn render_lyrics(lyrics_line: &LyricsLine, at: Transposition, output: &mut Vec<String>) {
     if !lyrics_line.has_chords() {
         output.push(expand_tabs(&lyrics_line.text(), 0));
         return;
@@ -566,10 +537,7 @@ fn render_lyrics(
         // transposition, so the chord line matches the `[Key: ...]` line and
         // the diagram titles. Width is measured on the typeset string below.
         let chord_name: String = match &segment.chord {
-            Some(chord) if transpose_offset != 0 => unicode_accidentals(
-                transpose_chord_with_style(chord, transpose_offset, prefer_flat).display_name(),
-            ),
-            Some(chord) => unicode_accidentals(chord.display_name()),
+            Some(chord) => at.chord(chord).typeset_name(),
             None => String::new(),
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
@@ -612,6 +580,11 @@ fn render_lyrics(
     output.push(lyric_line.trim_end().to_string());
 }
 
+fn render_grid_row(line: &LyricsLine, at: Transposition, output: &mut Vec<String>) {
+    let row = display_grid_row(&line.text(), at);
+    output.push(expand_tabs(&row, 0));
+}
+
 // ---------------------------------------------------------------------------
 // Directive rendering
 // ---------------------------------------------------------------------------
@@ -627,7 +600,7 @@ fn render_lyrics(
 fn render_directive(
     directive: &chordsketch_chordpro::ast::Directive,
     output: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Notation block openers (ABC / Lilypond / MusicXML / SVG) are
     // handled in the main render loop's notation-block skip window
@@ -649,10 +622,14 @@ fn render_directive(
             if !chordsketch_chordpro::internal::image_path::is_safe_image_src(&attrs.src) {
                 push_warning(
                     warnings,
-                    format!(
-                        "Image src {:?} rejected by sanitizer; omitted from text output",
-                        attrs.src
-                    ),
+                    Warning::new(
+                        WarningKind::RejectedImage,
+                        format!(
+                            "Image src {:?} rejected by sanitizer; omitted from text output",
+                            attrs.src
+                        ),
+                    )
+                    .at(directive.position),
                 );
             } else {
                 output.push(format!("[Image: {}]", attrs.src));
@@ -680,17 +657,16 @@ fn render_directive(
 fn render_chorus_recall(
     value: &Option<String>,
     chorus_body: &[Line],
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     output: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     render_section_header(DirectiveKind::CHORUS_LABEL, value, output);
     replay_chorus_body(
         chorus_body,
         &mut TextReplay {
-            transpose_offset,
-            prefer_flat,
+            section: BodySection::default(),
+            at,
             output,
             warnings,
         },
@@ -699,15 +675,19 @@ fn render_chorus_recall(
 
 /// [`ChorusReplay`] sink that appends the recalled chorus as text lines.
 struct TextReplay<'a> {
-    transpose_offset: i8,
-    prefer_flat: bool,
+    section: BodySection,
+    at: Transposition,
     output: &'a mut Vec<String>,
-    warnings: &'a mut Vec<String>,
+    warnings: &'a mut Vec<Warning>,
 }
 
 impl ChorusReplay for TextReplay<'_> {
     fn lyrics(&mut self, line: &LyricsLine) {
-        render_lyrics(line, self.transpose_offset, self.prefer_flat, self.output);
+        if self.section.is_grid() {
+            render_grid_row(line, self.at, self.output);
+        } else {
+            render_lyrics(line, self.at, self.output);
+        }
     }
 
     fn comment(&mut self, style: CommentStyle, text: &str) {
@@ -719,6 +699,7 @@ impl ChorusReplay for TextReplay<'_> {
     }
 
     fn directive(&mut self, directive: &Directive) {
+        self.section.apply(&directive.kind);
         render_directive(directive, self.output, self.warnings);
     }
 }
@@ -1113,7 +1094,9 @@ mod tests {
                 res.output
             );
             assert!(
-                res.warnings.iter().all(|w| !w.contains("not a valid key")),
+                res.warnings
+                    .iter()
+                    .all(|w| !w.message.contains("not a valid key")),
                 "`{spelling}` is a recognised key and must not warn; got {:?}",
                 res.warnings
             );
@@ -1139,7 +1122,7 @@ mod tests {
             non_key_res
                 .warnings
                 .iter()
-                .any(|w| w.contains("not a valid key")),
+                .any(|w| w.message.contains("not a valid key")),
             "`G7` must still warn; got {:?}",
             non_key_res.warnings
         );
@@ -1411,23 +1394,22 @@ mod transpose_tests {
     }
 
     #[test]
-    fn test_transpose_directive_replaces_previous() {
-        let input = "{transpose: 2}\n[G]First\n{transpose: -1}\n[G]Second";
+    fn test_transpose_directive_adds_to_previous() {
+        let input = "{transpose: 2}\n[G]First\n{transpose: 3}\n[G]Second\n{transpose}\n[G]Third";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let output = render_song(&song);
-        // First line: G+2=A, Second line: G-1=F#
         assert!(output.contains("A\nFirst"));
-        assert!(output.contains("F♯\nSecond"));
+        assert!(output.contains("C\nSecond"));
+        assert!(output.contains("A\nThird"));
     }
 
     #[test]
-    fn test_transpose_directive_zero_resets() {
-        let input = "{transpose: 5}\n[C]Up\n{transpose: 0}\n[C]Normal";
+    fn test_transpose_directive_zero_changes_nothing() {
+        let input = "{transpose: 5}\n[C]Up\n{transpose: 0}\n[C]Same";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let output = render_song(&song);
-        // First line: C+5=F, Second line: C+0=C
         assert!(output.contains("F\nUp"));
-        assert!(output.contains("C\nNormal"));
+        assert!(output.contains("F\nSame"));
     }
 
     #[test]
@@ -1449,13 +1431,13 @@ mod transpose_tests {
     }
 
     #[test]
-    fn test_transpose_directive_replaces_with_cli_additive() {
+    fn test_transpose_directive_stacks_with_cli_additive() {
         let input = "{transpose: 2}\n[C]First\n{transpose: -1}\n[C]Second";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let output = render_song_with_transpose(&song, 1, &Config::defaults());
-        // First: 2+1=3, C+3=D#. Second: -1+1=0, C+0=C
+        // First: 2+1=3, C+3=D#. Second: 2-1+1=2, C+2=D
         assert!(output.contains("D♯\nFirst"));
-        assert!(output.contains("C\nSecond"));
+        assert!(output.contains("D\nSecond"));
     }
 
     #[test]
@@ -1467,15 +1449,17 @@ mod transpose_tests {
     }
 
     #[test]
-    fn test_transpose_invalid_value_treated_as_zero() {
+    fn test_transpose_invalid_value_ignored() {
         let input = "{transpose: abc}\n[G]Hello";
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result =
             render_song_with_warnings(&song, 0, &chordsketch_chordpro::config::Config::defaults());
-        // Invalid value -> treated as 0
         assert!(result.output.contains("G\nHello"));
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"abc\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"abc\"")),
             "expected warning about unparseable value, got: {:?}",
             result.warnings
         );
@@ -1493,7 +1477,10 @@ mod transpose_tests {
             "chord should be untransposed"
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("\"999\"")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("\"999\"")),
             "expected warning about out-of-range value, got: {:?}",
             result.warnings
         );
@@ -1548,7 +1535,9 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo") && w.contains("120")),
+                .any(|w| w.message.contains("exceeds i8 range")
+                    && w.message.contains("capo")
+                    && w.message.contains("120")),
             "expected saturation warning citing capo and 120, got: {:?}",
             result.warnings,
         );
@@ -1572,7 +1561,7 @@ mod transpose_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo")),
+                .any(|w| w.message.contains("exceeds i8 range") && w.message.contains("capo")),
             "expected top-level saturation warning citing capo, got: {:?}",
             result.warnings,
         );
@@ -1853,7 +1842,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
+            result.warnings.iter().any(|w| w.message.contains("ABC")),
             "expected an ABC warning; got {:?}",
             result.warnings,
         );
@@ -1933,7 +1922,11 @@ mod delegate_tests {
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         // One ABC block seen once → exactly one ABC warning. A recall
         // that re-emitted the placeholder would double this.
-        let abc_warnings = result.warnings.iter().filter(|w| w.contains("ABC")).count();
+        let abc_warnings = result
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("ABC"))
+            .count();
         assert_eq!(
             abc_warnings, 1,
             "exactly one ABC warning expected (recall must not re-emit); got {:?}",
@@ -1949,7 +1942,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse(input).unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
+            result.warnings.iter().any(|w| w.message.contains("ABC")),
             "unterminated ABC block should still emit the warning; got {:?}",
             result.warnings,
         );
@@ -1969,7 +1962,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
+                .any(|w| w.message.contains("ABC") && w.message.contains("omitted")),
             "stray `end_of_abc` must not trigger the notation-block warning; got {:?}",
             result.warnings,
         );
@@ -2073,7 +2066,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("E\u{266D}7(9,11,13)")),
+                .any(|w| w.message.contains("E\u{266D}7(9,11,13)")),
             "{:?}",
             result.warnings
         );
@@ -2137,7 +2130,10 @@ mod delegate_tests {
             result.output
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("javascript")),
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("javascript")),
             "expected a warning mentioning the rejected src; got {:?}",
             result.warnings
         );
@@ -2155,7 +2151,7 @@ mod delegate_tests {
         // silent rejection is not enough — the renderer must surface a
         // warning so users know the `{image}` directive was dropped.
         assert!(
-            result.warnings.iter().any(|w| w.contains("file")),
+            result.warnings.iter().any(|w| w.message.contains("file")),
             "expected a warning mentioning the rejected src; got {:?}",
             result.warnings
         );
@@ -2171,7 +2167,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("999")),
+                .any(|w| w.message.contains("capo") && w.message.contains("999")),
             "expected out-of-range {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -2185,7 +2181,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("capo") && w.contains("foo")),
+                .any(|w| w.message.contains("capo") && w.message.contains("foo")),
             "expected non-integer {{capo}} warning; got {:?}",
             result.warnings
         );
@@ -2196,7 +2192,7 @@ mod delegate_tests {
         let song = chordsketch_chordpro::parse("{title: T}\n{capo: 5}").unwrap();
         let result = render_song_with_warnings(&song, 0, &Config::defaults());
         assert!(
-            !result.warnings.iter().any(|w| w.contains("capo")),
+            !result.warnings.iter().any(|w| w.message.contains("capo")),
             "valid {{capo: 5}} should not warn; got {:?}",
             result.warnings
         );
@@ -2212,7 +2208,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "default settings.strict=false must not warn on missing {{key}}; got {:?}",
             result.warnings
         );
@@ -2229,7 +2225,7 @@ mod delegate_tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("{key}") && w.contains("settings.strict")),
+                .any(|w| w.message.contains("{key}") && w.message.contains("settings.strict")),
             "expected missing-{{key}} warning under settings.strict; got {:?}",
             result.warnings
         );
@@ -2246,7 +2242,7 @@ mod delegate_tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("settings.strict")),
+                .any(|w| w.message.contains("settings.strict")),
             "settings.strict warning must not fire when {{key}} is present; got {:?}",
             result.warnings
         );
@@ -2269,7 +2265,12 @@ mod delegate_tests {
             "expected exactly MAX_WARNINGS warnings plus one truncation marker"
         );
         assert!(
-            result.warnings.last().unwrap().contains("MAX_WARNINGS"),
+            result
+                .warnings
+                .last()
+                .unwrap()
+                .message
+                .contains("MAX_WARNINGS"),
             "last entry must be the truncation marker; got {:?}",
             result.warnings.last()
         );
@@ -2508,6 +2509,18 @@ mod configured_transpose_tests {
         assert_eq!(
             render_song_with_transpose(&song, 0, &configured),
             render_song_with_transpose(&song, 2, &Config::defaults())
+        );
+    }
+
+    #[test]
+    fn configured_transpose_moves_the_diagram_titles_with_the_chords() {
+        let song = chordsketch_chordpro::parse("{diagrams}\n[C]La [G]la").unwrap();
+        let configured = Config::defaults()
+            .with_define("settings.transpose=1")
+            .unwrap();
+        assert_eq!(
+            render_song_with_transpose(&song, 0, &configured),
+            render_song_with_transpose(&song, 1, &Config::defaults())
         );
     }
 }

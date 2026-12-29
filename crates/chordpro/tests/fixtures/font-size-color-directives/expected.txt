@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -43,6 +49,12 @@ Song {
                 ),
                 kind: TextFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -53,6 +65,12 @@ Song {
                 ),
                 kind: TextSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -63,6 +81,12 @@ Song {
                 ),
                 kind: TextColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 4,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -73,6 +97,12 @@ Song {
                 ),
                 kind: ChordFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -83,6 +113,12 @@ Song {
                 ),
                 kind: ChordSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 6,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -93,6 +129,12 @@ Song {
                 ),
                 kind: ChordColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -103,6 +145,12 @@ Song {
                 ),
                 kind: TabFont,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -113,6 +161,12 @@ Song {
                 ),
                 kind: TabSize,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -123,6 +177,12 @@ Song {
                 ),
                 kind: TabColour,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 10,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

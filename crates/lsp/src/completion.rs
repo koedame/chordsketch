@@ -141,7 +141,7 @@ pub fn detect_context(line: &str, col: usize) -> CompletionContext {
             .rposition(|&c| c == '{')
             .expect("invariant: in_brace requires a scanned `{`");
         let prefix: String = chars[open_brace + 1..col].iter().collect();
-        let prefix = prefix.trim().to_ascii_lowercase();
+        let prefix = prefix.trim_start().to_ascii_lowercase();
         return CompletionContext::DirectiveName { prefix };
     }
 

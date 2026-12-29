@@ -187,7 +187,11 @@ runs:
       # `npx tree-sitter build --wasm` against this package; the
       # CLI is a devDependency of `packages/tree-sitter-chordpro`.
       shell: bash
-      run: npm ci
+      # `tree-sitter-cli`'s install script downloads its binary, so it is
+      # the one install script run.
+      run: |
+        npm ci --ignore-scripts
+        npm rebuild tree-sitter-cli
       working-directory: packages/tree-sitter-chordpro
 
     - name: Make the tree-sitter CLI runnable on this host (Linux)
@@ -240,13 +244,13 @@ runs:
       # ships with the v0.3.0 React consolidation (#2527).
       shell: bash
       run: |
-        npm install --no-audit --no-fund
+        npm ci --ignore-scripts --no-audit --no-fund
         npm run build
       working-directory: packages/react
 
     - name: Install desktop frontend deps
       shell: bash
-      run: npm ci
+      run: npm ci --ignore-scripts
       working-directory: apps/desktop
 
     - name: Import the Apple signing certificate (macOS)

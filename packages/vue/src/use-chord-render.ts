@@ -1,5 +1,7 @@
 import {
+  computed,
   ref,
+  shallowRef,
   toValue,
   watchEffect,
   type MaybeRefOrGetter,
@@ -83,6 +85,15 @@ export interface ChordRenderResult {
    * first render is in flight.
    */
   output: Ref<string | null>;
+  /**
+   * The format `output` was rendered in, or `null` while `output` is
+   * `null`. After the `format` option changes, `output` keeps the
+   * previous render until the new one lands (or for good, if the new
+   * one fails), so decide how to insert `output` from this value and
+   * not from the option: only an `"html"` result is markup, and
+   * `"text"` output is not escaped.
+   */
+  outputFormat: Ref<ChordRenderFormat | null>;
   /** `true` while the WASM module is loading or the render is in flight. */
   loading: Ref<boolean>;
   /**
@@ -125,7 +136,9 @@ export function useChordRender(
   options: MaybeRefOrGetter<UseChordRenderOptions> = {},
   loader: ChordWasmLoader = defaultWasmLoader,
 ): ChordRenderResult {
-  const output = ref<string | null>(null);
+  const rendered = shallowRef<{ format: ChordRenderFormat; output: string } | null>(null);
+  const output = computed(() => rendered.value?.output ?? null);
+  const outputFormat = computed(() => rendered.value?.format ?? null);
   const loading = ref(true);
   const error = ref<Error | null>(null);
 
@@ -154,18 +167,18 @@ export function useChordRender(
         const renderer = await loadWasm(loader);
         if (cancelled) return;
         const hasOptions = transpose !== undefined || config !== undefined;
-        let rendered: string;
+        let result: string;
         if (format === 'html') {
-          rendered = hasOptions
+          result = hasOptions
             ? renderer.render_html_body_with_options(input, { transpose, config })
             : renderer.render_html_body(input);
         } else {
-          rendered = hasOptions
+          result = hasOptions
             ? renderer.render_text_with_options(input, { transpose, config })
             : renderer.render_text(input);
         }
         if (cancelled) return;
-        output.value = rendered;
+        rendered.value = { format, output: result };
         error.value = null;
       } catch (e) {
         if (cancelled) return;
@@ -184,5 +197,5 @@ export function useChordRender(
     void run();
   });
 
-  return { output, loading, error };
+  return { output, outputFormat, loading, error };
 }

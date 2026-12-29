@@ -333,7 +333,9 @@ async fn calling_validate_over_the_wire_returns_the_two_diagnostic_layers_as_jso
     assert!(
         report["warnings"].as_array().is_some_and(|w| w
             .iter()
-            .any(|w| w.as_str().is_some_and(|w| w.contains("G13")))),
+            .any(|w| w["kind"] == "ambiguous-chord"
+                && w["line"] == 3
+                && w["message"].as_str().is_some_and(|m| m.contains("G13")))),
         "got {report}"
     );
 

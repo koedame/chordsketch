@@ -43,6 +43,13 @@ declare module '@chordsketch/wasm' {
     message: string;
   }
   export function validate(input: string): ValidationError[];
+
+  export interface ChordSketchWarning {
+    kind: string;
+    message: string;
+    line?: number;
+    column?: number;
+  }
   export function version(): string;
   // iReal Pro bindings (#2055 / #2058 / #2335). Camel-cased on the
   // JS side via `#[wasm_bindgen(js_name = ...)]`; the snake_case
@@ -68,14 +75,13 @@ declare module '@chordsketch/wasm' {
   // `*WithWarnings` variants surface the lenient parser's recovered
   // `ParseError` messages alongside the AST so the React preview can
   // render them (round-1 fix for PR #2455). Also carry the
-  // `transposedKey` field — present only when `transpose !== 0` AND
-  // the source's `{key}` directive value parses as a chord — so the
-  // walker can render "Original Key X · Play Key Y". Match the
+  // `transposedKey` field — present only when the source's `{key}`
+  // sounds different from what is written. Match the
   // `ParseChordproResult` shape defined in
   // `crates/wasm/src/lib.rs`.
   export function parseChordproWithWarnings(input: string): {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
   export function parseChordproWithWarningsAndOptions(
@@ -83,7 +89,7 @@ declare module '@chordsketch/wasm' {
     options: { transpose?: number; config?: string },
   ): {
     ast: string;
-    warnings: string[];
+    warnings: ChordSketchWarning[];
     transposedKey?: string;
   };
   export default function init(): Promise<void>;

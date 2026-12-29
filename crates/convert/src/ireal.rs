@@ -11,8 +11,8 @@ use crate::{ConversionError, ConversionOutput};
 /// Converts a ChordPro [`Song`] into an [`IrealSong`].
 ///
 /// The mapping is lossy (lyrics, fonts, colours and capo have no iReal
-/// counterpart); every drop is reported as a [`crate::ConversionWarning`]
-/// with [`crate::WarningKind::LossyDrop`].
+/// counterpart); every drop is reported as a `Warning`
+/// with `WarningKind::LossyDrop`.
 ///
 /// # Errors
 ///

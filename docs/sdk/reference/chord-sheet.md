@@ -61,7 +61,13 @@ Returns `{ ast, warnings, loading, error, transposedKey }`. The
 hook lazy-loads `@chordsketch/wasm` on first call and re-parses on
 every source / option change. `ast` is the
 [`ChordproSong`](https://github.com/koedame/chordsketch/blob/main/packages/react/src/chordpro-ast.ts)
-JSON-shaped AST.
+JSON-shaped AST, already transposed. A `key` directive line carries
+`soundingKey` when its key sounds different from what is written, and a
+`chorus` line carries `recall` when the replayed chorus differs from the
+definition. `transposedKey` is the song key as it sounds, or `null` when it is
+the written one.
+Each entry of `warnings` is a
+`ChordSketchWarning`: `{ kind, message, line?, column? }`.
 
 | Option | Type | Description |
 |---|---|---|
@@ -74,17 +80,27 @@ JSON-shaped AST.
 ```ts
 function useChordRender(
   source: string,
-  options?: ChordRenderOptions,
+  options?: UseChordRenderOptions,
+  wasmLoader?: ChordWasmLoader,
 ): ChordRenderResult;
 ```
 
-Lower-level render-to-string hook backing `<ChordSheet>`. Returns
-`{ html | text, loading, error, format }`. Prefer
-`useChordproAst` + `renderChordproAst` for HTML output — the AST
-walker avoids serialising through a string round-trip.
+Lower-level render-to-string hook. Returns
+`{ output, loading, error }`. The Vue and Svelte packages take the
+same `(source, options)` arguments and produce the same output.
 
-`ChordRenderFormat` is `'html' | 'text'`. The hook does not handle
-PDF; use `usePdfExport` for that.
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `format` | `'html' \| 'text'` | `'html'` | Render target. |
+| `transpose` | `number` | — | Semitone offset. |
+| `config` | `string` | — | Preset name or inline RRJSON configuration. |
+
+The `html` output is the body of the song only, with no
+`<!DOCTYPE>`, `<html>` or `<style>`; take the matching stylesheet
+from `render_html_css()` in `@chordsketch/wasm`. Prefer
+`useChordproAst` + `renderChordproAst` to render inside React — the
+AST walker avoids serialising through a string round-trip. The hook
+does not handle PDF; use `usePdfExport` for that.
 
 ## `useDebounced`
 

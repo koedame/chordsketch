@@ -76,6 +76,15 @@ export interface ChordRenderResult {
    * first render is in flight.
    */
   readonly output: string | null;
+  /**
+   * The format `output` was rendered in, or `null` while `output` is
+   * `null`. After the `format` option changes, `output` keeps the
+   * previous render until the new one lands (or for good, if the new
+   * one fails), so decide how to insert `output` from this value and
+   * not from the option: only an `"html"` result is markup, and
+   * `"text"` output is not escaped.
+   */
+  readonly outputFormat: ChordRenderFormat | null;
   /** `true` while the WASM module is loading or the render is in flight. */
   readonly loading: boolean;
   /**
@@ -116,7 +125,7 @@ export type ChordWasmLoader = () => Promise<ChordRenderer>;
  *   const render = useChordRender(() => source, () => ({ transpose: 2 }));
  * </script>
  *
- * {#if render.output !== null}{@html render.output}{/if}
+ * {#if render.outputFormat === 'html'}{@html render.output}{/if}
  * ```
  */
 export function useChordRender(
@@ -124,7 +133,7 @@ export function useChordRender(
   options: MaybeGetter<UseChordRenderOptions> = {},
   loader: ChordWasmLoader = defaultWasmLoader,
 ): ChordRenderResult {
-  let output = $state<string | null>(null);
+  let rendered = $state.raw<{ format: ChordRenderFormat; output: string } | null>(null);
   let loading = $state(true);
   let error = $state<Error | null>(null);
 
@@ -150,18 +159,18 @@ export function useChordRender(
         const renderer = await loadWasm(loader);
         if (cancelled) return;
         const hasOptions = transpose !== undefined || config !== undefined;
-        let rendered: string;
+        let result: string;
         if (format === 'html') {
-          rendered = hasOptions
+          result = hasOptions
             ? renderer.render_html_body_with_options(input, { transpose, config })
             : renderer.render_html_body(input);
         } else {
-          rendered = hasOptions
+          result = hasOptions
             ? renderer.render_text_with_options(input, { transpose, config })
             : renderer.render_text(input);
         }
         if (cancelled) return;
-        output = rendered;
+        rendered = { format, output: result };
         error = null;
       } catch (e) {
         if (cancelled) return;
@@ -186,7 +195,10 @@ export function useChordRender(
 
   return {
     get output() {
-      return output;
+      return rendered?.output ?? null;
+    },
+    get outputFormat() {
+      return rendered?.format ?? null;
     },
     get loading() {
       return loading;

@@ -37,6 +37,9 @@ test('isWasmRenderModule: accepts object with all three render functions', () =>
     render_html: (_: string) => '',
     render_text: (_: string) => '',
     render_pdf: (_: string) => new Uint8Array(0),
+    render_html_with_options: (_: string) => '',
+    render_text_with_options: (_: string) => '',
+    render_pdf_with_options: (_: string) => new Uint8Array(0),
   };
   assert.ok(isWasmRenderModule(mod));
 });

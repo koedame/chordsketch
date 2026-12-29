@@ -112,14 +112,23 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 
 | Function | Description | Return type |
 |---|---|---|
-| `renderTextWithWarnings(input)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: string[] }` |
-| `renderHtmlWithWarnings(input)` | HTML render with captured warnings | `{ output: string, warnings: string[] }` |
-| `renderPdfWithWarnings(input)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: string[] }` |
-| `renderHtmlBodyWithWarnings(input)` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) | `{ output: string, warnings: string[] }` |
-| `renderTextWithWarningsAndOptions(input, opts)` | `renderTextWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
-| `renderHtmlWithWarningsAndOptions(input, opts)` | `renderHtmlWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
-| `renderPdfWithWarningsAndOptions(input, opts)` | `renderPdfWithWarnings` + `{ transpose?, config? }` options | `{ output: Uint8Array, warnings: string[] }` |
-| `renderHtmlBodyWithWarningsAndOptions(input, opts)` | `renderHtmlBodyWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: string[] }` |
+| `renderTextWithWarnings(input)` | Plain-text render that captures warnings instead of forwarding to `console.warn` | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderHtmlWithWarnings(input)` | HTML render with captured warnings | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderPdfWithWarnings(input)` | PDF render with captured warnings | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
+| `renderHtmlBodyWithWarnings(input)` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderTextWithWarningsAndOptions(input, opts)` | `renderTextWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderHtmlWithWarningsAndOptions(input, opts)` | `renderHtmlWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `renderPdfWithWarningsAndOptions(input, opts)` | `renderPdfWithWarnings` + `{ transpose?, config? }` options | `{ output: Uint8Array, warnings: ChordSketchWarning[] }` |
+| `renderHtmlBodyWithWarningsAndOptions(input, opts)` | `renderHtmlBodyWithWarnings` + `{ transpose?, config? }` options | `{ output: string, warnings: ChordSketchWarning[] }` |
+
+### Parsing
+
+| Function | Description | Return type |
+|---|---|---|
+| `parseChordpro(input)` | Parse ChordPro into the song AST | `string` (JSON) |
+| `parseChordproWithOptions(input, opts)` | Same as `parseChordpro`, with `{ transpose?, config? }` | `string` (JSON) |
+| `parseChordproWithWarnings(input)` | Parse and return the warnings with the AST | `{ ast, warnings, … }` |
+| `parseChordproWithWarningsAndOptions(input, opts)` | `parseChordproWithWarnings` + `{ transpose?, config? }` options | `{ ast, warnings, … }` |
 
 ### Validation
 
@@ -135,27 +144,38 @@ exports of `@chordsketch/wasm-export`, not of `@chordsketch/wasm`.
 | `chordDiagramSvgWithDefines(chord, instrument, defines)` | Same as above but consults song-level `{define}` voicings first. `defines` is an array of `[name, raw]` tuples (e.g. `[["Gsus4", "base-fret 1 frets 3 3 0 0 1 3"]]`). | `string \| null` |
 | `chordDiagramSvgWithOrientation(chord, instrument, orientation?)` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. | `string \| null` |
 | `chordDiagramSvgWithDefinesOrientation(chord, instrument, defines, orientation?)` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. | `string \| null` |
+| `chordDiagramSvgWithDefinesOrientationCompact(chord, instrument, defines, orientation?)` | Compact-size counterpart of `chordDiagramSvgWithDefinesOrientation` | `string \| null` |
 | `chordPitches(chord)` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below). `null` when the chord is not parseable. | `Uint8Array \| null` |
 | `diagramPitches(chord, instrument, defines)` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `[name, raw]` list `chordDiagramSvgWithDefines` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` when `defines` is malformed. | `Uint8Array \| null` |
+| `chordStaffNotes(chord)` | Constituent tones of a chord spelled for staff notation, ascending by pitch. `null` when the chord is not parseable | `StaffNote[] \| null` (`{ letter, accidental, octave, midi }`) |
 | `keyScalePitches(key)` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. `null` when the key is not parseable. | `Uint8Array \| null` |
 | `keyTonicTriad(key)` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. `null` when the key is not parseable. | `Uint8Array \| null` |
+
+### Directive catalog
+
+| Function | Description | Return type |
+|---|---|---|
+| `listDirectives()` | List the ChordPro directives with their aliases, value kind, allowed values and a one-line summary | `DirectiveInfo[]` (`{ name, aliases, valueKind, values, summary }`) |
+| `directiveValueOptions(name)` | Allowed values of an enum-valued directive (alias-aware). `null` for other directives and unknown names | `string[] \| null` |
 
 ### iReal Pro
 
 | Function | Description | Return type |
 |---|---|---|
-| `convertChordproToIrealb(input)` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) | `{ output: string, warnings: string[] }` |
-| `convertIrealbToChordproText(input)` | Convert an `irealb://` URL to rendered ChordPro text | `{ output: string, warnings: string[] }` |
+| `convertChordproToIrealb(input)` | Convert ChordPro source to an `irealb://` URL (lossy — drops lyrics, fonts, capo) | `{ output: string, warnings: ChordSketchWarning[] }` |
+| `convertIrealbToChordproText(input)` | Convert an `irealb://` URL to rendered ChordPro text | `{ output: string, warnings: ChordSketchWarning[] }` |
 | `renderIrealSvg(input)` | Render an `irealb://` URL as an iReal Pro-style SVG chart | `string` (SVG document) |
 | `renderIrealPng(input)` | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) | `Uint8Array` (PNG bytes) |
 | `renderIrealPdf(input)` | Render an `irealb://` URL as a single-page A4 PDF | `Uint8Array` (PDF bytes) |
 | `parseIrealb(input)` | Parse an `irealb://` URL into AST-shaped JSON (mirrors `IrealSong`) | `string` (JSON) |
 | `serializeIrealb(input)` | Serialize an AST-shaped JSON string back into an `irealb://` URL (round-trip with `parseIrealb`) | `string` (URL) |
+| `chordTypography(chordJson)` | Lay out one chord of the `parseIrealb` JSON as typeset spans | `string` (JSON, `{ spans: [{ kind, text }] }`) |
 
 `convertChordproToIrealb` is lossy: lyrics, fonts / colours, and capo
 are dropped because iReal has no surface for them. Each drop appears in
-`warnings` as a `"<kind>: <message>"` string (`kind` is `lossy-drop`,
-`approximated`, or `unsupported`).
+`warnings` as a `ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 
 `convertIrealbToChordproText` returns the `chordsketch-render-text`
 rendering of the converted song, not raw ChordPro source — there is no
@@ -167,8 +187,9 @@ source emitter yet.
 |---|---|---|
 | `version()` | Library version string | `string` |
 
-Each element of `warnings` is a plain UTF-8 string containing a
-human-readable diagnostic (e.g., `"{capo: 999} out of range 0..=11 — ignored"`).
+Each element of `warnings` is a `ChordSketchWarning` record: a `kind` name ([list](https://github.com/koedame/chordsketch/blob/main/crates/chordpro/README.md#warnings)), a `message`,
+and a one-based `line` and `column` when the warning belongs to one place in
+the source.
 Use the `*WithWarnings` variants when embedding the WASM package in a
 UI that needs to show warnings inline or aggregate them across renders;
 the plain `render_*` functions forward warnings to `console.warn`

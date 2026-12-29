@@ -33,6 +33,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -59,6 +65,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 2,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -80,6 +92,12 @@ Song {
                         spans: [],
                         source_column: Some(
                             9,
+                        ),
+                        position: Some(
+                            Position {
+                                line: 2,
+                                column: 10,
+                            },
                         ),
                     },
                 ],

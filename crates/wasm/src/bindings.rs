@@ -37,12 +37,13 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+use crate::WarningPayload;
 use crate::{
     RenderOptions, chord_diagram_svg_inner, chord_diagram_svg_inner_with_options,
     chord_diagram_svg_inner_with_orientation, do_chord_typography, do_convert_chordpro_to_irealb,
     do_convert_irealb_to_chordpro_text, do_directive_value_options, do_list_directives,
     do_parse_chordpro, do_parse_irealb, do_render_ireal_svg, do_render_string, do_serialize_irealb,
-    render_string_with_warnings_core, resolve_config_inner, validate_inner,
+    render_string_with_warnings_core, resolve_config_inner, validate_inner, warning_payloads,
 };
 
 // `do_render_bytes` / `render_bytes_with_warnings_core` /
@@ -68,23 +69,10 @@ pub fn start() {
 /// (`BTreeMap` / `HashMap`) as **plain JS objects** (`{ k: v }`)
 /// rather than `serde_wasm_bindgen`'s default ES `Map`.
 ///
-/// Every React / TS consumer of this surface indexes map fields
-/// with `obj[key]` — e.g. `transposedKeyDirectives[keyName]` in
-/// `packages/react/src/chordpro-jsx.tsx`. Object-bracket access
-/// returns `undefined` on an ES `Map`, which silently dropped the
-/// transposed pairing for every non-primary `{key:}` directive: a
-/// multi-`{key}` song that was transposed showed the
-/// "Original → Playing" pair for only the song-primary key and
-/// left every other `{key:}` chip unpaired (the bug this helper
-/// fixes). The unit tests never caught it because they hand-build
-/// the map as a plain JS object literal, stubbing the real wasm
-/// boundary.
-///
-/// The flag is behaviour-preserving for map-free payloads (Vecs,
-/// Options, structs are serialized identically either way), so
-/// every JS-object-returning entry point routes through this
-/// helper to keep the surface uniform and to stop the footgun from
-/// silently reappearing the next time a map field is added.
+/// Every React / TS consumer of this surface reads payloads with
+/// `obj[key]`, which returns `undefined` on an ES `Map`. Every
+/// JS-object-returning entry point routes through this helper so a
+/// map field added to any payload cannot arrive as an ES `Map`.
 fn to_js_value<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: Serialize + ?Sized,
@@ -493,7 +481,7 @@ pub fn render_html_css_with_options(
 #[derive(Serialize)]
 struct StringWithWarnings {
     output: String,
-    warnings: Vec<String>,
+    warnings: Vec<WarningPayload>,
 }
 
 /// String-returning render that captures warnings instead of
@@ -519,12 +507,15 @@ fn render_string_with_warnings_inner(
 ) -> Result<JsValue, JsValue> {
     let (output, warnings) =
         render_string_with_warnings_core(input, &opts, render_fn).map_err(js_error)?;
-    let payload = StringWithWarnings { output, warnings };
+    let payload = StringWithWarnings {
+        output,
+        warnings: warning_payloads(warnings),
+    };
     to_js_value(&payload)
 }
 
 /// Bytes-returning render that captures warnings and returns a JS
-/// object `{ output: Uint8Array, warnings: string[] }`.
+/// object `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// Built manually via `js_sys::Object` so the PDF bytes reach JS as a
 /// proper `Uint8Array` rather than the plain array `serde_wasm_bindgen`
@@ -550,7 +541,7 @@ fn render_bytes_with_warnings_inner(
     let obj = js_sys::Object::new();
     let arr = js_sys::Uint8Array::from(bytes.as_slice());
     js_sys::Reflect::set(&obj, &JsValue::from_str("output"), &arr.into())?;
-    let warnings_js = to_js_value(&warnings)?;
+    let warnings_js = to_js_value(&warning_payloads(warnings))?;
     js_sys::Reflect::set(&obj, &JsValue::from_str("warnings"), &warnings_js)?;
     Ok(obj.into())
 }
@@ -574,11 +565,11 @@ fn render_bytes_with_warnings_inner(
     #[derive(Serialize)]
     struct BytesWithWarnings {
         output: Vec<u8>,
-        warnings: Vec<String>,
+        warnings: Vec<WarningPayload>,
     }
     to_js_value(&BytesWithWarnings {
         output: bytes,
-        warnings,
+        warnings: warning_payloads(warnings),
     })
 }
 
@@ -620,7 +611,7 @@ pub fn render_text_with_warnings(input: &str) -> Result<JsValue, JsValue> {
 }
 
 /// Render ChordPro input as a PDF byte stream and return
-/// `{ output: Uint8Array, warnings: string[] }`.
+/// `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// See [`render_html_with_warnings`] for the warnings contract.
 ///
@@ -684,7 +675,7 @@ pub fn render_text_with_warnings_and_options(
 }
 
 /// Render ChordPro input as a PDF byte stream with options and return
-/// `{ output: Uint8Array, warnings: string[] }`.
+/// `{ output: Uint8Array, warnings: ChordSketchWarning[] }`.
 ///
 /// See [`render_html_with_warnings_and_options`] for the contract.
 ///
@@ -1096,24 +1087,22 @@ export interface RenderOptions {
 /** Result of the text / HTML `*WithWarnings` exports. */
 export interface TextRenderWithWarnings {
   output: string;
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /** Result of the PDF `*WithWarnings` exports. */
 export interface PdfRenderWithWarnings {
   output: Uint8Array;
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /** Result of the `parseChordproWithWarnings` exports. */
 export interface ParseChordproResult {
   /** The song AST as a JSON string. */
   ast: string;
-  warnings: string[];
-  /** The `{key}` after transposition; absent when unchanged. */
+  warnings: ChordSketchWarning[];
+  /** The song's `{key}` after transposition; absent when unchanged. */
   transposedKey?: string;
-  /** Authored `{key}` value to transposed value; absent when empty. */
-  transposedKeyDirectives?: Record<string, string>;
 }
 "#;
 
@@ -1302,41 +1291,18 @@ export function directiveValueOptions(name: string): string[] | null;
 /// warnings through a uniform `{ ast, warnings }` channel
 /// regardless of which wasm function it called. `ast` carries the
 /// JSON document produced by [`crate::do_parse_chordpro`];
-/// `warnings` is the list of recoverable `ParseError` messages the
-/// lenient parser surfaced (each formatted via the `Display` impl).
+/// `warnings` lists the recoverable parser and validator findings,
+/// each with its kind, message and source position.
 #[derive(Debug, Serialize)]
 struct ParseChordproResult {
     ast: String,
-    warnings: Vec<String>,
-    /// Transposed `{key}` directive value, present only when
-    /// `transpose != 0` AND the source carried a `{key}` directive
-    /// whose value parses as a chord (`Chord::detail.is_some()`).
-    /// `null` otherwise — the React surface should fall back to
-    /// rendering only the original key string in that case. See
-    /// `do_parse_chordpro` for the source-of-truth computation.
+    warnings: Vec<WarningPayload>,
+    /// The song-primary `{key}` as it sounds where it is declared,
+    /// present only when that differs from the authored value.
+    /// Absent otherwise. Every other `{key}` carries its own
+    /// `soundingKey` inside `ast`.
     #[serde(rename = "transposedKey", skip_serializing_if = "Option::is_none")]
     transposed_key: Option<String>,
-    /// Map of `original {key:} directive value → transposed
-    /// value`, covering every `{key:}` directive in the song
-    /// (primary + mid-song). Present only when `transpose != 0`
-    /// AND at least one `{key:}` value parsed as a chord.
-    ///
-    /// Lets the React JSX walker render mid-song `{key:}` chips
-    /// with the canonically-transposed value too — without this
-    /// channel the walker only knew the song-primary's
-    /// transposition and fell back to the authored value for
-    /// every other directive, diverging from the Rust text /
-    /// HTML / PDF renderers (#2525).
-    ///
-    /// Entries where transpose is a no-op (e.g. modal `{key: C
-    /// dorian}` values that don't parse) are intentionally
-    /// omitted so the walker can treat presence-in-map as
-    /// "show the pair".
-    #[serde(
-        rename = "transposedKeyDirectives",
-        skip_serializing_if = "std::collections::BTreeMap::is_empty"
-    )]
-    transposed_key_directives: std::collections::BTreeMap<String, String>,
 }
 
 /// Parse a ChordPro source string into an AST JSON document.
@@ -1357,7 +1323,7 @@ struct ParseChordproResult {
 #[wasm_bindgen(js_name = parseChordpro)]
 pub fn parse_chordpro(input: &str) -> Result<String, JsValue> {
     do_parse_chordpro(input, None)
-        .map(|(json, _, _, _)| json)
+        .map(|(json, _, _)| json)
         .map_err(js_error)
 }
 
@@ -1375,12 +1341,12 @@ pub fn parse_chordpro_with_options(
 ) -> Result<String, JsValue> {
     let opts = parse_options(options)?;
     do_parse_chordpro(input, Some(&opts))
-        .map(|(json, _, _, _)| json)
+        .map(|(json, _, _)| json)
         .map_err(js_error)
 }
 
 /// `parse_chordpro` with the lenient parser's recovered
-/// `ParseError`s plumbed through as `warnings: string[]`.
+/// `ParseError`s plumbed through as `warnings: ChordSketchWarning[]`.
 ///
 /// Closes the silent-failure gap surfaced by the auto-review on
 /// PR #2455 — `parse_chordpro` itself drops the warnings tuple
@@ -1397,13 +1363,11 @@ pub fn parse_chordpro_with_options(
 #[must_use = "callers must handle parse errors"]
 #[wasm_bindgen(js_name = parseChordproWithWarnings, unchecked_return_type = "ParseChordproResult")]
 pub fn parse_chordpro_with_warnings(input: &str) -> Result<JsValue, JsValue> {
-    let (ast, warnings, transposed_key, transposed_key_directives) =
-        do_parse_chordpro(input, None).map_err(js_error)?;
+    let (ast, warnings, transposed_key) = do_parse_chordpro(input, None).map_err(js_error)?;
     to_js_value(&ParseChordproResult {
         ast,
-        warnings,
+        warnings: warning_payloads(warnings),
         transposed_key,
-        transposed_key_directives,
     })
 }
 
@@ -1418,13 +1382,12 @@ pub fn parse_chordpro_with_warnings_and_options(
     #[wasm_bindgen(unchecked_param_type = "RenderOptions | null")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     let opts = parse_options(options)?;
-    let (ast, warnings, transposed_key, transposed_key_directives) =
+    let (ast, warnings, transposed_key) =
         do_parse_chordpro(input, Some(&opts)).map_err(js_error)?;
     to_js_value(&ParseChordproResult {
         ast,
-        warnings,
+        warnings: warning_payloads(warnings),
         transposed_key,
-        transposed_key_directives,
     })
 }
 
@@ -1654,6 +1617,42 @@ export function serializeIrealb(input: string): string;
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const WARNING_TS: &'static str = r#"
+export type WarningKind =
+  | 'parse-error'
+  | 'invalid-capo'
+  | 'multiple-capo'
+  | 'invalid-key'
+  | 'missing-key'
+  | 'unsupported-key-signature'
+  | 'ambiguous-chord'
+  | 'invalid-transpose'
+  | 'transpose-clamped'
+  | 'chorus-recall-limit'
+  | 'unsupported-notation'
+  | 'delegate-failed'
+  | 'rejected-image'
+  | 'invalid-setting'
+  | 'config-unreadable'
+  | 'config-invalid'
+  | 'ignored-override'
+  | 'untrusted-setting'
+  | 'unsupported-include'
+  | 'lossy-drop'
+  | 'approximated'
+  | 'unsupported'
+  | 'unknown-format'
+  | 'warnings-truncated';
+
+export interface ChordSketchWarning {
+  kind: WarningKind;
+  message: string;
+  line?: number;
+  column?: number;
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const CONVERSION_WITH_WARNINGS_TS: &'static str = r#"
 /**
  * Result returned by {@link convertChordproToIrealb} and
@@ -1661,8 +1660,8 @@ const CONVERSION_WITH_WARNINGS_TS: &'static str = r#"
  *
  * `output` is the converted string (an `irealb://` URL or rendered
  * ChordPro text, depending on direction). `warnings` is a list of
- * `"<kind>: <message>"` diagnostic strings describing information
- * that was dropped or approximated during the conversion.
+ * records describing information that was dropped or approximated
+ * during the conversion.
  *
  * Matches the NAPI `ConversionWithWarnings` interface and the FFI
  * `ConversionWithWarnings` dictionary.
@@ -1671,7 +1670,7 @@ export interface ConversionWithWarnings {
   /** Converted output string. */
   output: string;
   /** Conversion warnings (lossy drops, approximations, unsupported). */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
 }
 
 /**

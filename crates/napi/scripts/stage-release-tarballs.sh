@@ -10,8 +10,9 @@
 #   <version>:       the version every staged package.json must carry
 #   <out-dir>:       where the six tarballs are written
 #
-# napi.yml's `upload-release-tarballs` job runs this at release time and
-# uploads the tarballs for .github/workflows/publish-registries.yml to publish.
+# napi.yml's `stage-release-tarballs` job runs this at release time; its
+# `upload-release-tarballs` job uploads the tarballs for
+# .github/workflows/publish-registries.yml to publish.
 # publishable.yml runs it on every pull request and hands the tarballs to
 # `scripts/check-publishable.py napi`, so the staging a release depends on
 # is exercised long before a release needs it.

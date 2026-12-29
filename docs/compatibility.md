@@ -49,8 +49,7 @@ The Rust API of the published crates.
 `chordsketch-chordpro` (parser and AST), `chordsketch-ireal`,
 `chordsketch-render-text`, `chordsketch-render-html`, `chordsketch-render-pdf`,
 `chordsketch-render-ireal`, `chordsketch-convert`, `chordsketch-mcp` and the CLI crate
-`chordsketch`. [CONTRIBUTING](../CONTRIBUTING.md) requires a doc comment on
-every public item. Some public types are marked `#[non_exhaustive]`; a variant
+`chordsketch`. Some public types are marked `#[non_exhaustive]`; a variant
 or field added to one of those does not break code outside the crate, because
 that code cannot match the type exhaustively. Many public enums and structs are
 not marked. CI compares the public API of the eight library crates with their last

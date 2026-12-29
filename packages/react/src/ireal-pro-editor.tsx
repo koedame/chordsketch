@@ -33,14 +33,17 @@ export type CombinedIrealLoader = () => Promise<
 export interface IrealProEditorProps {
   /**
    * Initial `irealb://` URL. The component manages the value
-   * internally afterwards; pass {@link source} + {@link onChange}
+   * internally afterwards; pass {@link source} + {@link onSourceChange}
    * to drive it externally instead.
    */
-  defaultValue?: string;
-  /** Controlled value. Pair with {@link onChange}. */
+  defaultSource?: string;
+  /** Controlled value. Pair with {@link onSourceChange}. */
   source?: string;
-  /** Controlled change callback. Pair with {@link source}. */
-  onChange?: (url: string) => void;
+  /**
+   * Fires with the new `irealb://` URL on every edit, in both
+   * controlled and uncontrolled mode.
+   */
+  onSourceChange?: (url: string) => void;
   /** Read-only mode. */
   readOnly?: boolean;
   /** Optional className applied to the wrapper. */
@@ -58,21 +61,21 @@ export interface IrealProEditorProps {
    * components.
    */
   errorFallback?: ((error: Error) => ReactNode) | null;
-  /** Hide the URL textarea inside the editor pane. Defaults to `false`. */
-  hideUrl?: boolean;
-  /** Hide the bar-grid summary inside the editor pane. Defaults to `false`. */
-  hideBars?: boolean;
-  /** Hide the SVG preview pane. Defaults to `false`. */
-  hidePreview?: boolean;
+  /** Whether to show the URL textarea inside the editor pane. Defaults to `true`. */
+  showUrl?: boolean;
+  /** Whether to show the bar grid inside the editor pane. Defaults to `true`. */
+  showBars?: boolean;
+  /** Whether to show the SVG preview pane. Defaults to `true`. */
+  showPreview?: boolean;
   /** @internal Loader override for tests. Shared with the preview
    * pane via the structural {@link CombinedIrealLoader} intersection
    * — a single stub that declares `parseIrealb` + `serializeIrealb`
    * + `renderIrealSvg` + `default` satisfies both children at the
    * type level, removing the previous `unknown`-cast. */
-  loader?: CombinedIrealLoader;
+  wasmLoader?: CombinedIrealLoader;
   /** @internal Loader override for the preview pane. Falls back
-   * to `loader` when omitted so a single stub covers both panes. */
-  previewLoader?: IrealRenderLoader;
+   * to `wasmLoader` when omitted so a single stub covers both panes. */
+  previewWasmLoader?: IrealRenderLoader;
 }
 
 /**
@@ -82,23 +85,23 @@ export interface IrealProEditorProps {
  * `<ChordProEditor>` use this; hosts that need to control layout
  * themselves should compose the two children directly.
  *
- * Supports both uncontrolled (`defaultValue`) and controlled
- * (`source` + `onChange`) modes; mixing the two is a configuration
+ * Supports both uncontrolled (`defaultSource`) and controlled
+ * (`source` + `onSourceChange`) modes; mixing the two is a configuration
  * error and the controlled props win.
  */
 export function IrealProEditor({
-  defaultValue = '',
+  defaultSource = '',
   source,
-  onChange,
+  onSourceChange,
   readOnly,
   className,
   style,
   errorFallback,
-  hideUrl = false,
-  hideBars = false,
-  hidePreview = false,
-  loader,
-  previewLoader,
+  showUrl = true,
+  showBars = true,
+  showPreview = true,
+  wasmLoader,
+  previewWasmLoader,
 }: IrealProEditorProps): JSX.Element {
   const isControlled = source !== undefined;
   // Internal state is only used in uncontrolled mode. In controlled
@@ -108,7 +111,7 @@ export function IrealProEditor({
   // `source` in controlled mode — dead state that confused readers
   // about which value the editor was actually rendering.
   const [internalValue, setInternalValue] = useState<string>(() =>
-    isControlled ? '' : defaultValue,
+    isControlled ? '' : defaultSource,
   );
 
   // Dev-only warning if a caller flips the component between
@@ -136,7 +139,7 @@ export function IrealProEditor({
 
   const handleChange = (url: string): void => {
     if (!isControlled) setInternalValue(url);
-    if (onChange !== undefined) onChange(url);
+    if (onSourceChange !== undefined) onSourceChange(url);
   };
 
   const wrapperClass = ['chordsketch-ireal-pro-editor', className]
@@ -149,22 +152,22 @@ export function IrealProEditor({
         <IrealBarGrid
           source={currentValue}
           // `<IrealBarGrid>` already derives its read-only behaviour
-          // from `onChange === undefined || readOnly`. Pass both
+          // from `onSourceChange === undefined || readOnly`. Pass both
           // signals through directly — the previous code stripped
-          // `onChange` to `undefined` in read-only mode, which
+          // the callback to `undefined` in read-only mode, which
           // duplicated the invariant and made the data flow noisier
           // than the underlying contract. `handleChange` is a no-op
           // for the host when `readOnly` is set because
           // `<IrealBarGrid>` will not invoke it on disabled fields.
-          onChange={handleChange}
+          onSourceChange={handleChange}
           readOnly={readOnly}
           errorFallback={errorFallback}
-          showUrl={!hideUrl}
-          showBars={!hideBars}
-          loader={loader}
+          showUrl={showUrl}
+          showBars={showBars}
+          wasmLoader={wasmLoader}
         />
       </div>
-      {hidePreview ? null : (
+      {showPreview ? (
         <div className="chordsketch-ireal-pro-editor__preview">
           <IrealPreview
             source={currentValue}
@@ -172,10 +175,10 @@ export function IrealProEditor({
             // The combined loader's intersection type guarantees
             // `renderIrealSvg` exists, so the preview's narrower
             // contract is satisfied without an `unknown`-cast.
-            loader={previewLoader ?? loader}
+            wasmLoader={previewWasmLoader ?? wasmLoader}
           />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -121,7 +121,10 @@ export interface ChordproChord {
   name: string;
   /** Parsed components — `null` when notation could not be recognised. */
   detail: ChordproChordDetail | null;
-  /** Display override set by `{define}` with `display=`. */
+  /**
+   * Text to show instead of `name`: the `{define}` `display=` override, or
+   * the text of an annotation (`[*Coda]`) without its `*`.
+   */
   display: string | null;
 }
 
@@ -171,6 +174,19 @@ export interface ChordproDirective {
   kind: ChordproDirectiveKind;
   /** `{name-piano}` selector suffix, if present. */
   selector: string | null;
+  /** On `{key}`: the key as it sounds, when that differs from `value`. */
+  soundingKey?: string;
+  /**
+   * On `{chorus}`: the chorus as this recall sounds, when that differs
+   * from the chorus as defined.
+   */
+  recall?: ChordproChorusRecall;
+}
+
+export interface ChordproChorusRecall {
+  /** 1-indexed source line of the first line in `lines`. */
+  startLine: number;
+  lines: ChordproLine[];
 }
 
 /**
