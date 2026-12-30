@@ -150,7 +150,7 @@ via click for now.
 through two Tauri commands in `src-tauri/src/main.rs`:
 
 - `export_pdf(path, chordpro, transpose)` → calls
-  `chordsketch-render-pdf::render_songs_with_transpose` directly
+  `chordsketch-render-pdf::render_songs` directly
   from Rust (not the WASM module that drives the live preview)
   and writes the bytes to `path`.
 - `export_html(path, chordpro, transpose)` → mirror of the above

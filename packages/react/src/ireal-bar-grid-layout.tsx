@@ -285,6 +285,11 @@ function BarCell({
     ? ' '
     : bar.chords.map((c) => irealChordToString(c.chord)).join(' ');
 
+  const meter = bar.time_signature
+    ? `${bar.time_signature.numerator}/${bar.time_signature.denominator}`
+    : '';
+  const meterName = meter === '' ? '' : ` (${meter})`;
+
   const handleKeyDown = (ev: KeyboardEvent<HTMLButtonElement>): void => {
     handleBarCellKeydown(ev, secIndex, barIndex, barsCount, ops, cellRef.current);
   };
@@ -309,8 +314,8 @@ function BarCell({
         // a non-breaking space).
         aria-label={
           text.trim().length === 0
-            ? `Edit bar ${barIndex + 1}`
-            : `Edit bar ${barIndex + 1}: ${text}`
+            ? `Edit bar ${barIndex + 1}${meterName}`
+            : `Edit bar ${barIndex + 1}${meterName}: ${text}`
         }
         tabIndex={isActive ? 0 : -1}
         onClick={() => onOpen(secIndex, barIndex)}
@@ -318,6 +323,7 @@ function BarCell({
         onKeyDown={handleKeyDown}
         disabled={disabled}
       >
+        {meter !== '' && <span className="chordsketch-ireal-bar-grid__bar-meter">{meter}</span>}
         {text}
       </button>
       <div className="chordsketch-ireal-bar-grid__bar-actions">

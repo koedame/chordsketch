@@ -7,7 +7,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(input) = std::str::from_utf8(data) else {
         return;
     };
-    if let Ok(song) = from_musicxml(input) {
-        let _ = to_musicxml(&song);
+    if let Ok(imported) = from_musicxml(input) {
+        let _ = to_musicxml(&imported.output);
     }
 });

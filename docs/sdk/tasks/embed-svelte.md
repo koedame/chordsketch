@@ -101,7 +101,7 @@ For lyrics-and-chords display without any editing affordance:
 ```
 
 `format="html"` (the default) injects the engine's own chord-over-
-lyrics fragment (`render_html_body`) together with the engine's
+lyrics fragment (`renderHtmlBody`) together with the engine's
 stylesheet, rewritten so every rule applies only inside
 `.chordsketch-sheet__content` — the component styles itself and
 nothing leaks onto the surrounding page. Override the reading column
@@ -368,7 +368,7 @@ cannot do.
 
 For pure server rendering (generating an OG image, emailing a PDF),
 drive `@chordsketch/wasm` directly from a `+server.ts` endpoint and
-call `render_html_with_options` / `render_pdf` — the Svelte
+call `renderHtml` / `renderPdf` — the Svelte
 components are the wrong layer for non-Svelte server rendering.
 
 ## What the Svelte package does not cover

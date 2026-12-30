@@ -47,8 +47,8 @@ export function sectionLabelEquals(
   if (a.kind !== b.kind) return false;
   if (a.kind === 'letter' && b.kind === 'letter') return a.value === b.value;
   if (a.kind === 'custom' && b.kind === 'custom') return a.value === b.value;
-  // The remaining kinds (`verse` / `chorus` / `intro` / `outro` /
-  // `bridge`) carry no payload, so kind equality is sufficient.
+  // The remaining kinds (`verse` / `intro`) carry no payload, so kind
+  // equality is sufficient.
   return true;
 }
 
@@ -62,14 +62,8 @@ export function formatSectionLabelForPrompt(label: IrealSectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
     case 'custom':
       return label.value;
   }

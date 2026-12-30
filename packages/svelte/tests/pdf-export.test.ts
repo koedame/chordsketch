@@ -10,15 +10,13 @@ const SOURCE = '{title: Test}\n[C]Hello';
 
 interface PdfStub {
   default: ReturnType<typeof vi.fn>;
-  render_pdf: ReturnType<typeof vi.fn>;
-  render_pdf_with_options: ReturnType<typeof vi.fn>;
+  renderPdf: ReturnType<typeof vi.fn>;
 }
 
 function makePdfStub(overrides: Partial<PdfStub> = {}): PdfStub {
   return {
     default: vi.fn(async () => undefined),
-    render_pdf: vi.fn(() => PDF_BYTES),
-    render_pdf_with_options: vi.fn(() => PDF_BYTES),
+    renderPdf: vi.fn(() => PDF_BYTES),
     ...overrides,
   };
 }
@@ -57,8 +55,7 @@ describe('usePdfExport', () => {
     await pdf.exportPdf(SOURCE, 'song.pdf');
 
     expect(stub.default).toHaveBeenCalledTimes(1);
-    expect(stub.render_pdf).toHaveBeenCalledWith(SOURCE);
-    expect(stub.render_pdf_with_options).not.toHaveBeenCalled();
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, undefined);
     expect(click).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake');
     // The anchor is removed after the click — no stray node is left.
@@ -72,8 +69,7 @@ describe('usePdfExport', () => {
     const pdf = usePdfExport(makePdfLoader(stub));
 
     await pdf.exportPdf(SOURCE, 'song.pdf', { transpose: 2 });
-    expect(stub.render_pdf_with_options).toHaveBeenCalledWith(SOURCE, { transpose: 2 });
-    expect(stub.render_pdf).not.toHaveBeenCalled();
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, { transpose: 2 });
   });
 
   test('an empty options object still takes the plain export', async () => {
@@ -81,12 +77,12 @@ describe('usePdfExport', () => {
     const pdf = usePdfExport(makePdfLoader(stub));
 
     await pdf.exportPdf(SOURCE, 'song.pdf', {});
-    expect(stub.render_pdf).toHaveBeenCalledTimes(1);
+    expect(stub.renderPdf).toHaveBeenCalledTimes(1);
   });
 
   test('a render failure sets the error state and rejects', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -107,7 +103,7 @@ describe('usePdfExport', () => {
 
     await expect(pdf.exportPdf(SOURCE, 'song.pdf')).rejects.toThrow('offline');
     await expect(pdf.exportPdf(SOURCE, 'song.pdf')).resolves.toBeUndefined();
-    expect(stub.render_pdf).toHaveBeenCalledTimes(1);
+    expect(stub.renderPdf).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -139,7 +135,7 @@ describe('PdfExport', () => {
 
     await fireEvent.click(button);
     await waitFor(() => expect(exported).toEqual(['song.pdf']));
-    expect(stub.render_pdf).toHaveBeenCalledWith(SOURCE);
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, undefined);
   });
 
   test('the children snippet replaces the label', () => {
@@ -182,7 +178,7 @@ describe('PdfExport', () => {
 
   test('renders an inline alert and reports the error when the render rejects', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -206,7 +202,7 @@ describe('PdfExport', () => {
 
   test('an empty error snippet suppresses the inline alert', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -215,13 +211,13 @@ describe('PdfExport', () => {
     });
 
     await fireEvent.click(container.querySelector('button')!);
-    await waitFor(() => expect(stub.render_pdf).toHaveBeenCalled());
+    await waitFor(() => expect(stub.renderPdf).toHaveBeenCalled());
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   test('host attributes land on the button, alert branch included', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });

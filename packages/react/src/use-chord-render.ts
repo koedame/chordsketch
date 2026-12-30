@@ -11,16 +11,8 @@ import { initWasm } from './wasm-init';
 interface ChordRenderer {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  render_html_body: (input: string) => string;
-  render_text: (input: string) => string;
-  render_html_body_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
-  render_text_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
+  renderHtmlBody: (input: string, options?: { transpose?: number; config?: string }) => string;
+  renderText: (input: string, options?: { transpose?: number; config?: string }) => string;
 }
 
 /** Options accepted by the render call. */
@@ -84,7 +76,7 @@ const defaultLoader: ChordWasmLoader = () =>
  * transient invalid edit does not blank the preview. Consumers
  * decide whether to display the error inline, toast it, or ignore.
  *
- * The HTML output is the body of the song only (`render_html_body`),
+ * The HTML output is the body of the song only (`renderHtmlBody`),
  * with no `<!DOCTYPE>`, `<html>` or `<style>`, so it can be placed
  * inside a live page. It carries no styling of its own; use
  * `<ChordSheet>`, or supply the renderer's stylesheet yourself.
@@ -129,17 +121,10 @@ export function useChordRender(
           if (cancelled) return;
         }
         const renderer = rendererRef.current;
-        const hasOptions = transpose !== undefined || config !== undefined;
-        let rendered: string;
-        if (format === 'html') {
-          rendered = hasOptions
-            ? renderer.render_html_body_with_options(source, { transpose, config })
-            : renderer.render_html_body(source);
-        } else {
-          rendered = hasOptions
-            ? renderer.render_text_with_options(source, { transpose, config })
-            : renderer.render_text(source);
-        }
+        const rendered =
+          format === 'html'
+            ? renderer.renderHtmlBody(source, { transpose, config })
+            : renderer.renderText(source, { transpose, config });
         if (cancelled) return;
         setOutput(rendered);
         setError(null);

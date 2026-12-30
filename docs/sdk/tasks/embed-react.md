@@ -243,10 +243,12 @@ export function CustomRender({ source }: { source: string }) {
 
 `renderChordproAst` is also the function `<ChordSheet format="html">`
 uses internally — driving it directly gives identical output you
-can place anywhere in your tree, song title included. Read
-`ast.metadata` (`title`, `artists`, `key`, …) when the host wants
-those fields for its own chrome — a page `<title>`, a setlist row —
-rather than for the sheet itself. `warnings` is a list of
+can place anywhere in your tree, song titles included. `ast` is the
+[document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md)
+`parseChordpro` returns, with one entry in `ast.songs` per song of the
+source. Read `ast.songs[0].metadata` (`title`, `artists`, `key`, …) when
+the host wants those fields for its own chrome — a page `<title>`, a
+setlist row — rather than for the sheet itself. `warnings` is a list of
 `ChordSketchWarning` records: a `kind` name, a human-readable
 `message` and, where known, the `line` and `column` in the source.
 
@@ -294,10 +296,10 @@ component renders the SVG directly:
 import { IrealPreview, useIrealParse } from '@chordsketch/react';
 
 export function CustomChart({ url }: { url: string }) {
-  const { song, error } = useIrealParse(url);
+  const { ast, error } = useIrealParse(url);
   return (
     <article>
-      {song !== null ? <h1>{song.title}</h1> : null}
+      {ast !== null ? <h1>{ast.name ?? ast.songs[0].title}</h1> : null}
       <IrealPreview source={url} />
       {error ? <p role="alert">{error.message}</p> : null}
     </article>
@@ -305,10 +307,12 @@ export function CustomChart({ url }: { url: string }) {
 }
 ```
 
-`useIrealParse` exposes the typed `IrealSong` AST so the host can
+`useIrealParse` exposes the typed `IrealDocument` so the host can
 build any UI on top: a setlist filtered by `key_signature.mode`, a
 search box that matches against `composer`, a key-changer that
-edits `song.transpose` and re-serialises via `useIrealSerialize`.
+edits each song's `transpose` and re-serialises via
+`useIrealSerialize`. A playlist URL yields one entry in `ast.songs` per
+chart.
 
 ## Recipe 10 — Server-side rendering / Next.js
 
@@ -368,8 +372,8 @@ static content — the browser's HTTP cache stores
 which the Node `require` cache cannot do across deployments.
 
 For pure SSR (e.g. generating an OG image, emailing a PDF), drive the
-wasm packages directly from a Node module — `render_html_with_options`
-from `@chordsketch/wasm`, `render_pdf` from `@chordsketch/wasm-export`
+wasm packages directly from a Node module — `renderHtml`
+from `@chordsketch/wasm`, `renderPdf` from `@chordsketch/wasm-export`
 — and call them synchronously. The React components are the wrong
 layer for non-React server rendering.
 

@@ -15,7 +15,10 @@ import {
   FORMAT_PDF,
   type ExportFormat,
   type WasmRenderModule,
+  type RenderWarning,
   isWasmRenderModule,
+  formatRenderWarning,
+  skippedLinesMessage,
   extensionForFormat,
   defaultExportPath,
 } from './command-utils.js';
@@ -215,25 +218,21 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
       return;
     }
 
+    let warnings: RenderWarning[];
     try {
       const source = doc.getText();
-      const transpose = previewTranspose(doc.uri.toString());
-      const options = transpose === 0 ? undefined : { transpose };
+      const options = { transpose: previewTranspose(doc.uri.toString()) };
       if (format === FORMAT_PDF) {
-        const bytes = options
-          ? wasm.render_pdf_with_options(source, options)
-          : wasm.render_pdf(source);
-        await vscode.workspace.fs.writeFile(saveUri, bytes);
-      } else if (format === FORMAT_TEXT) {
-        const rendered = options
-          ? wasm.render_text_with_options(source, options)
-          : wasm.render_text(source);
-        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
+        const rendered = wasm.renderPdfWithWarnings(source, options);
+        await vscode.workspace.fs.writeFile(saveUri, rendered.output);
+        warnings = rendered.warnings;
       } else {
-        const rendered = options
-          ? wasm.render_html_with_options(source, options)
-          : wasm.render_html(source);
-        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
+        const rendered =
+          format === FORMAT_TEXT
+            ? wasm.renderTextWithWarnings(source, options)
+            : wasm.renderHtmlWithWarnings(source, options);
+        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered.output, 'utf-8'));
+        warnings = rendered.warnings;
       }
     } catch (err) {
       const ch = getExportChannel(context);
@@ -243,6 +242,17 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
         'ChordSketch: Export failed. See the "ChordSketch" output channel for details.',
       );
       return;
+    }
+
+    if (warnings.length > 0) {
+      const ch = getExportChannel(context);
+      for (const warning of warnings) {
+        ch.appendLine(`[convertTo] ${formatRenderWarning(warning)}`);
+      }
+    }
+    const skipped = skippedLinesMessage(warnings);
+    if (skipped) {
+      void vscode.window.showWarningMessage(skipped);
     }
 
     if (format === FORMAT_PDF) {

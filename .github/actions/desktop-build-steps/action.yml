@@ -170,8 +170,8 @@ runs:
       working-directory: packages/npm
 
     - name: Build @chordsketch/wasm-export (heavy)
-      # The desktop's `apps/desktop/src/main.ts` calls `render_pdf`
-      # / `render_pdf_with_options` synchronously, and the
+      # The desktop's `apps/desktop/src/main.ts` calls `renderPdf`
+      # synchronously, and the
       # `vite.config.ts` alias maps `@chordsketch/wasm` directly to
       # this directory's `web/chordsketch_wasm.js`. Without this
       # step the `cargo tauri build` step below errors out at

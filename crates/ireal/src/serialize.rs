@@ -50,8 +50,10 @@ pub fn irealb_serialize(song: &IrealSong) -> String {
 /// name to an `irealbook://` URL.
 ///
 /// Mirrors the iReal app's collection format: songs separated by
-/// `===`, with the playlist name as the trailing segment when
-/// `name` is `Some`.
+/// `===`, with the playlist name as the trailing segment. The segment is
+/// empty when several songs have no name, because the last segment of a
+/// collection is always read as its name. `=` in the name is written as
+/// the full-width `\u{FF1D}`, as in song fields.
 #[must_use]
 pub fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String {
     let mut body = String::new();
@@ -61,15 +63,27 @@ pub fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String {
         }
         body.push_str(&serialize_song_body(song));
     }
-    if let Some(n) = name {
+    if name.is_some() || songs.len() > 1 {
         body.push_str("===");
-        body.push_str(n);
+    }
+    if let Some(name) = name {
+        body.push_str(&name.replace('=', "\u{FF1D}"));
     }
     let encoded = percent_encode(&body);
     let mut url = String::with_capacity(encoded.len() + 12);
     url.push_str("irealbook://");
     url.push_str(&encoded);
     url
+}
+
+/// Serializes `songs` and the playlist `name` to a URL: `irealb://` for one
+/// unnamed song, and an `irealbook://` collection otherwise.
+#[must_use]
+pub fn serialize_collection(songs: &[IrealSong], name: Option<&str>) -> String {
+    match (songs, name) {
+        ([song], None) => irealb_serialize(song),
+        _ => irealbook_serialize(songs, name),
+    }
 }
 
 /// Serializes a single song to the **open-protocol** `irealbook://`
@@ -173,7 +187,7 @@ pub fn serialize_open_protocol_collection(songs: &[IrealSong], name: Option<&str
     }
     if let Some(n) = name {
         body.push('=');
-        body.push_str(n);
+        body.push_str(&n.replace('=', "\u{FF1D}"));
     }
     let encoded = percent_encode_open_protocol(&body);
     let mut url = String::with_capacity(encoded.len() + 12);
@@ -191,30 +205,18 @@ pub fn serialize_open_protocol_collection(songs: &[IrealSong], name: Option<&str
 /// the same placeholders as the `irealb://` export path so a
 /// 6-field count is preserved.
 fn serialize_open_protocol_body(song: &IrealSong) -> String {
-    let title: &str = if song.title.trim().is_empty() {
-        TITLE_PLACEHOLDER
-    } else {
-        &song.title
-    };
-    let composer = match song.composer.as_deref() {
-        Some(s) if !s.trim().is_empty() => s,
-        _ => COMPOSER_PLACEHOLDER,
-    };
-    let style = match song.style.as_deref() {
-        Some(s) if !s.trim().is_empty() => s,
-        _ => STYLE_PLACEHOLDER,
-    };
+    let [title, composer, style] = serialize_text_fields(song);
     let key = serialize_key(song.key_signature);
     let timesig = serialize_time_signature_packed(song.time_signature);
     let music = serialize_open_protocol_music(song);
     let mut body = String::with_capacity(
         title.len() + composer.len() + style.len() + key.len() + timesig.len() + music.len() + 5,
     );
-    body.push_str(title);
+    body.push_str(&title);
     body.push('=');
-    body.push_str(composer);
+    body.push_str(&composer);
     body.push('=');
-    body.push_str(style);
+    body.push_str(&style);
     body.push('=');
     body.push_str(&key);
     body.push('=');
@@ -248,25 +250,8 @@ fn serialize_open_protocol_music(song: &IrealSong) -> String {
 /// back into an equal [`TimeSignature`]. The leading `T` glyph the
 /// chord-stream embedded form uses is intentionally absent — the
 /// open-protocol body has its own dedicated time-signature field.
-///
-/// Out-of-range numerator / denominator (the public `pub` fields
-/// allow this) fall back to the spec's two-digit default `44`.
-/// Using `to_string` rather than the `b'0' + n` shortcut avoids a
-/// debug-mode arithmetic overflow if a caller hand-constructed a
-/// `TimeSignature` with values outside [`TimeSignature::new`]'s
-/// validated range (numerator 1..=12, denominator ∈ {2,4,8}).
 fn serialize_time_signature_packed(ts: TimeSignature) -> String {
-    // Validate against the constructor's contract. A direct
-    // public-field mutation that lands outside the validated set
-    // produces a chart the parser would reject anyway, so emitting
-    // the canonical default here is symmetric with the parser's
-    // 4/4 fallback and avoids a debug-mode panic in `b'0' + n` for
-    // n >= 206. Documented in `ast.rs` §"Public-field mutation contract".
-    let (num, den) = match TimeSignature::new(ts.numerator, ts.denominator) {
-        Some(valid) => (valid.numerator, valid.denominator),
-        None => (4, 4),
-    };
-    format!("{num}{den}")
+    format!("{}{}", ts.numerator(), ts.denominator())
 }
 
 /// Percent-encodes for the open-protocol URL body. Encodes:
@@ -365,7 +350,7 @@ const TITLE_PLACEHOLDER: &str = "Untitled";
 const COMPOSER_PLACEHOLDER: &str = "Composer Unknown";
 const STYLE_PLACEHOLDER: &str = "Medium Swing";
 
-fn serialize_song_body(song: &IrealSong) -> String {
+fn serialize_text_fields(song: &IrealSong) -> [String; 3] {
     let title: &str = if song.title.trim().is_empty() {
         TITLE_PLACEHOLDER
     } else {
@@ -379,6 +364,11 @@ fn serialize_song_body(song: &IrealSong) -> String {
         Some(s) if !s.trim().is_empty() => s,
         _ => STYLE_PLACEHOLDER,
     };
+    [title, composer, style].map(|field| field.replace('=', "\u{FF1D}"))
+}
+
+fn serialize_song_body(song: &IrealSong) -> String {
+    let [title, composer, style] = serialize_text_fields(song);
     let key = serialize_key(song.key_signature);
     let music = serialize_music(song);
     // iReal stores `0` to mean "no tempo recorded", and
@@ -390,11 +380,11 @@ fn serialize_song_body(song: &IrealSong) -> String {
     // when transpose is zero, mirroring iReal's omission of an
     // empty transpose field. The parser accepts both shapes.
     let mut body = String::new();
-    body.push_str(title);
+    body.push_str(&title);
     body.push('=');
-    body.push_str(composer);
+    body.push_str(&composer);
     body.push_str("==");
-    body.push_str(style);
+    body.push_str(&style);
     body.push('=');
     body.push_str(&key);
     body.push_str("==");
@@ -411,12 +401,8 @@ fn serialize_song_body(song: &IrealSong) -> String {
 
 fn serialize_key(k: KeySignature) -> String {
     let mut s = String::new();
-    s.push(if matches!(k.root.note, 'A'..='G') {
-        k.root.note
-    } else {
-        'C'
-    });
-    match k.root.accidental {
+    s.push(k.root.note());
+    match k.root.accidental() {
         Accidental::Sharp => s.push('#'),
         Accidental::Flat => s.push('b'),
         Accidental::Natural => {}
@@ -551,6 +537,9 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
 
         if bar.repeat_previous {
             chart.push_str("Kcl");
+            if let Some(time) = bar.time_signature {
+                serialize_time_signature(&mut chart, time);
+            }
             // Vertical-space hint sits AFTER the `Kcl` token so the
             // parser's `Y`-counting branch stamps `system_break_space`
             // on the bar that `Kcl` just opened, not on the preceding
@@ -581,6 +570,9 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
         }
 
         serialize_bar_open(&mut chart, bar);
+        if let Some(time) = bar.time_signature {
+            serialize_time_signature(&mut chart, time);
+        }
 
         // Vertical-space hint sits AFTER the bar-open glyph (`[`, `{`,
         // or nothing for Single) so the parser's `Y`-counting branch
@@ -707,22 +699,12 @@ fn serialize_chord_chart(song: &IrealSong) -> String {
             serialize_ending(&mut chart, end);
         }
     }
-    chart
+    chart.replace('=', "\u{FF1D}")
 }
 
 fn serialize_time_signature(out: &mut String, ts: TimeSignature) {
-    if ts.numerator == 0 || ts.denominator == 0 {
-        return;
-    }
     out.push('T');
-    if ts.numerator >= 10 {
-        // Two-digit numerator (e.g. 12/8 → T128).
-        out.push_str(&ts.numerator.to_string());
-        out.push_str(&ts.denominator.to_string());
-    } else {
-        out.push(char::from(b'0' + ts.numerator));
-        out.push(char::from(b'0' + ts.denominator));
-    }
+    out.push_str(&serialize_time_signature_packed(ts));
 }
 
 fn serialize_section_label(out: &mut String, label: &SectionLabel) {
@@ -874,12 +856,8 @@ fn serialize_chord(out: &mut String, chord: &Chord) {
 }
 
 fn serialize_root(out: &mut String, root: ChordRoot) {
-    out.push(if matches!(root.note, 'A'..='G') {
-        root.note
-    } else {
-        'C'
-    });
-    match root.accidental {
+    out.push(root.note());
+    match root.accidental() {
         Accidental::Sharp => out.push('#'),
         Accidental::Flat => out.push('b'),
         Accidental::Natural => {}
@@ -1059,10 +1037,7 @@ mod tests {
             composer: Some("Tester".into()),
             style: Some("Medium Swing".into()),
             key_signature: KeySignature {
-                root: ChordRoot {
-                    note: 'D',
-                    accidental: Accidental::Flat,
-                },
+                root: ChordRoot::new('D', Accidental::Flat).unwrap(),
                 mode: KeyMode::Minor,
             },
             time_signature: TimeSignature::new(3, 4).unwrap(),
@@ -1074,7 +1049,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1086,6 +1061,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
         };
@@ -1140,7 +1116,7 @@ mod tests {
                 start: BarLine::Double,
                 end: BarLine::Final,
                 chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                    chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                     position: BeatPosition::on_beat(1).unwrap(),
                     size: ChordSize::Default,
                     kind: BarChordKind::Played,
@@ -1152,6 +1128,7 @@ mod tests {
                 staff_texts: Vec::new(),
                 system_break_space: 0,
                 beat_grouping_override: None,
+                time_signature: None,
             }],
         }];
         let url = irealb_serialize(&song);
@@ -1184,7 +1161,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1196,6 +1173,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1225,7 +1203,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1237,6 +1215,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1274,7 +1253,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1286,6 +1265,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1318,7 +1298,10 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                        chord: Chord::triad(
+                            ChordRoot::natural('G').unwrap(),
+                            ChordQuality::Dominant7,
+                        ),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1330,6 +1313,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1356,7 +1340,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('F'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1368,6 +1352,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1395,7 +1380,10 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                        chord: Chord::triad(
+                            ChordRoot::natural('G').unwrap(),
+                            ChordQuality::Dominant7,
+                        ),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1407,6 +1395,7 @@ mod tests {
                     staff_texts: Vec::new(),
                     system_break_space: 0,
                     beat_grouping_override: None,
+                    time_signature: None,
                 }],
             }],
             ..Default::default()
@@ -1488,7 +1477,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1529,7 +1518,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1571,7 +1563,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1614,7 +1606,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1655,7 +1647,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1687,7 +1679,7 @@ mod tests {
                     start: BarLine::Double,
                     end: BarLine::Final,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
@@ -1755,7 +1747,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1766,13 +1761,17 @@ mod tests {
                         start: BarLine::Single,
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('D').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
                         }],
                         system_break_space: 2,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1787,7 +1786,7 @@ mod tests {
             "system_break_space must survive serialise → parse"
         );
         // Chord on the labelled bar must also survive.
-        assert_eq!(bar1.chords[0].chord.root.note, 'D');
+        assert_eq!(bar1.chords[0].chord.root.note(), 'D');
     }
 
     /// A `Double`-start bar with `system_break_space = 2` must survive
@@ -1807,7 +1806,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1818,13 +1820,17 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('D').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
                         }],
                         system_break_space: 2,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1838,7 +1844,7 @@ mod tests {
             .iter()
             .flat_map(|s| s.bars.iter())
             .find(|b| {
-                b.start == BarLine::Double && b.chords.iter().any(|c| c.chord.root.note == 'D')
+                b.start == BarLine::Double && b.chords.iter().any(|c| c.chord.root.note() == 'D')
             })
             .expect("double-start D bar must survive");
         assert_eq!(
@@ -1863,7 +1869,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -1876,6 +1885,7 @@ mod tests {
                         repeat_previous: true,
                         system_break_space: 1,
                         beat_grouping_override: None,
+                        time_signature: None,
                         ..Default::default()
                     },
                 ],
@@ -1912,13 +1922,14 @@ mod tests {
                     start: BarLine::OpenRepeat,
                     end: BarLine::CloseRepeat,
                     chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('F'), ChordQuality::Major),
+                        chord: Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Major),
                         position: BeatPosition::on_beat(1).unwrap(),
                         size: ChordSize::Default,
                         kind: BarChordKind::Played,
                     }],
                     system_break_space: 1,
                     beat_grouping_override: None,
+                    time_signature: None,
                     ..Default::default()
                 }],
             }],
@@ -1936,7 +1947,7 @@ mod tests {
             bar0.system_break_space, 1,
             "system_break_space must survive on an OpenRepeat-start bar"
         );
-        assert_eq!(bar0.chords[0].chord.root.note, 'F');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'F');
     }
 
     /// Single-char custom labels round-trip cleanly when the char is
@@ -1962,8 +1973,8 @@ mod tests {
     /// iReal Pro would lose its slash semantics.
     #[test]
     fn slash_repeat_round_trips_via_url() {
-        let c7 = Chord::triad(ChordRoot::natural('C'), ChordQuality::Dominant7);
-        let f7 = Chord::triad(ChordRoot::natural('F'), ChordQuality::Dominant7);
+        let c7 = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Dominant7);
+        let f7 = Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Dominant7);
         let song = IrealSong {
             title: "Slash Repeat".into(),
             composer: Some("T".into()),
@@ -2011,17 +2022,17 @@ mod tests {
             "expected 4 chord entries, got {bar0:?}"
         );
         assert_eq!(bar0.chords[0].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[0].chord.root.note, 'C');
+        assert_eq!(bar0.chords[0].chord.root.note(), 'C');
         assert_eq!(bar0.chords[1].kind, BarChordKind::SlashRepeat);
         // Snapshot is the preceding C7, not F7 — even though the
         // serialised URL embeds the `p` between C7 and F7, the
         // parser resolves the snapshot from the chord that came
         // BEFORE the `p`, not the one after.
-        assert_eq!(bar0.chords[1].chord.root.note, 'C');
+        assert_eq!(bar0.chords[1].chord.root.note(), 'C');
         assert_eq!(bar0.chords[2].kind, BarChordKind::SlashRepeat);
-        assert_eq!(bar0.chords[2].chord.root.note, 'C');
+        assert_eq!(bar0.chords[2].chord.root.note(), 'C');
         assert_eq!(bar0.chords[3].kind, BarChordKind::Played);
-        assert_eq!(bar0.chords[3].chord.root.note, 'F');
+        assert_eq!(bar0.chords[3].chord.root.note(), 'F');
     }
 
     /// Compound-time grouping serialisation (#2449): the serializer emits
@@ -2081,7 +2092,7 @@ mod tests {
             composer: Some("Carter Benny".into()),
             style: Some("Medium Swing".into()),
             key_signature: KeySignature {
-                root: ChordRoot::natural('C'),
+                root: ChordRoot::natural('C').unwrap(),
                 mode: KeyMode::Major,
             },
             time_signature: TimeSignature::new(4, 4).unwrap(),
@@ -2094,7 +2105,10 @@ mod tests {
                         start: BarLine::Double,
                         end: BarLine::Single,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
+                            chord: Chord::triad(
+                                ChordRoot::natural('C').unwrap(),
+                                ChordQuality::Major,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -2106,11 +2120,15 @@ mod tests {
                         staff_texts: Vec::new(),
                         system_break_space: 0,
                         beat_grouping_override: None,
+                        time_signature: None,
                     },
                     Bar {
                         end: BarLine::Final,
                         chords: vec![BarChord {
-                            chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
+                            chord: Chord::triad(
+                                ChordRoot::natural('G').unwrap(),
+                                ChordQuality::Dominant7,
+                            ),
                             position: BeatPosition::on_beat(1).unwrap(),
                             size: ChordSize::Default,
                             kind: BarChordKind::Played,
@@ -2394,6 +2412,20 @@ mod tests {
         assert!(
             url.contains("My%20Playlist"),
             "playlist name must be encoded: {url}"
+        );
+    }
+
+    #[test]
+    fn serialize_open_protocol_collection_writes_equals_in_name_as_full_width() {
+        let song = populated_open_protocol_song();
+        let plain = serialize_open_protocol_collection(std::slice::from_ref(&song), None);
+        let url = serialize_open_protocol_collection(std::slice::from_ref(&song), Some("a=b"));
+        // U+FF1D percent-encodes to %EF%BC%9D; a raw `=` would be `%3D`.
+        assert!(url.ends_with("a%EF%BC%9Db"), "name must use U+FF1D: {url}");
+        assert_eq!(
+            url.matches("%3D").count(),
+            plain.matches("%3D").count() + 1,
+            "only the name separator may add a %3D: {url}"
         );
     }
 

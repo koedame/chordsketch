@@ -17,7 +17,7 @@ import { defaultWasmLoader, loadWasm } from './wasm-loader';
 // imported at runtime.
 //
 // The HTML branch uses the BODY-only exports
-// (`render_html_body*`), not `render_html`: the full-document
+// (`renderHtmlBody`), not `renderHtml`: the full-document
 // output carries `<!DOCTYPE>` / `<html>` / `<head>` / `<style>`,
 // which cannot be injected into a live page without leaking the
 // renderer's document-level rules onto the host. `<ChordSheet>`
@@ -29,33 +29,16 @@ export interface ChordRenderer {
    * has none — see `wasm-loader.ts`, which owns the call.
    */
   default?: unknown;
-  render_html_body: (input: string) => string;
-  render_text: (input: string) => string;
-  render_html_body_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
-  render_text_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
+  renderHtmlBody: (input: string, options?: { transpose?: number; config?: string }) => string;
+  renderText: (input: string, options?: { transpose?: number; config?: string }) => string;
   /**
    * Canonical chord-over-lyrics stylesheet the body fragment is
-   * meant to be painted with. Optional on this interface because
+   * meant to be painted with; `options.config` selects the
+   * `settings.wraplines` variant. Optional on this interface because
    * only `<ChordSheet format="html">` consults it (via
-   * `ensureRendererCss`), and because bundles predating the export
-   * simply have no stylesheet to offer — the fragment then renders
-   * with whatever the host supplies.
+   * `ensureRendererCss`).
    */
-  render_html_css?: () => string;
-  /**
-   * Variant of `render_html_css` honouring `settings.wraplines`
-   * from the supplied options. Same optionality rationale.
-   */
-  render_html_css_with_options?: (options: {
-    transpose?: number;
-    config?: string;
-  }) => string;
+  renderHtmlCss?: (options?: { config?: string }) => string;
 }
 
 /** Options accepted by the render call. */
@@ -113,8 +96,6 @@ export interface ChordRenderResult {
  */
 export type ChordWasmLoader = () => Promise<ChordRenderer>;
 
-
-
 /**
  * Render a ChordPro source to an HTML fragment or plain text via
  * `@chordsketch/wasm`. The WASM module is loaded once per composable
@@ -166,17 +147,10 @@ export function useChordRender(
         // input change mid-init does not start a second one.
         const renderer = await loadWasm(loader);
         if (cancelled) return;
-        const hasOptions = transpose !== undefined || config !== undefined;
-        let result: string;
-        if (format === 'html') {
-          result = hasOptions
-            ? renderer.render_html_body_with_options(input, { transpose, config })
-            : renderer.render_html_body(input);
-        } else {
-          result = hasOptions
-            ? renderer.render_text_with_options(input, { transpose, config })
-            : renderer.render_text(input);
-        }
+        const result =
+          format === 'html'
+            ? renderer.renderHtmlBody(input, { transpose, config })
+            : renderer.renderText(input, { transpose, config });
         if (cancelled) return;
         rendered.value = { format, output: result };
         error.value = null;

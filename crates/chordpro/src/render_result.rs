@@ -7,16 +7,10 @@
 
 use crate::ast::{CapoValidation, Directive, DirectiveKind, Line, Metadata, Song};
 use crate::config::Config;
+use crate::input_limit::MAX_INPUT_BYTES;
+use crate::render_options::RenderError;
 use crate::token::Position;
-use crate::warning::{Warning, WarningKind};
-
-/// Maximum number of warnings any renderer accumulates for a single
-/// render pass (issue #1833). Without a cap, a pathological input such
-/// as one million malformed `{transpose}` lines would push the warnings
-/// vector to tens of megabytes. `push_warning` refuses to exceed this
-/// limit and appends a single truncation marker the first time the cap
-/// is hit.
-pub const MAX_WARNINGS: usize = 1000;
+use crate::warning::{MAX_WARNINGS, Warning, WarningKind};
 
 /// Push a warning into the renderer's accumulator, enforcing
 /// [`MAX_WARNINGS`].
@@ -35,6 +29,39 @@ pub fn push_warning(warnings: &mut Vec<Warning>, warning: Warning) {
             format!("additional warnings suppressed; MAX_WARNINGS ({MAX_WARNINGS}) reached"),
         ));
     }
+}
+
+/// Parses `input` leniently and renders every song in it, reporting each
+/// line the parser had to drop ahead of the renderer's own warnings.
+pub fn render_lenient<T>(
+    input: &str,
+    render: impl FnOnce(&[Song]) -> RenderResult<T>,
+) -> RenderResult<T> {
+    let parsed = crate::parser::parse_multi_lenient(input);
+    let mut warnings = Vec::new();
+    for error in parsed.results.iter().flat_map(|result| &result.errors) {
+        push_warning(&mut warnings, Warning::from(error));
+    }
+    let rendered = render(&parsed.into_songs());
+    for warning in rendered.warnings {
+        push_warning(&mut warnings, warning);
+    }
+    RenderResult::with_warnings(rendered.output, warnings)
+}
+
+/// [`render_lenient`] for a renderer's public entry point: a source over the
+/// input size limit renders nothing and is an error.
+pub fn render_source<T>(
+    input: &str,
+    render: impl FnOnce(&[Song]) -> RenderResult<T>,
+) -> Result<RenderResult<T>, RenderError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(RenderError::InputTooLarge {
+            size: input.len(),
+            limit: MAX_INPUT_BYTES,
+        });
+    }
+    Ok(render_lenient(input, render))
 }
 
 fn find_directive(
@@ -266,6 +293,7 @@ pub fn validate_ambiguous_chords(song: &Song, warnings: &mut Vec<Warning>) {
 /// directly. Callers can inspect and display warnings as they see fit.
 #[derive(Debug, Clone)]
 #[must_use]
+#[non_exhaustive]
 pub struct RenderResult<T> {
     /// The rendered output.
     pub output: T,
@@ -291,6 +319,15 @@ impl<T> RenderResult<T> {
     #[must_use]
     pub fn has_warnings(&self) -> bool {
         !self.warnings.is_empty()
+    }
+
+    /// Returns `true` if the parser could not read part of the source, so the
+    /// output leaves it out.
+    #[must_use]
+    pub fn has_parse_errors(&self) -> bool {
+        self.warnings
+            .iter()
+            .any(|warning| warning.kind == WarningKind::ParseError)
     }
 
     /// Hand every warning to `sink` as `chordsketch: <warning>` and return
@@ -354,6 +391,54 @@ mod tests {
         assert_eq!(result.output, "output");
         assert_eq!(result.warnings.len(), 1);
         assert!(result.has_warnings());
+    }
+
+    #[test]
+    fn has_parse_errors_is_true_only_with_a_parse_error_warning() {
+        let other = RenderResult::with_warnings((), vec![warning("other")]);
+        assert!(!other.has_parse_errors());
+        let parse = Warning::new(WarningKind::ParseError, "unclosed");
+        let result = RenderResult::with_warnings((), vec![warning("other"), parse]);
+        assert!(result.has_parse_errors());
+    }
+
+    #[test]
+    fn render_source_returns_an_error_without_rendering_an_oversized_source() {
+        let input = "a".repeat(MAX_INPUT_BYTES + 1);
+        let error = render_source(&input, |_| -> RenderResult<()> {
+            unreachable!("nothing is rendered")
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            RenderError::InputTooLarge {
+                size: MAX_INPUT_BYTES + 1,
+                limit: MAX_INPUT_BYTES,
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "input size (10485761 bytes) exceeds maximum (10485760 bytes)"
+        );
+    }
+
+    #[test]
+    fn render_source_renders_a_source_of_exactly_the_limit() {
+        let input = "a".repeat(MAX_INPUT_BYTES);
+        let result = render_source(&input, |songs| RenderResult::new(songs.len())).unwrap();
+        assert_eq!(result.output, 1);
+    }
+
+    #[test]
+    fn render_source_reports_parse_errors_ahead_of_the_renderer_warnings_by_file_line() {
+        let result = render_source("{title: A}\n{new_song}\n{title: B}\n[G\n", |songs| {
+            RenderResult::with_warnings(songs.len(), vec![warning("from the renderer")])
+        })
+        .unwrap();
+        assert_eq!(result.output, 2);
+        assert_eq!(result.warnings[0].kind, WarningKind::ParseError);
+        assert_eq!(result.warnings[0].position.map(|p| p.line), Some(4));
+        assert_eq!(result.warnings[1].message, "from the renderer");
     }
 
     #[test]

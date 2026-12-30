@@ -54,46 +54,51 @@ console.log(`ChordSketch ${version()}`);
 
 ## API
 
+The JSON these functions exchange is versioned (`formatVersion`); its shape and version policy are described in [`docs/json-format.md`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
+
 The tables below cover every `#[napi]`-exported `pub fn` in
 [`crates/napi/src/lib.rs`](src/lib.rs).
 
-### Basic rendering
+Every function that takes `options` accepts it as an optional last argument
+(see [Options](#options)).
+
+### Rendering
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `renderText(source)` | `string` | Plain text: chord names above lyric lines |
-| `renderHtml(source)` | `string` | Full HTML document |
-| `renderPdf(source)` | `Buffer` | Raw PDF bytes |
-
-### Rendering with options
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `renderTextWithOptions(source, options)` | `string` | Text with transposition / config |
-| `renderHtmlWithOptions(source, options)` | `string` | HTML with transposition / config |
-| `renderPdfWithOptions(source, options)` | `Buffer` | PDF with transposition / config |
+| `renderText(source, options?)` | `string` | Plain text: chord names above lyric lines |
+| `renderHtml(source, options?)` | `string` | Full HTML document |
+| `renderPdf(source, options?)` | `Buffer` | Raw PDF bytes |
 
 ### Body-only HTML and stylesheet
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `renderHtmlBody(source)` | `string` | Body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `renderHtmlCss` when the host supplies its own document envelope |
-| `renderHtmlBodyWithOptions(source, options)` | `string` | Same as `renderHtmlBody`, with transposition / config |
-| `renderHtmlCss()` | `string` | Canonical chord-over-lyrics CSS that `renderHtml` embeds inside `<style>` (byte-stable; safe to hash for cache-busting) |
-| `renderHtmlCssWithOptions(options)` | `string` | Variant of `renderHtmlCss` that honours `settings.wraplines` from the supplied options (when `wraplines` is false, `.line` emits `flex-wrap: nowrap`) |
+| `renderHtmlBody(source, options?)` | `string` | Body-only `<article class="song">…</article>` HTML fragment with no `<!DOCTYPE>` / `<html>` / `<head>` / `<title>` / embedded `<style>` — pair with `renderHtmlCss` when the host supplies its own document envelope |
+| `renderHtmlCss(options?)` | `string` | Chord-over-lyrics CSS that `renderHtml` embeds inside `<style>` (byte-stable; safe to hash for cache-busting). Honours `settings.wraplines` (when false, `.line` emits `flex-wrap: nowrap`) |
 
 ### Captured warnings
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `renderTextWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | Text render that captures warnings as structured data |
-| `renderHtmlWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | HTML render with captured warnings |
-| `renderPdfWithWarnings(source)` | `{ output: Buffer, warnings: ChordSketchWarning[] }` | PDF render with captured warnings |
-| `renderHtmlBodyWithWarnings(source)` | `{ output: string, warnings: ChordSketchWarning[] }` | Body-only HTML fragment with captured warnings (body counterpart to `renderHtmlWithWarnings`) |
-| `renderTextWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderTextWithWarnings` + transposition / config |
-| `renderHtmlWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderHtmlWithWarnings` + transposition / config |
-| `renderPdfWithWarningsAndOptions(source, options)` | `{ output: Buffer, warnings: ChordSketchWarning[] }` | `renderPdfWithWarnings` + transposition / config |
-| `renderHtmlBodyWithWarningsAndOptions(source, options)` | `{ output: string, warnings: ChordSketchWarning[] }` | `renderHtmlBodyWithWarnings` + transposition / config |
+| `renderTextWithWarnings(source, options?)` | `{ output: string, warnings: ChordSketchWarning[] }` | Text render that captures warnings as structured data |
+| `renderHtmlWithWarnings(source, options?)` | `{ output: string, warnings: ChordSketchWarning[] }` | HTML render with captured warnings |
+| `renderPdfWithWarnings(source, options?)` | `{ output: Buffer, warnings: ChordSketchWarning[] }` | PDF render with captured warnings |
+| `renderHtmlBodyWithWarnings(source, options?)` | `{ output: string, warnings: ChordSketchWarning[] }` | Body-only HTML fragment with captured warnings |
+
+### Parsing
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `parseChordpro(source, options?)` | `string` (JSON) | Parse ChordPro into a [ChordPro document](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document) holding every song |
+| `parseChordproWithWarnings(source, options?)` | `{ ast: string, warnings: ChordSketchWarning[] }` | Parse and return the warnings with the AST |
+
+### Directive catalog
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `listDirectives()` | `DirectiveInfo[]` (`{ name, aliases, valueKind, values, summary }`) | The ChordPro directives with their aliases, value kind, allowed values and a one-line summary |
+| `directiveValueOptions(name)` | `string[] \| null` | Allowed values of an enum-valued directive (alias-aware). `null` for other directives and unknown names |
 
 ### iReal Pro conversion
 
@@ -104,8 +109,9 @@ The tables below cover every `#[napi]`-exported `pub fn` in
 | `renderIrealSvg(url)` | `string` (SVG document) | Render an `irealb://` URL as an iReal Pro-style SVG chart |
 | `renderIrealPng(url)` | `Buffer` (PNG bytes) | Render an `irealb://` URL as a PNG image (300 DPI default, A4-equivalent canvas) |
 | `renderIrealPdf(url)` | `Buffer` (PDF bytes) | Render an `irealb://` URL as a single-page A4 PDF document |
-| `parseIrealb(url)` | `string` (JSON) | Parse an `irealb://` URL into AST-shaped JSON (mirrors `IrealSong`) |
-| `serializeIrealb(json)` | `string` (URL) | Serialize an AST-shaped JSON string back into an `irealb://` URL (round-trips with `parseIrealb`) |
+| `parseIrealb(url)` | `string` (JSON) | Parse an `irealb://` or `irealbook://` URL into an iReal Pro document |
+| `serializeIrealb(json)` | `string` (URL) | Serialize an iReal Pro document into an `irealb://` or `irealbook://` URL (round-trips with `parseIrealb`) |
+| `chordTypography(chordJson)` | `string` (JSON, `{ formatVersion, spans: [{ kind, text }] }`) | Lay out one chord of the `parseIrealb` JSON as typeset spans |
 
 The `output` of `convertIrealbToChordproText` is the
 `chordsketch-render-text` rendering of the converted song, not raw
@@ -154,12 +160,10 @@ for (const { line, column, message } of errors) {
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `chordDiagramSvg(chord, instrument)` | `string \| null` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). Returns `null` when the chord is not in the built-in voicing database; throws on unknown instrument. |
-| `chordDiagramSvgWithDefines(chord, instrument, defines)` | `string \| null` | Like `chordDiagramSvg` but consults song-level `{define}` voicings first. `defines` is an array of `[name, raw]` tuples (e.g. `[["Gsus4", "base-fret 1 frets 3 3 0 0 1 3"]]`). |
-| `chordDiagramSvgWithOrientation(chord, instrument, orientation?)` | `string \| null` | Orientation-aware variant. `orientation`: `"vertical"` (default) or `"horizontal"` (nut on the left, Japanese tablature convention). Horizontal mode is reader-view only (high pitch on top, matches tablature stave order). Any other string is rejected with `InvalidArgument`. |
-| `chordDiagramSvgWithDefinesOrientation(chord, instrument, defines, orientation?)` | `string \| null` | Combined surface — accepts both song-level `{define}` voicings and the orientation knob. |
+| `chordDiagramSvg(chord, instrument, options?)` | `string \| null` (SVG markup) | Render a chord diagram as inline SVG. `instrument` is case-insensitive: `"guitar"`, `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`). `options` is `{ defines?, orientation?, compact? }`: `defines` is an array of `{ name, raw }` `{define}` voicings consulted first (e.g. `[{ name: "Gsus4", raw: "base-fret 1 frets 3 3 0 0 1 3" }]`); `orientation` is `"vertical"` (default) or `"horizontal"` (nut on the left, high pitch on top); `compact` selects the small layout. Returns `null` when no voicing is known; throws on unknown instrument or a rejected option. |
 | `chordPitches(chord)` | `Buffer \| null` | Constituent pitches of a chord as MIDI note numbers, for driving an audio synth. Returns a block voicing (root, third, fifth, plus any extension / altered / added tones, with a slash bass an octave below) as a byte `Buffer`; `null` when the chord is not parseable. |
-| `diagramPitches(chord, instrument, defines)` | `Buffer \| null` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `defines` is the same `[name, raw]` tuple list `chordDiagramSvgWithDefines` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` when `defines` is malformed. |
+| `diagramPitches(chord, instrument, options?)` | `Buffer \| null` | MIDI note numbers **sounded** by the chord diagram drawn for `(chord, instrument)` — for auditioning a diagram as exactly the shape it depicts, rather than the name-based block voicing `chordPitches` returns. Fretted instruments return one pitch per non-muted string in string order; keyboard instruments return the highlighted keys. `options.defines` is the same `{ name, raw }` list `chordDiagramSvg` accepts. `null` when no diagram is available. Throws `UnknownInstrument` on unknown instrument and `InvalidArgument` on a rejected option. |
+| `chordStaffNotes(chord)` | `StaffNote[] \| null` (`{ letter, accidental, octave, midi }`) | Constituent tones of a chord spelled for staff notation, ascending by pitch (a slash bass sorts first). `null` when the chord is not parseable. |
 | `keyScalePitches(key)` | `Buffer \| null` | Ascending one-octave scale of a musical key as MIDI note numbers — the movable-do "do re mi fa sol la ti do". Major keys yield the major scale; minor keys the natural-minor scale. Eight bytes; `null` when the key is not parseable. |
 | `keyTonicTriad(key)` | `Buffer \| null` | Tonic triad of a musical key as MIDI note numbers (the "do mi sol" chord). Major / minor per the key; a chord such as `"Cmaj7"` is not a key. Three bytes; `null` when the key is not parseable. |
 
@@ -186,13 +190,13 @@ interface RenderOptions {
 ### Rendering with options
 
 ```js
-const { renderHtmlWithOptions, renderTextWithOptions } = require('@chordsketch/node');
+const { renderHtml, renderText } = require('@chordsketch/node');
 
 // Transpose up 2 semitones using the ukulele preset
-const html = renderHtmlWithOptions(source, { transpose: 2, config: 'ukulele' });
+const html = renderHtml(source, { transpose: 2, config: 'ukulele' });
 
 // Inline RRJSON config
-const text = renderTextWithOptions(source, {
+const text = renderText(source, {
   config: '{"settings": {"transpose": 2}}',
 });
 ```
@@ -224,8 +228,10 @@ For the options object and each of its properties, `undefined` and `null` select
 the default.
 
 Parse errors in the ChordPro input are **not** thrown — the renderer is
-lenient and produces a best-effort result. Call `validate()` to surface
-diagnostics without rendering.
+lenient and leaves a line it cannot read out of the output. The
+`*WithWarnings` render functions return each such line as a `parse-error`
+warning with its line and column; the other render functions write it to
+stderr. Call `validate()` to get the errors without rendering.
 
 ## Links
 

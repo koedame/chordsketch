@@ -566,8 +566,8 @@ class NpmPackage:
 
 WASM_SMOKE = """
 const m = require(PACKAGE);
-const text = m.render_text("{title: Smoke}\\n[C]Hello");
-if (!text.includes("Smoke")) throw new Error("render_text lost the title: " + text);
+const text = m.renderText("{title: Smoke}\\n[C]Hello");
+if (!text.includes("Smoke")) throw new Error("renderText lost the title: " + text);
 """
 
 NAPI_SMOKE = """
@@ -1179,7 +1179,7 @@ GEM_PLATFORM_LIBRARIES = (
     "lib/x86_64-darwin/libchordsketch_ffi.dylib",
     "lib/x86_64-windows/chordsketch_ffi.dll",
 )
-GEM_SMOKE = 'require "chordsketch"; raise "render lost the title" unless Chordsketch.parse_and_render_text("{title: Smoke}\\n[C]Hello", nil, nil).include?("Smoke")'
+GEM_SMOKE = 'require "chordsketch"; raise "render lost the title" unless Chordsketch.render_text("{title: Smoke}\\n[C]Hello").include?("Smoke")'
 GEM_SPEC_JSON = 'require "json"; require "rubygems/package"; s = Gem::Package.new(ARGV[0]).spec; puts JSON.dump(%w[name version summary authors files licenses homepage].to_h { |k| [k, s.send(k)] })'
 
 
@@ -1275,9 +1275,9 @@ REQUIRED_POM_ELEMENTS = (
 JAVA_SMOKE = """
 public class Smoke {
     public static void main(String[] args) throws Exception {
-        String version = uniffi.chordsketch.ChordsketchKt.version();
+        String version = me.koeda.chordsketch.ChordsketchKt.version();
         if (version.isEmpty()) throw new AssertionError("version() is empty");
-        String text = uniffi.chordsketch.ChordsketchKt.parseAndRenderText("{title: Smoke}\\n[C]Hello", null, null);
+        String text = me.koeda.chordsketch.ChordsketchKt.renderText("{title: Smoke}\\n[C]Hello", null);
         if (!text.contains("Smoke")) throw new AssertionError("render lost the title: " + text);
     }
 }

@@ -10,16 +10,16 @@
 //! the renderers, and the voicing lookup behind
 //! `lookup_diagram` has its own dispatch.)
 //!
-//! `{define}` overrides reach the fretted instruments only: the keyboard
-//! voicing lookup takes its defines in a different shape and is called with
-//! none here, so a keyboard diagram is always the built-in or synthesised
-//! voicing.
+//! `defines` are `(name, body)` pairs, the body being what follows the name
+//! in a `{define}`: a fretted shape, `keys`, `copy`, `display` and
+//! `diagram off` apply as they do on a rendered sheet.
 
 use std::fmt;
 
+use crate::ast::DefineTables;
 use crate::chord_diagram_impl::{
-    DEFAULT_FRETS_SHOWN, DiagramSize, render_keyboard_svg_with_size, render_svg_with_options,
-    resolve_orientation,
+    DEFAULT_FRETS_SHOWN, DiagramSize, canonical_chord_name, render_keyboard_svg_with_size,
+    render_svg_with_options, resolve_orientation,
 };
 use crate::voicings::{lookup_diagram, lookup_keyboard_voicing};
 
@@ -81,20 +81,27 @@ pub fn render_svg(
     orientation: Option<&str>,
     size: DiagramSize,
 ) -> Result<Option<String>, UnknownInstrument> {
-    match family(instrument) {
-        Some(Family::Keyboard) => Ok(
-            lookup_keyboard_voicing(chord, &[]).map(|v| render_keyboard_svg_with_size(&v, size))
-        ),
-        Some(Family::Fretted) => {
-            Ok(
-                lookup_diagram(chord, defines, instrument, DEFAULT_FRETS_SHOWN)
-                    .map(|d| render_svg_with_options(&d, resolve_orientation(orientation), size)),
-            )
-        }
-        None => Err(UnknownInstrument {
+    let Some(family) = family(instrument) else {
+        return Err(UnknownInstrument {
             name: instrument.to_ascii_lowercase(),
-        }),
+        });
+    };
+    let tables = DefineTables::from_pairs(defines);
+    if tables.diagrams_off.contains(&canonical_chord_name(chord)) {
+        return Ok(None);
     }
+    let display = tables.displays.get(chord).cloned();
+    Ok(match family {
+        Family::Keyboard => lookup_keyboard_voicing(chord, &tables.keyboard).map(|mut v| {
+            v.display_name = display;
+            render_keyboard_svg_with_size(&v, size)
+        }),
+        Family::Fretted => lookup_diagram(chord, &tables.fretted, instrument, DEFAULT_FRETS_SHOWN)
+            .map(|mut d| {
+                d.display_name = display;
+                render_svg_with_options(&d, resolve_orientation(orientation), size)
+            }),
+    })
 }
 
 /// The MIDI notes the diagram [`render_svg`] draws for `chord` on

@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { IrealBarGrid } from '../src/ireal-bar-grid';
 import type { IrealBarGridLoader } from '../src/ireal-bar-grid';
 import type { IrealSong } from '../src/ireal-ast';
+import { documentOf, songOf } from './ireal-document';
 
 interface EditorStub {
   default: ReturnType<typeof vi.fn>;
@@ -55,9 +56,9 @@ function makeStub(initial: IrealSong = songFixture()): EditorStub {
   let song = initial;
   return {
     default: vi.fn(async () => undefined),
-    parseIrealb: vi.fn(() => JSON.stringify(song)),
+    parseIrealb: vi.fn(() => documentOf(song)),
     serializeIrealb: vi.fn((json: string) => {
-      song = JSON.parse(json) as IrealSong;
+      song = songOf(json);
       return `irealb://serialised/${encodeURIComponent(song.title)}`;
     }),
   };
@@ -274,7 +275,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     stub.parseIrealb.mockImplementation((input: string) => {
       if (input === 'irealb://garbage') return '{nope}';
-      return JSON.stringify(songFixture());
+      return documentOf(songFixture());
     });
     render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={vi.fn()} />);
     await waitFor(() => expect(screen.queryByLabelText('iReal Pro URL')).toBeTruthy());
@@ -354,7 +355,47 @@ describe('<IrealBarGrid>', () => {
     await waitFor(() => expect(stub.serializeIrealb).toHaveBeenCalled());
     const calls = stub.serializeIrealb.mock.calls;
     const serialised = calls[calls.length - 1]?.[0] as string;
-    const parsed = JSON.parse(serialised) as IrealSong;
+    const parsed = songOf(serialised);
     expect(parsed.transpose).toBe(11);
+  });
+});
+
+describe('<IrealBarGrid> with a playlist', () => {
+  test('keeps the other songs and the name when a field of the first is edited', async () => {
+    const playlist = {
+      formatVersion: 1,
+      name: 'Set',
+      songs: [songFixture(), { ...songFixture(), title: 'Second' }],
+    };
+    const stub = makeStub();
+    stub.parseIrealb.mockReturnValue(JSON.stringify(playlist));
+    stub.serializeIrealb.mockReturnValue('irealbook://edited');
+    render(<IrealBarGrid source="irealbook://x" wasmLoader={makeLoader(stub)} />);
+    await waitFor(() =>
+      expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Sample Chart'),
+    );
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } });
+
+    const [json] = stub.serializeIrealb.mock.lastCall!;
+    expect(JSON.parse(json as string)).toEqual({
+      ...playlist,
+      songs: [{ ...songFixture(), title: 'Renamed' }, playlist.songs[1]],
+    });
+  });
+});
+
+describe('<IrealBarGrid> time signature changes', () => {
+  test('a bar that changes the time signature shows the new one and names it', async () => {
+    const song = songFixture();
+    const bars = song.sections[0]!.bars;
+    bars.push({ ...bars[0]!, time_signature: { numerator: 3, denominator: 4 } });
+    const stub = makeStub(song);
+    const { container } = render(
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />,
+    );
+    await waitFor(() => expect(screen.getByLabelText('Edit bar 2 (3/4): C-7')).toBeTruthy());
+    const meters = container.querySelectorAll('.chordsketch-ireal-bar-grid__bar-meter');
+    expect([...meters].map((m) => m.textContent)).toEqual(['3/4']);
   });
 });

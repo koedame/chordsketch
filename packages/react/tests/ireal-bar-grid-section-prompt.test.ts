@@ -8,13 +8,21 @@ describe('parseIrealSectionLabel', () => {
     expect(parseIrealSectionLabel(' G ')).toEqual({ kind: 'letter', value: 'G' });
   });
 
-  test('maps the named variants case-insensitively and keeps other text custom', () => {
+  test('maps the named variants case-insensitively', () => {
     expect(parseIrealSectionLabel('VERSE')).toEqual({ kind: 'verse' });
-    expect(parseIrealSectionLabel('Bridge')).toEqual({ kind: 'bridge' });
-    expect(parseIrealSectionLabel('Head arrangement')).toEqual({
-      kind: 'custom',
-      value: 'Head arrangement',
-    });
+    expect(parseIrealSectionLabel('Intro')).toEqual({ kind: 'intro' });
+  });
+
+  test('gives the label that is left after a round trip through a URL', async () => {
+    const wasm = await import('@chordsketch/wasm');
+    if (typeof wasm.default === 'function') await wasm.default();
+    const song = JSON.parse(wasm.parseIrealb('irealb://T=C==S=C==1r34LbKcu7[*AC|Z==0=0'));
+    for (const typed of ['Chorus', 'Outro', 'bridge', 'Vamp', 'interlude', 'Ωmega', '🎸x', '7', 'ß']) {
+      const label = parseIrealSectionLabel(typed);
+      song.songs[0].sections[0].label = label;
+      const read = JSON.parse(wasm.parseIrealb(wasm.serializeIrealb(JSON.stringify(song))));
+      expect(read.songs[0].sections[0].label, typed).toEqual(label);
+    }
   });
 
   test('treats a one-character label that is not A–Z as custom text', () => {

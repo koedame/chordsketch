@@ -8,7 +8,7 @@
 //! `None`) are left unchanged — only their raw `name` is preserved.
 
 use crate::ast::{Chord, ChordDefinition, Directive, DirectiveKind, Line, LyricsSegment, Song};
-use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::chord::{Accidental, ChordDetail, ChordQuality, Note, respell_chord};
 use crate::formatting::BodySection;
 use crate::grid::transpose_grid_row;
 
@@ -211,7 +211,7 @@ pub fn transpose_chord(chord: &Chord, semitones: i8) -> Chord {
     match &chord.detail {
         Some(detail) => {
             let new_detail = transpose_detail(detail, semitones);
-            let new_name = new_detail.to_string();
+            let new_name = respell_chord(&chord.name, &new_detail);
             Chord {
                 name: new_name,
                 detail: Some(new_detail),
@@ -237,7 +237,7 @@ pub fn transpose_chord_with_style(chord: &Chord, semitones: i8, prefer_flat: boo
     match &chord.detail {
         Some(detail) => {
             let new_detail = transpose_detail_with_style(detail, semitones, prefer_flat);
-            let new_name = new_detail.to_string();
+            let new_name = respell_chord(&chord.name, &new_detail);
             Chord {
                 name: new_name,
                 detail: Some(new_detail),
@@ -295,8 +295,8 @@ pub(crate) fn transpose_detail_with_style(
 /// // G → A, C → D
 /// let first_line = &transposed.lines[0];
 /// if let chordsketch_chordpro::ast::Line::Lyrics(l) = first_line {
-///     assert_eq!(l.segments[0].chord.as_ref().unwrap().name, "A");
-///     assert_eq!(l.segments[1].chord.as_ref().unwrap().name, "D");
+///     assert_eq!(l.segments[0].chord.as_ref().unwrap().name(), "A");
+///     assert_eq!(l.segments[1].chord.as_ref().unwrap().name(), "D");
 /// }
 /// ```
 #[must_use]
@@ -718,6 +718,7 @@ fn transpose_transposable_define_with_style(
 /// field reordering at destructuring sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
+#[non_exhaustive]
 pub struct TransposeResult {
     /// The composed semitone offset, clamped to `i8::MIN..=i8::MAX`.
     pub offset: i8,
@@ -1375,7 +1376,7 @@ mod tests {
 
     #[test]
     fn test_transpose_song_preserves_display() {
-        let song = crate::parse("{define: Am display=\"A minor\"}\n[Am]Hello").unwrap();
+        let song = crate::parse("{define: Am display \"A minor\"}\n[Am]Hello").unwrap();
         let t = transpose(&song, 3);
         // First line is the {define} directive; lyrics are second.
         let lyrics_line = t.lines.iter().find_map(|line| {

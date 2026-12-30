@@ -18,25 +18,14 @@
 // reachable at runtime, not what npm install would resolve to.
 
 declare module '@chordsketch/wasm' {
-  export function render_html(input: string): string;
-  export function render_text(input: string): string;
-  export function render_html_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_text_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_html_body(input: string): string;
-  export function render_html_body_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_html_css(): string;
-  export function render_html_css_with_options(
-    options: { transpose?: number; config?: string },
-  ): string;
+  export interface RenderOptions {
+    transpose?: number;
+    config?: string;
+  }
+  export function renderHtml(input: string, options?: RenderOptions): string;
+  export function renderText(input: string, options?: RenderOptions): string;
+  export function renderHtmlBody(input: string, options?: RenderOptions): string;
+  export function renderHtmlCss(options?: RenderOptions): string;
   export interface ValidationError {
     line: number;
     column: number;
@@ -51,10 +40,8 @@ declare module '@chordsketch/wasm' {
     column?: number;
   }
   export function version(): string;
-  // iReal Pro bindings (#2055 / #2058 / #2335). Camel-cased on the
-  // JS side via `#[wasm_bindgen(js_name = ...)]`; the snake_case
-  // siblings (`render_html`, `render_text`) predate that rename
-  // convention. The playground does not currently consume these
+  // iReal Pro bindings (#2055 / #2058 / #2335). The playground does
+  // not currently consume these
   // — iRealb support was removed during the design-system
   // migration (#2454) and will be reintroduced once the React
   // component surface for the bar-grid editor lands. The
@@ -65,32 +52,20 @@ declare module '@chordsketch/wasm' {
   export function serializeIrealb(input: string): string;
   export function chordTypography(chord_json: string): string;
   // ChordPro parse-to-AST binding (#2475). Returns the parsed
-  // `Song` AST as a JSON string — TS shape declared in
-  // `packages/react/src/chordpro-ast.ts` (`ChordproSong`).
-  export function parseChordpro(input: string): string;
-  export function parseChordproWithOptions(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
+  // document as a JSON string — TS shape declared in
+  // `packages/react/src/chordpro-ast.ts` (`ChordproDocument`).
+  export function parseChordpro(input: string, options?: RenderOptions): string;
   // `*WithWarnings` variants surface the lenient parser's recovered
   // `ParseError` messages alongside the AST so the React preview can
-  // render them (round-1 fix for PR #2455). Also carry the
-  // `transposedKey` field — present only when the source's `{key}`
-  // sounds different from what is written. Match the
+  // render them (round-1 fix for PR #2455). Match the
   // `ParseChordproResult` shape defined in
   // `crates/wasm/src/lib.rs`.
-  export function parseChordproWithWarnings(input: string): {
-    ast: string;
-    warnings: ChordSketchWarning[];
-    transposedKey?: string;
-  };
-  export function parseChordproWithWarningsAndOptions(
+  export function parseChordproWithWarnings(
     input: string,
-    options: { transpose?: number; config?: string },
+    options?: RenderOptions,
   ): {
     ast: string;
     warnings: ChordSketchWarning[];
-    transposedKey?: string;
   };
   export default function init(): Promise<void>;
 }

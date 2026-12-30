@@ -826,7 +826,7 @@ def main() -> int:
     try:
         login = run(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
         run(["git", "fetch", "--quiet", "origin", "main"])
-        main_sha = run(["git", "rev-parse", "origin/main"]).stdout.strip()
+        main_sha = run(["git", "rev-parse", "refs/remotes/origin/main"]).stdout.strip()
         remote_tags = read_remote_tags(args.version)
         commit, refusal = choose_release_commit(remote_tags, main_sha)
         if refusal:

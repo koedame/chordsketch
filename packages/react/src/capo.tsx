@@ -198,7 +198,9 @@ export function Capo(props: CapoProps): JSX.Element {
   });
   const derivedBestPositions = useMemo(() => {
     if (!sourceMode || !sourceAst) return undefined;
-    const result = computeBestCapoPositions(sourceAst);
+    const song =
+      sourceAst.songs.filter((s) => s.metadata.capo !== null).pop() ?? sourceAst.songs[0];
+    const result = computeBestCapoPositions(song);
     return result?.positions;
   }, [sourceMode, sourceAst]);
   const effectiveBestPositions = bestPositions ?? derivedBestPositions;

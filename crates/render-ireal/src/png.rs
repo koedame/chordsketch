@@ -17,7 +17,7 @@
 //!
 //! [1]: https://www.w3.org/TR/css-values-4/#absolute-lengths
 
-use crate::{RenderOptions, render_svg};
+use crate::{RenderOptions, fonts, render_svg};
 use chordsketch_ireal::IrealSong;
 use std::fmt;
 
@@ -70,6 +70,7 @@ impl PngOptions {
 
 /// Errors produced by [`render_png`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PngError {
     /// The supplied DPI is `0` or exceeds [`MAX_DPI`]. The contained
     /// value is the offending input.
@@ -137,8 +138,7 @@ pub fn render_png(song: &IrealSong, options: &PngOptions) -> Result<Vec<u8>, Png
         return Err(PngError::DpiOutOfRange(dpi));
     }
     let svg = render_svg(song, &RenderOptions::default());
-    let usvg_options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(&svg, &usvg_options)
+    let tree = resvg::usvg::Tree::from_str(&svg, &fonts::usvg_options())
         .map_err(|e| PngError::SvgParse(e.to_string()))?;
 
     // The SVG document carries dimensions in CSS px (96 DPI). Scaling

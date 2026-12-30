@@ -14,28 +14,27 @@ ESM `import` fails with `Named export 'parseChordpro' not found`.
 ```bash
 node -e 'const cs=require("@chordsketch/wasm");
 const src=require("fs").readFileSync(process.argv[1],"utf8");
-const ast=JSON.parse(cs.parseChordpro(src));
-console.log(ast.metadata.title, "-", ast.metadata.key);' song.cho
+const doc=JSON.parse(cs.parseChordpro(src));
+for (const song of doc.songs) console.log(song.metadata.title, "-", song.metadata.key);' song.cho
 ```
 
 ## The functions worth knowing
 
 | Function | Returns |
 |---|---|
-| `parseChordpro(src)` | the AST as a **JSON string** — call `JSON.parse` on it |
-| `parseChordproWithOptions(src, opts)` | same, with `{ transpose: N }` applied |
+| `parseChordpro(src, opts?)` | a document holding every song, as a **JSON string** — call `JSON.parse` on it |
 | `parseChordproWithWarnings(src)` | `{ ast, warnings }` — `ast` is still a JSON string |
 | `validate(src)` | array of `{ line, column, message }`; empty when the file parses |
 | `renderTextWithWarnings(src)` | `{ output, warnings }` |
 | `renderHtmlWithWarnings(src)` | `{ output, warnings }` — a full HTML document |
-| `render_html_body(src)` / `render_html_css()` | the fragment and its stylesheet, separately |
+| `renderHtmlBody(src)` / `renderHtmlCss()` | the fragment and its stylesheet, separately |
 | `parseIrealb(url)` / `renderIrealSvg(url)` | iReal Pro chart as JSON / as SVG |
 | `convertIrealbToChordproText(url)` | iReal Pro to ChordPro source |
 | `convertChordproToIrealb(src)` | ChordPro to an `irealb://` URL — the direction the CLI does not have |
-| `chord_diagram_svg(chord, instrument)` | one chord diagram as SVG; `undefined` when the chord has no voicing |
+| `chordDiagramSvg(chord, instrument)` | one chord diagram as SVG; `undefined` when the chord has no voicing |
 | `version()` | the Rust crate version the wasm was built from |
 
-Every `*WithOptions` variant takes the same options object the renderers use;
+The parse and render functions take the same optional options object;
 `{ transpose: N }` is the field that matters most.
 
 The export list grows between releases. Confirm what an installed copy actually
@@ -47,10 +46,13 @@ node -e 'console.log(Object.keys(require("@chordsketch/wasm")).join("\n"))'
 
 ## AST shape
 
-`parseChordpro` returns a document with two top-level keys.
+`parseChordpro` returns a versioned document with one entry in `songs` per
+`{new_song}` section. One song looks like this inside it (abridged).
 
 ```jsonc
-{
+{ "formatVersion": 1, "songs": [ {
+  "firstLine": 1,
+  "transposedKey": null,
   "metadata": {
     "title": "Test Song",
     "key": "Bb",
@@ -70,21 +72,24 @@ node -e 'console.log(Object.keys(require("@chordsketch/wasm")).join("\n"))'
                                  "quality": "minor", "extension": null,
                                  "bassNote": null },
                      "display": null },
-          "text": "Hello ", "spans": [] }
+          "text": "Hello ", "spans": [], "sourceColumn": 0 }
       ] } }
   ]
-}
+} ] }
 ```
 
 - `metadata` is the song header, already collected — read `title` / `key` /
   `artists` from here rather than hunting through `lines`.
-- `lines` is the document in order. `kind` is `"directive"` or `"lyrics"`;
-  section boundaries appear as directives (`start_of_verse`, `end_of_chorus`, …)
+- `lines` is the song in order. `kind` is `"lyrics"`, `"directive"`,
+  `"comment"`, `"sourceComment"` or `"empty"`; skip any other. Section boundaries appear as directives (`start_of_verse`, `end_of_chorus`, …)
   so a section is the span between them.
 - A lyric line is a list of `segments`; each carries the chord landing on it (or
   `null`) and the text that follows. `detail` is the chord already decomposed
   into root, accidental, quality, extension and bass note — use it instead of
   parsing `name` again.
+
+Every member is listed in the
+[JSON document format](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md).
 
 ## `validate()` versus the CLI's warnings
 

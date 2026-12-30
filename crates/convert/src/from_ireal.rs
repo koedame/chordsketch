@@ -21,9 +21,9 @@
 //! data is irretrievably lost.
 
 use chordsketch_chordpro::ast::{
-    Chord as ChordProChord, CommentStyle, Directive, Line, LyricsLine, LyricsSegment, Metadata,
-    Song,
+    Chord as ChordProChord, CommentStyle, Directive, Line, LyricsLine, LyricsSegment, Song,
 };
+use chordsketch_chordpro::internal::parser::Parser;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_ireal::{
     Accidental, Bar, BarChordKind, BarLine, Chord as IrealChord, ChordQuality, ChordRoot,
@@ -75,43 +75,38 @@ pub fn convert(source: &IrealSong) -> Result<ConversionOutput<Song>, ConversionE
     })
 }
 
+fn push_directive(song: &mut Song, name: &str, value: impl Into<String>) {
+    let directive = Directive::with_value(name, value);
+    Parser::populate_metadata(&mut song.metadata, &directive);
+    song.lines.push(Line::Directive(directive));
+}
+
 fn push_metadata(song: &mut Song, source: &IrealSong) {
     let title = if source.title.trim().is_empty() {
         "Untitled".to_owned()
     } else {
         source.title.clone()
     };
-    song.metadata = Metadata::new();
-    song.lines
-        .push(Line::Directive(Directive::with_value("title", &title)));
+    push_directive(song, "title", title);
     if let Some(composer) = source.composer.as_deref()
         && !composer.trim().is_empty()
     {
-        song.lines
-            .push(Line::Directive(Directive::with_value("composer", composer)));
+        push_directive(song, "composer", composer);
     }
 }
 
 fn push_directives(song: &mut Song, source: &IrealSong) {
     let key_value = serialize_key_for_chordpro(source.key_signature);
-    song.lines
-        .push(Line::Directive(Directive::with_value("key", &key_value)));
+    push_directive(song, "key", key_value);
 
     let time_value = format_time_signature(source.time_signature);
-    song.lines
-        .push(Line::Directive(Directive::with_value("time", &time_value)));
+    push_directive(song, "time", time_value);
 
     if let Some(tempo) = source.tempo {
-        song.lines.push(Line::Directive(Directive::with_value(
-            "tempo",
-            tempo.to_string(),
-        )));
+        push_directive(song, "tempo", tempo.to_string());
     }
     if source.transpose != 0 {
-        song.lines.push(Line::Directive(Directive::with_value(
-            "transpose",
-            source.transpose.to_string(),
-        )));
+        push_directive(song, "transpose", source.transpose.to_string());
     }
     if let Some(style) = source.style.as_deref()
         && !style.trim().is_empty()
@@ -120,10 +115,7 @@ fn push_directives(song: &mut Song, source: &IrealSong) {
         // route the tag through the `{meta}` extension which
         // every conformant ChordPro reader preserves verbatim
         // (and which renderers display as a metadata line).
-        song.lines.push(Line::Directive(Directive::with_value(
-            "meta",
-            format!("style {style}"),
-        )));
+        push_directive(song, "meta", format!("style {style}"));
     }
 }
 
@@ -165,6 +157,7 @@ fn push_section_open(song: &mut Song, label: &SectionLabel) {
                     .push(Line::Comment(CommentStyle::Normal, name.clone())),
             }
         }
+        _ => {}
     }
 }
 
@@ -187,7 +180,7 @@ fn push_section_close(song: &mut Song, label: &SectionLabel) {
         },
         // The non-environment labels (`Letter`, `Intro`) opened
         // with a `{comment}` and have no close directive.
-        SectionLabel::Letter(_) | SectionLabel::Intro => {}
+        _ => {}
     }
 }
 
@@ -207,6 +200,14 @@ fn push_bars(
     // style as needed.
     let mut segments: Vec<LyricsSegment> = Vec::new();
     for bar in bars {
+        if let Some(time) = bar.time_signature {
+            if !segments.is_empty() {
+                let mut line = LyricsLine::new();
+                line.segments = std::mem::take(&mut segments);
+                song.lines.push(Line::Lyrics(line));
+            }
+            push_directive(song, "time", format_time_signature(time));
+        }
         push_pre_bar_marker(&mut segments, bar);
         if bar.no_chord {
             // `n` token in iReal is "no chord — silence". Surface
@@ -300,6 +301,7 @@ fn push_bars(
                 StaffText::Text {
                     text,
                     vertical_position,
+                    ..
                 } => {
                     if let Some(pos) = vertical_position {
                         warnings.push(Warning::new(
@@ -314,6 +316,7 @@ fn push_bars(
                     text.clone()
                 }
                 StaffText::RepeatCount(n) => format!("{n}x", n = n.get()),
+                _ => continue,
             };
             segments.push(LyricsSegment::text_only(format!("({caption}) ")));
         }
@@ -325,10 +328,13 @@ fn push_bars(
             BarLine::Final => " ||| ",
             BarLine::OpenRepeat => " |: ",
             BarLine::CloseRepeat => " :| ",
+            _ => " | ",
         };
         segments.push(LyricsSegment::text_only(close_glyph.to_owned()));
     }
-    song.lines.push(Line::Lyrics(LyricsLine { segments }));
+    let mut line = LyricsLine::new();
+    line.segments = segments;
+    song.lines.push(Line::Lyrics(line));
 }
 
 fn push_pre_bar_marker(segments: &mut Vec<LyricsSegment>, bar: &Bar) {
@@ -353,6 +359,7 @@ fn push_pre_bar_marker(segments: &mut Vec<LyricsSegment>, bar: &Bar) {
         BarLine::Final => "Z ",
         BarLine::OpenRepeat => "|: ",
         BarLine::CloseRepeat => ":| ",
+        _ => "",
     };
     if !open_glyph.is_empty() {
         segments.push(LyricsSegment::text_only(open_glyph.to_owned()));
@@ -382,6 +389,7 @@ fn symbol_label(symbol: MusicalSymbol) -> String {
         | MusicalSymbol::DalSegno(_)
         | MusicalSymbol::Fine
         | MusicalSymbol::Break => unreachable!("text family handled by canonical_text"),
+        _ => "?".to_owned(),
     }
 }
 
@@ -397,18 +405,8 @@ fn chord_to_string(chord: &IrealChord) -> String {
 }
 
 fn push_root_for_chordpro(out: &mut String, root: ChordRoot) {
-    out.push(if matches!(root.note, 'A'..='G') {
-        root.note
-    } else {
-        // `ChordRoot::note` is guaranteed to be in `'A'..='G'` by
-        // the iReal parser (#2054) and the `FromJson` deserialiser.
-        // Direct field mutation can violate this guarantee; falling
-        // back to `'C'` (the most neutral pitch class) keeps the
-        // converter producing structurally valid ChordPro rather than
-        // emitting a non-letter that no ChordPro parser would accept.
-        'C'
-    });
-    match root.accidental {
+    out.push(root.note());
+    match root.accidental() {
         Accidental::Sharp => out.push('#'),
         Accidental::Flat => out.push('b'),
         Accidental::Natural => {}
@@ -431,9 +429,45 @@ fn push_quality_for_chordpro(out: &mut String, quality: &ChordQuality) {
         ChordQuality::Diminished7 => "dim7",
         ChordQuality::Suspended2 => "sus2",
         ChordQuality::Suspended4 => "sus4",
-        ChordQuality::Custom(s) => s.as_str(),
+        ChordQuality::Custom(s) => {
+            out.push_str(&chordpro_quality_for_ireal_token(s));
+            return;
+        }
+        _ => "?",
     };
     out.push_str(token);
+}
+
+fn chordpro_quality_for_ireal_token(token: &str) -> String {
+    let (prefix, rest) = if let Some(rest) = token.strip_prefix("-^") {
+        let degree = if rest.is_empty() { "7" } else { rest };
+        return format!("m(maj{degree})");
+    } else if let Some(rest) = token.strip_prefix('-') {
+        ("m", rest)
+    } else if let Some(rest) = token.strip_prefix('^') {
+        ("maj", if rest.is_empty() { "7" } else { rest })
+    } else if let Some(rest) = token.strip_prefix('o') {
+        ("dim", rest)
+    } else if let Some(rest) = token.strip_prefix('+') {
+        ("aug", rest)
+    } else if let Some(rest) = token.strip_prefix('h') {
+        return match rest {
+            "" | "7" => "m7b5".to_owned(),
+            degree => format!("m{degree}b5"),
+        };
+    } else {
+        ("", token)
+    };
+    let rest = match rest.strip_suffix("sus") {
+        Some(head) => format!("{head}sus4"),
+        None => rest.to_owned(),
+    };
+    // A leading `b` / `#` would read as part of the root.
+    if prefix.is_empty() && rest.starts_with(['b', '#']) {
+        format!("({rest})")
+    } else {
+        format!("{prefix}{rest}")
+    }
 }
 
 fn serialize_key_for_chordpro(k: KeySignature) -> String {
@@ -446,7 +480,7 @@ fn serialize_key_for_chordpro(k: KeySignature) -> String {
 }
 
 fn format_time_signature(ts: TimeSignature) -> String {
-    format!("{}/{}", ts.numerator, ts.denominator)
+    format!("{}/{}", ts.numerator(), ts.denominator())
 }
 
 #[cfg(test)]
@@ -455,40 +489,37 @@ mod tests {
     use chordsketch_ireal::*;
 
     fn sample_song() -> IrealSong {
-        IrealSong {
-            title: "Sample Chart".into(),
-            composer: Some("Sample Composer".into()),
-            style: Some("Medium Swing".into()),
-            key_signature: KeySignature {
-                root: ChordRoot {
-                    note: 'E',
-                    accidental: Accidental::Natural,
-                },
+        {
+            let mut built = IrealSong::new();
+            built.title = "Sample Chart".into();
+            built.composer = Some("Sample Composer".into());
+            built.style = Some("Medium Swing".into());
+            built.key_signature = KeySignature {
+                root: ChordRoot::new('E', Accidental::Natural).unwrap(),
                 mode: KeyMode::Minor,
-            },
-            time_signature: TimeSignature::new(4, 4).unwrap(),
-            tempo: Some(120),
-            transpose: 0,
-            sections: vec![Section {
-                label: SectionLabel::Letter('A'),
-                bars: vec![Bar {
-                    start: BarLine::Double,
-                    end: BarLine::Final,
-                    chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7),
-                        position: BeatPosition::on_beat(1).unwrap(),
-                        size: ChordSize::Default,
-                        kind: BarChordKind::Played,
-                    }],
-                    ending: None,
-                    symbol: None,
-                    repeat_previous: false,
-                    no_chord: false,
-                    staff_texts: Vec::new(),
-                    system_break_space: 0,
-                    beat_grouping_override: None,
-                }],
-            }],
+            };
+            built.time_signature = TimeSignature::new(4, 4).unwrap();
+            built.tempo = Some(120);
+            built.transpose = 0;
+            built.sections = vec![{
+                let mut built = Section::new(SectionLabel::Letter('A'));
+                built.bars = vec![{
+                    let mut built = Bar::new();
+                    built.start = BarLine::Double;
+                    built.end = BarLine::Final;
+                    built.chords = vec![BarChord::played(
+                        Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7),
+                        BeatPosition::on_beat(1).unwrap(),
+                        ChordSize::Default,
+                    )];
+                    built.repeat_previous = false;
+                    built.no_chord = false;
+                    built.system_break_space = 0;
+                    built
+                }];
+                built
+            }];
+            built
         }
     }
 
@@ -587,18 +618,14 @@ mod tests {
 
     #[test]
     fn chord_token_matches_chordpro_spelling() {
-        let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
+        let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
         assert_eq!(chord_to_string(&chord), "Cm7");
-        let dim = Chord::triad(ChordRoot::natural('B'), ChordQuality::Diminished7);
+        let dim = Chord::triad(ChordRoot::natural('B').unwrap(), ChordQuality::Diminished7);
         assert_eq!(chord_to_string(&dim), "Bdim7");
-        let slash = Chord {
-            root: ChordRoot::natural('C'),
-            quality: ChordQuality::Major,
-            bass: Some(ChordRoot {
-                note: 'G',
-                accidental: Accidental::Sharp,
-            }),
-            alternate: None,
+        let slash = {
+            let mut built = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major);
+            built.bass = Some(ChordRoot::new('G', Accidental::Sharp).unwrap());
+            built
         };
         assert_eq!(chord_to_string(&slash), "C/G#");
     }
@@ -606,10 +633,7 @@ mod tests {
     #[test]
     fn key_signature_minor_appends_m() {
         let key = KeySignature {
-            root: ChordRoot {
-                note: 'D',
-                accidental: Accidental::Flat,
-            },
+            root: ChordRoot::new('D', Accidental::Flat).unwrap(),
             mode: KeyMode::Minor,
         };
         assert_eq!(serialize_key_for_chordpro(key), "Dbm");
@@ -619,16 +643,18 @@ mod tests {
     fn repeat_previous_bar_without_prior_chord_emits_warning() {
         let mut s = IrealSong::new();
         s.title = "Repeat Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
             // First bar is an explicit repeat-previous marker —
             // but there's no previous chord to repeat, so the
             // converter must emit a `LossyDrop` warning rather
             // than silently producing nothing.
-            bars: vec![Bar {
-                repeat_previous: true,
-                ..Bar::default()
-            }],
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.repeat_previous = true;
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         assert!(!result.warnings.is_empty());
@@ -644,28 +670,25 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "NC Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![
-                Bar {
-                    chords: vec![BarChord {
-                        chord: Chord {
-                            root: ChordRoot::natural('C'),
-                            quality: ChordQuality::Major,
-                            bass: None,
-                            alternate: None,
-                        },
-                        position: BeatPosition::on_beat(1).unwrap(),
-                        size: ChordSize::Default,
-                        kind: BarChordKind::Played,
-                    }],
-                    ..Bar::default()
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![
+                {
+                    let mut built = Bar::default();
+                    built.chords = vec![BarChord::played(
+                        Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                        BeatPosition::on_beat(1).unwrap(),
+                        ChordSize::Default,
+                    )];
+                    built
                 },
-                Bar {
-                    no_chord: true,
-                    ..Bar::default()
+                {
+                    let mut built = Bar::default();
+                    built.no_chord = true;
+                    built
                 },
-            ],
+            ];
+            built
         });
         let result = convert(&s).unwrap();
         let song = &result.output;
@@ -673,9 +696,7 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => {
-                    Some(lyrics.segments.iter().map(|s| s.text.as_str()).collect())
-                }
+                Line::Lyrics(lyrics) => Some(lyrics.segments.iter().map(|s| s.text()).collect()),
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -693,27 +714,26 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Alt Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord {
-                        root: ChordRoot::natural('E'),
-                        quality: ChordQuality::Minor7,
-                        bass: None,
-                        alternate: Some(Box::new(Chord {
-                            root: ChordRoot::natural('E'),
-                            quality: ChordQuality::Custom("7#9".into()),
-                            bass: None,
-                            alternate: None,
-                        })),
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    {
+                        let mut built =
+                            Chord::triad(ChordRoot::natural('E').unwrap(), ChordQuality::Minor7);
+                        built.alternate = Some(Box::new(Chord::triad(
+                            ChordRoot::natural('E').unwrap(),
+                            ChordQuality::Custom("7#9".into()),
+                        )));
+                        built
                     },
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                ..Bar::default()
-            }],
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let mut chord_reprs: Vec<String> = Vec::new();
@@ -722,10 +742,10 @@ mod tests {
             if let Line::Lyrics(lyrics) = line {
                 for seg in &lyrics.segments {
                     if let Some(c) = &seg.chord {
-                        chord_reprs.push(c.name.clone());
+                        chord_reprs.push(c.name().to_string());
                     }
-                    if !seg.text.is_empty() {
-                        text_segs.push(seg.text.clone());
+                    if !seg.text().is_empty() {
+                        text_segs.push(seg.text().to_string());
                     }
                 }
             }
@@ -748,23 +768,19 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Comment Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord {
-                        root: ChordRoot::natural('C'),
-                        quality: ChordQuality::Major,
-                        bass: None,
-                        alternate: None,
-                    },
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::plain("Vamp till cue")],
-                ..Bar::default()
-            }],
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::plain("Vamp till cue")];
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let text_concat: String = result
@@ -772,9 +788,7 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => {
-                    Some(lyrics.segments.iter().map(|s| s.text.as_str()).collect())
-                }
+                Line::Lyrics(lyrics) => Some(lyrics.segments.iter().map(|s| s.text()).collect()),
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -790,23 +804,19 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Repeat Count".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord {
-                        root: ChordRoot::natural('C'),
-                        quality: ChordQuality::Major,
-                        bass: None,
-                        alternate: None,
-                    },
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::repeat_count(8).expect("8 is non-zero")],
-                ..Bar::default()
-            }],
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::repeat_count(8).expect("8 is non-zero")];
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let text_concat: String = result
@@ -814,9 +824,7 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => {
-                    Some(lyrics.segments.iter().map(|s| s.text.as_str()).collect())
-                }
+                Line::Lyrics(lyrics) => Some(lyrics.segments.iter().map(|s| s.text()).collect()),
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -838,27 +846,23 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Order".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord {
-                        root: ChordRoot::natural('C'),
-                        quality: ChordQuality::Major,
-                        bass: None,
-                        alternate: None,
-                    },
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![
                     StaffText::plain("first"),
                     StaffText::repeat_count(8).expect("8 is non-zero"),
                     StaffText::plain("third"),
-                ],
-                ..Bar::default()
-            }],
+                ];
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let text_concat: String = result
@@ -866,9 +870,7 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => {
-                    Some(lyrics.segments.iter().map(|s| s.text.as_str()).collect())
-                }
+                Line::Lyrics(lyrics) => Some(lyrics.segments.iter().map(|s| s.text()).collect()),
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -893,23 +895,19 @@ mod tests {
         // this file).
         let mut s = IrealSong::new();
         s.title = "Raised".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord {
-                        root: ChordRoot::natural('C'),
-                        quality: ChordQuality::Major,
-                        bass: None,
-                        alternate: None,
-                    },
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::raised("Solo Section:", 36)],
-                ..Bar::default()
-            }],
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::raised("Solo Section:", 36)];
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         assert!(
@@ -979,18 +977,19 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Fermata Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                symbol: Some(MusicalSymbol::Fermata),
-                ..Bar::default()
-            }],
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.symbol = Some(MusicalSymbol::Fermata);
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let lyrics_text: String = result
@@ -998,13 +997,9 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => Some(
-                    lyrics
-                        .segments
-                        .iter()
-                        .map(|seg| seg.text.as_str())
-                        .collect(),
-                ),
+                Line::Lyrics(lyrics) => {
+                    Some(lyrics.segments.iter().map(|seg| seg.text()).collect())
+                }
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -1024,18 +1019,19 @@ mod tests {
         use chordsketch_chordpro::ast::Line;
         let mut s = IrealSong::new();
         s.title = "Break Test".into();
-        s.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                symbol: Some(MusicalSymbol::Break),
-                ..Bar::default()
-            }],
+        s.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![{
+                let mut built = Bar::default();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.symbol = Some(MusicalSymbol::Break);
+                built
+            }];
+            built
         });
         let result = convert(&s).unwrap();
         let lyrics_text: String = result
@@ -1043,13 +1039,9 @@ mod tests {
             .lines
             .iter()
             .filter_map(|l| match l {
-                Line::Lyrics(lyrics) => Some(
-                    lyrics
-                        .segments
-                        .iter()
-                        .map(|seg| seg.text.as_str())
-                        .collect(),
-                ),
+                Line::Lyrics(lyrics) => {
+                    Some(lyrics.segments.iter().map(|seg| seg.text()).collect())
+                }
                 _ => None,
             })
             .collect::<Vec<String>>()
@@ -1112,18 +1104,19 @@ mod tests {
         for (symbol, expected) in cases {
             let mut s = IrealSong::new();
             s.title = "JumpTarget Convert Test".into();
-            s.sections.push(Section {
-                label: SectionLabel::Letter('A'),
-                bars: vec![Bar {
-                    chords: vec![BarChord {
-                        chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
-                        position: BeatPosition::on_beat(1).unwrap(),
-                        size: ChordSize::Default,
-                        kind: BarChordKind::Played,
-                    }],
-                    symbol: Some(*symbol),
-                    ..Bar::default()
-                }],
+            s.sections.push({
+                let mut built = Section::new(SectionLabel::Letter('A'));
+                built.bars = vec![{
+                    let mut built = Bar::default();
+                    built.chords = vec![BarChord::played(
+                        Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+                        BeatPosition::on_beat(1).unwrap(),
+                        ChordSize::Default,
+                    )];
+                    built.symbol = Some(*symbol);
+                    built
+                }];
+                built
             });
             let result = convert(&s).unwrap();
             let lyrics_text: String = result
@@ -1131,13 +1124,9 @@ mod tests {
                 .lines
                 .iter()
                 .filter_map(|l| match l {
-                    Line::Lyrics(lyrics) => Some(
-                        lyrics
-                            .segments
-                            .iter()
-                            .map(|seg| seg.text.as_str())
-                            .collect(),
-                    ),
+                    Line::Lyrics(lyrics) => {
+                        Some(lyrics.segments.iter().map(|seg| seg.text()).collect())
+                    }
                     _ => None,
                 })
                 .collect::<Vec<String>>()

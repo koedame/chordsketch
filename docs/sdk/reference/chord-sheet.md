@@ -57,15 +57,16 @@ function useChordproAst(
 ): ChordproAstResult;
 ```
 
-Returns `{ ast, warnings, loading, error, transposedKey }`. The
+Returns `{ ast, warnings, loading, error }`. The
 hook lazy-loads `@chordsketch/wasm` on first call and re-parses on
 every source / option change. `ast` is the
-[`ChordproSong`](https://github.com/koedame/chordsketch/blob/main/packages/react/src/chordpro-ast.ts)
-JSON-shaped AST, already transposed. A `key` directive line carries
+[`ChordproDocument`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md#chordpro-document), one
+entry in `ast.songs` per `{new_song}` section, already transposed. A `key`
+directive line carries
 `soundingKey` when its key sounds different from what is written, and a
 `chorus` line carries `recall` when the replayed chorus differs from the
-definition. `transposedKey` is the song key as it sounds, or `null` when it is
-the written one.
+definition. Each song's `transposedKey` is its key as it sounds, or `null`
+when it is the written one.
 Each entry of `warnings` is a
 `ChordSketchWarning`: `{ kind, message, line?, column? }`.
 
@@ -97,7 +98,7 @@ same `(source, options)` arguments and produce the same output.
 
 The `html` output is the body of the song only, with no
 `<!DOCTYPE>`, `<html>` or `<style>`; take the matching stylesheet
-from `render_html_css()` in `@chordsketch/wasm`. Prefer
+from `renderHtmlCss()` in `@chordsketch/wasm`. Prefer
 `useChordproAst` + `renderChordproAst` to render inside React — the
 AST walker avoids serialising through a string round-trip. The hook
 does not handle PDF; use `usePdfExport` for that.

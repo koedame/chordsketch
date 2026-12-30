@@ -8,7 +8,7 @@
 // until `uniffi-bindgen generate` has been run.
 //
 // If your `./gradlew test` fails with `cannot load library 'chordsketch_ffi'`
-// or `class uniffi.chordsketch.Chordsketch not found`, the binding
+// or `class me.koeda.chordsketch.ChordsketchKt not found`, the binding
 // generation step did not run. See `.github/workflows/kotlin.yml` for
 // the canonical generate command, or run locally:
 //

@@ -6,9 +6,9 @@
   "eslint-disable:apps/desktop": 12,
   "eslint-disable:crates/napi": 1,
   "eslint-disable:packages/playground": 4,
-  "eslint-disable:packages/react": 25,
-  "eslint-disable:packages/svelte": 2,
-  "eslint-disable:packages/vue": 3,
+  "eslint-disable:packages/react": 22,
+  "eslint-disable:packages/svelte": 1,
+  "eslint-disable:packages/vue": 2,
   "ignore:crates/chordpro": 7,
   "ignore:crates/render-html": 2
 }

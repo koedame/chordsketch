@@ -92,9 +92,26 @@ BUNDLED = [
         "Noto Sans CJK JP (subset)",
         "https://github.com/notofonts/noto-cjk",
         "A subset of Noto Sans CJK JP is embedded in the PDF renderer and so "
-        "in every binary that links it. It is redistributed under the SIL "
-        "Open Font License 1.1.",
+        "in every binary that links it, directly or through the iReal chart "
+        "PNG and PDF export. It is redistributed under the SIL Open Font "
+        "License 1.1.",
         "crates/render-pdf/assets/OFL.txt",
+    ),
+    (
+        "Roboto (subset)",
+        "https://github.com/googlefonts/roboto-classic",
+        "Subsets of Roboto are embedded in the iReal chart PNG and PDF export "
+        "and so in every binary that links it. They are redistributed under "
+        "the SIL Open Font License 1.1.",
+        "crates/render-ireal/assets/OFL-Roboto.txt",
+    ),
+    (
+        "ChordSketch Chart Serif (modified from Source Serif 4)",
+        "https://github.com/adobe-fonts/source-serif",
+        "Renamed subsets of Source Serif 4 are embedded in the iReal chart PNG "
+        "and PDF export and so in every binary that links it. They are "
+        "redistributed under the SIL Open Font License 1.1.",
+        "crates/render-ireal/assets/OFL-SourceSerif4.txt",
     ),
     (
         "pianosnake/ireal-reader and ironss/accompaniser",

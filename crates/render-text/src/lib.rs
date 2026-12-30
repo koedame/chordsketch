@@ -4,6 +4,7 @@
 //! formatted plain text with chords aligned above their corresponding lyrics.
 
 use chordsketch_chordpro::ast::{CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Song};
+use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::chord_diagram::{
     default_diagrams_instrument, resolve_diagrams_instrument,
@@ -13,28 +14,49 @@ use chordsketch_chordpro::internal::grid::display_grid_row;
 use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
-    transpose_walk,
+    transpose_walk, unclosed_sections,
 };
-use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::internal::typography::{self, tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    RenderResult,
+    RenderError, RenderOptions, RenderResult,
     internal::render_result::{
-        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        push_warning, render_source, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
     },
 };
 use unicode_width::UnicodeWidthStr;
 
-/// Maximum number of warnings the renderer will accumulate for a single
-/// render pass. Re-exported from the canonical location in
-/// `chordsketch-chordpro::render_result` so existing downstream callers can
-/// keep importing `chordsketch_render_text::MAX_WARNINGS` unchanged
-/// (issue #1874).
-pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
+/// Render a ChordPro source to plain text.
+///
+/// Every song of the source (split at `{new_song}`) is rendered, as
+/// [`render_songs`] does. A line the parser cannot read is left out of the
+/// output, and the warnings start with one `parse-error` for each; see
+/// [`RenderResult::has_parse_errors`].
+///
+/// ```
+/// use chordsketch_chordpro::RenderOptions;
+///
+/// let result = chordsketch_render_text::render("[G]Hello", &RenderOptions::new())?;
+/// assert_eq!(result.output, "G\nHello\n");
+/// assert!(!result.has_parse_errors());
+/// # Ok::<(), chordsketch_chordpro::RenderError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+#[must_use = "callers must handle the input size error"]
+pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<String>, RenderError> {
+    render_source(input, |songs| render_songs(songs, options))
+}
 
-/// Render a [`Song`] AST to plain text.
+/// Render parsed songs to plain text, separated by a blank line.
+///
+/// The output ends with one newline. No songs give an empty string.
 ///
 /// The output format:
 /// - Title and subtitle are rendered as header lines.
@@ -55,41 +77,21 @@ pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 /// - `{tag}`, `{sorttitle}`, `{sortartist}` and custom metadata are not
 ///   printed.
 /// - Empty lines are preserved.
-#[must_use]
-pub fn render_song(song: &Song) -> String {
-    render_song_with_transpose(song, 0, &Config::defaults())
-}
-
-/// Render a [`Song`] AST to plain text with an additional CLI transposition offset.
-///
-/// The `cli_transpose` parameter is added to any in-file `{transpose}` directive
-/// values, allowing the CLI `--transpose` flag to combine with in-file directives.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_song_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_song_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> String {
-    let result = render_song_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render a [`Song`] AST to plain text, returning warnings programmatically.
-///
-/// This is the structured variant of [`render_song_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
+pub fn render_songs(songs: &[Song], options: &RenderOptions) -> RenderResult<String> {
     let mut warnings = Vec::new();
-    let output = render_song_impl(song, cli_transpose, config, &mut warnings);
-    RenderResult::with_warnings(output, warnings)
+    let mut parts: Vec<String> = songs
+        .iter()
+        .map(|song| {
+            render_song_impl(song, options.transpose, &options.config, &mut warnings)
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    // Ensure the final output ends with a newline.
+    if let Some(last) = parts.last_mut() {
+        last.push('\n');
+    }
+    RenderResult::with_warnings(parts.join("\n\n"), warnings)
 }
 
 /// Internal implementation that renders a song and collects warnings.
@@ -99,6 +101,7 @@ fn render_song_impl(
     config: &Config,
     warnings: &mut Vec<Warning>,
 ) -> String {
+    let song = &*apply_selectors(song, config);
     // Apply song-level config overrides ({+config.KEY: VALUE} directives).
     // The effective config is used for diagram instrument selection and
     // strict-mode validation (validate_strict_key), consistent with the
@@ -144,11 +147,13 @@ fn render_song_impl(
     validate_strict_key(&song.metadata, _config, warnings);
     render_metadata(&song.metadata, &mut output);
 
-    for line in &song.lines {
+    let ignored = unclosed_sections(song, warnings);
+
+    for (index, line) in song.lines.iter().enumerate() {
         // #1971: inside a notation block, discard every line until
         // the matching EndOf directive. Mirrors the PDF renderer's
         // skip-until-end window introduced in #1825/#1968.
-        if notation_skip.consume(line) {
+        if ignored.contains(&index) || notation_skip.consume(line) {
             continue;
         }
         match line {
@@ -279,27 +284,47 @@ fn render_song_impl(
                 chorus.record(line);
                 render_comment(*style, text, &mut output);
             }
+            Line::SourceComment(_) => {}
             Line::Empty => {
                 chorus.record(line);
                 output.push(String::new());
             }
+            _ => {}
         }
     }
 
     // Auto-inject ASCII diagram block when {diagrams} (or {diagrams: guitar/ukulele/charango/piano}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
+        let frets_shown = _config.get_path("diagrams.frets").as_f64().map_or(
+            chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
+            |n| (n as usize).max(1),
+        );
+        let fretted_defines = walked.song.fretted_defines();
+        let keyboard_defines = walked.song.keyboard_defines();
+        let diagrams_off = walked.song.diagrams_off();
+        let mut chord_names = walked.used_chord_names();
+        chord_names.retain(|name| !diagrams_off.contains(&canonical_chord_name(name)));
+        for name in &chord_names {
+            if let Some(warning) = chordsketch_chordpro::diagram_warning(
+                name,
+                &fretted_defines,
+                &keyboard_defines,
+                instrument,
+                frets_shown,
+            ) {
+                push_warning(warnings, warning);
+            }
+        }
         if instrument == "piano" {
             // Plain-text rendering of keyboard diagrams is not supported; emit a note
             // listing the chord names so the reader knows which chords are in use.
-            let kbd_defines = walked.song.keyboard_defines();
             let displays = walked.song.define_displays();
-            let voicings: Vec<_> = walked
-                .used_chord_names()
+            let voicings: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
-                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)?;
+                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &keyboard_defines)?;
                     if let Some(display) = displays.get(&name) {
                         voicing.display_name = Some(display.clone());
                     }
@@ -327,19 +352,13 @@ fn render_song_impl(
                 }
             }
         } else {
-            let frets_shown = _config.get_path("diagrams.frets").as_f64().map_or(
-                chordsketch_chordpro::internal::chord_diagram::DEFAULT_FRETS_SHOWN,
-                |n| (n as usize).max(1),
-            );
-            let defines = walked.song.fretted_defines();
             let displays = walked.song.define_displays();
-            let diagrams: Vec<_> = walked
-                .used_chord_names()
+            let diagrams: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
                         &name,
-                        &defines,
+                        &fretted_defines,
                         instrument,
                         frets_shown,
                     )?;
@@ -390,83 +409,6 @@ fn replace_terminal_control_chars(text: &str) -> String {
         .collect()
 }
 
-/// Render multiple [`Song`]s to plain text, separated by a blank line.
-#[must_use]
-pub fn render_songs(songs: &[Song]) -> String {
-    render_songs_with_transpose(songs, 0, &Config::defaults())
-}
-
-/// Render multiple [`Song`]s to plain text with transposition.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_songs_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_songs_with_transpose(songs: &[Song], cli_transpose: i8, config: &Config) -> String {
-    let result = render_songs_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render multiple [`Song`]s to plain text, returning warnings programmatically.
-///
-/// This is the structured variant of [`render_songs_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
-    let mut warnings = Vec::new();
-    let mut parts: Vec<String> = songs
-        .iter()
-        .map(|song| {
-            render_song_impl(song, cli_transpose, config, &mut warnings)
-                .trim_end()
-                .to_string()
-        })
-        .collect();
-    // Ensure the final output ends with a newline.
-    if let Some(last) = parts.last_mut() {
-        last.push('\n');
-    }
-    RenderResult::with_warnings(parts.join("\n\n"), warnings)
-}
-
-/// Parse a ChordPro source string and render it to plain text.
-///
-/// Returns `Ok(text)` on success, or the [`chordsketch_chordpro::ParseError`] if
-/// the input cannot be parsed.
-///
-/// For pre-parsed input, use [`render_song`] directly.
-#[must_use = "parse errors should be handled"]
-pub fn try_render(input: &str) -> Result<String, chordsketch_chordpro::ParseError> {
-    let song = chordsketch_chordpro::parse(input)?;
-    Ok(render_song(&song))
-}
-
-/// Parse a ChordPro source string and render it to plain text.
-///
-/// This is a convenience wrapper around [`try_render`] that converts parse
-/// errors into a human-readable error string. Because success and failure
-/// both return a `String`, callers **cannot** distinguish between them
-/// programmatically — use [`try_render`] if you need error handling.
-#[must_use]
-pub fn render(input: &str) -> String {
-    match try_render(input) {
-        Ok(text) => text,
-        Err(e) => format!(
-            "Parse error at line {} column {}: {}\n",
-            e.line(),
-            e.column(),
-            replace_terminal_control_chars(&e.message)
-        ),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Metadata header
 // ---------------------------------------------------------------------------
@@ -491,25 +433,11 @@ fn render_metadata(metadata: &chordsketch_chordpro::ast::Metadata, output: &mut 
 // Lyrics rendering (chord-over-lyrics alignment)
 // ---------------------------------------------------------------------------
 
-const TAB_STOP: usize = 8;
-
 fn expand_tabs(text: &str, start_col: usize) -> String {
-    if !text.contains('\t') {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + TAB_STOP);
-    let mut col = start_col;
-    for ch in text.chars() {
-        if ch == '\t' {
-            let next = (col / TAB_STOP + 1) * TAB_STOP;
-            out.extend(std::iter::repeat_n(' ', next - col));
-            col = next;
-        } else {
-            out.push(ch);
-            col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        }
-    }
-    out
+    typography::expand_tabs(text, start_col, |c| {
+        unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
+    })
+    .0
 }
 
 /// Render a lyrics line with chords aligned above the lyrics.
@@ -542,7 +470,7 @@ fn render_lyrics(lyrics_line: &LyricsLine, at: Transposition, output: &mut Vec<S
         };
         let chord_name = replace_terminal_control_chars(&chord_name);
         let chord_name = chord_name.as_str();
-        let text = expand_tabs(&replace_terminal_control_chars(&segment.text), lyric_width);
+        let text = expand_tabs(&replace_terminal_control_chars(segment.text()), lyric_width);
         let text = &text;
 
         let chord_len = UnicodeWidthStr::width(chord_name);
@@ -741,6 +669,7 @@ fn render_comment(style: CommentStyle, text: &str, output: &mut Vec<String>) {
         CommentStyle::Italic => output.push(format!("(*{text}*)")),
         CommentStyle::Boxed => output.push(format!("[{text}]")),
         CommentStyle::Highlight => output.push(format!("<<{text}>>")),
+        _ => output.push(format!("({text})")),
     }
 }
 
@@ -749,7 +678,13 @@ fn render_comment(style: CommentStyle, text: &str, output: &mut Vec<String>) {
 // ===========================================================================
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
 
     #[test]
@@ -1257,20 +1192,19 @@ mod tests {
     // --- Issue #67: try_render API ---
 
     #[test]
-    fn test_try_render_success() {
-        let result = try_render("{title: Test}\n[Am]Hello");
-        assert!(result.is_ok());
-        let text = result.unwrap();
+    fn test_render_success() {
+        let result = crate::render("{title: Test}\n[Am]Hello", &RenderOptions::new());
+        let text = result.expect("within the size limit").output;
         assert!(text.contains("Test"));
         assert!(text.contains("Am"));
     }
 
     #[test]
-    fn test_try_render_parse_error() {
-        let result = try_render("{title: unclosed");
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert_eq!(err.line(), 1);
+    fn test_render_parse_error() {
+        let result = crate::render("{title: unclosed", &RenderOptions::new())
+            .expect("within the size limit");
+        assert!(result.has_parse_errors());
+        assert_eq!(result.warnings[0].position.map(|p| p.line), Some(1));
     }
 
     #[test]
@@ -1329,6 +1263,7 @@ mod tests {
 
 #[cfg(test)]
 mod multi_song_tests {
+    use super::test_support::render_song;
     use super::*;
 
     #[test]
@@ -1337,7 +1272,7 @@ mod multi_song_tests {
             "{title: Song One}\n[Am]Hello\n{new_song}\n{title: Song Two}\n[G]World",
         )
         .unwrap();
-        let output = render_songs(&songs);
+        let output = render_songs(&songs, &RenderOptions::new()).output;
         assert!(output.contains("Song One"));
         assert!(output.contains("Am"));
         assert!(output.contains("Hello"));
@@ -1355,7 +1290,7 @@ mod multi_song_tests {
     #[test]
     fn test_render_songs_single_song() {
         let songs = chordsketch_chordpro::parse_multi("{title: Only One}\nLyrics").unwrap();
-        let output = render_songs(&songs);
+        let output = render_songs(&songs, &RenderOptions::new()).output;
         assert_eq!(output, render_song(&songs[0]));
     }
 
@@ -1364,7 +1299,7 @@ mod multi_song_tests {
         let songs =
             chordsketch_chordpro::parse_multi("{title: S1}\n[C]Do\n{new_song}\n{title: S2}\n[G]Re")
                 .unwrap();
-        let output = render_songs_with_transpose(&songs, 2, &Config::defaults());
+        let output = render_songs(&songs, &RenderOptions::new().with_transpose(2)).output;
         // C+2=D, G+2=A
         assert!(output.contains("D\nDo"));
         assert!(output.contains("A\nRe"));
@@ -1373,6 +1308,9 @@ mod multi_song_tests {
 
 #[cfg(test)]
 mod transpose_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
 
     #[test]
@@ -1768,12 +1706,12 @@ Second chorus
 
 #[cfg(test)]
 mod define_display_tests {
-    use super::*;
+    use super::test_support::render_song;
 
     #[test]
     fn test_auto_diagram_title_uses_define_display_name() {
         let song = chordsketch_chordpro::parse(
-            "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
+            "{define: Am base-fret 1 frets x 0 2 2 1 0 display \"Aminor\"}\n\
              {diagrams: guitar}\n[Am]Hi",
         )
         .unwrap();
@@ -1791,7 +1729,7 @@ mod define_display_tests {
     #[test]
     fn test_auto_keyboard_diagram_title_uses_define_display_name() {
         let song = chordsketch_chordpro::parse(
-            "{define: Am keys 57 60 64 display=\"Aminor\"}\n{diagrams: piano}\n[Am]Hi",
+            "{define: Am keys 0 3 7 display \"Aminor\"}\n{diagrams: piano}\n[Am]Hi",
         )
         .unwrap();
         let output = render_song(&song);
@@ -1808,7 +1746,11 @@ mod define_display_tests {
 
 #[cfg(test)]
 mod delegate_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
+    use chordsketch_chordpro::warning::MAX_WARNINGS;
 
     // -- Notation blocks (#1971): body is skipped, warning is captured,
     //    placeholder line renders. Parity with the PDF renderer's
@@ -1937,20 +1879,24 @@ mod delegate_tests {
     }
 
     #[test]
-    fn test_text_unterminated_notation_block_renders_without_panic() {
-        let input = "[C]Before\n{start_of_abc}\nX:1\nK:C\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result.warnings.iter().any(|w| w.message.contains("ABC")),
-            "unterminated ABC block should still emit the warning; got {:?}",
-            result.warnings,
-        );
-        assert!(result.output.contains("Before"));
-        assert!(result.output.contains("[ABC block omitted"));
-        // Body must not leak even though no EndOf was seen.
-        assert!(!result.output.contains("X:1"));
-        assert!(!result.output.contains("K:C"));
+    fn test_text_unterminated_block_keeps_the_rest_of_the_song_and_is_reported() {
+        for name in ["abc", "ly", "svg", "musicxml", "textblock", "tab", "grid"] {
+            let input = format!("[C]Before\n{{start_of_{name}}}\nX:1\n[D]after");
+            let song = chordsketch_chordpro::parse(&input).unwrap();
+            let result = render_song_with_warnings(&song, 0, &Config::defaults());
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|w| w.kind.as_str() == "unclosed-section"
+                        && w.position.map(|p| p.line) == Some(2)),
+                "{name}: {:?}",
+                result.warnings,
+            );
+            for kept in ["Before", "X:1", "after"] {
+                assert!(result.output.contains(kept), "{name}: {}", result.output);
+            }
+        }
     }
 
     #[test]
@@ -2054,7 +2000,7 @@ mod delegate_tests {
     fn test_render_with_warnings_unicode_accidental_chords_render_with_symbols() {
         let songs =
             vec![chordsketch_chordpro::parse("[B\u{266D}]a [C\u{266F}m]b [E\u{266D}13]c").unwrap()];
-        let result = render_songs_with_warnings(&songs, 0, &Config::defaults());
+        let result = render_songs(&songs, &RenderOptions::new());
         assert!(
             result
                 .output
@@ -2476,7 +2422,7 @@ mod delegate_tests {
             chordsketch_chordpro::parse("{title: A\u{7}}").unwrap(),
             chordsketch_chordpro::parse("{title: B\u{9b}}").unwrap(),
         ];
-        let output = render_songs(&songs);
+        let output = render_songs(&songs, &RenderOptions::new()).output;
         assert_no_terminal_controls(&output);
         assert_eq!(output, "A\u{FFFD}\n\nB\u{FFFD}\n");
     }
@@ -2498,6 +2444,7 @@ mod delegate_tests {
 
 #[cfg(test)]
 mod configured_transpose_tests {
+    use super::test_support::render_song_with_transpose;
     use super::*;
 
     #[test]

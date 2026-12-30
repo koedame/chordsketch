@@ -15,52 +15,45 @@
 //! the env var from the commit — it is read only at test time.
 
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
+    IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel, TimeSignature,
 };
 use chordsketch_render_ireal::{RenderOptions, render_svg, version};
 
 const EXPECTED: &str = include_str!("fixtures/basic/expected.svg");
 
 fn build_basic_song() -> IrealSong {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
-    let bar_chord = BarChord {
-        chord,
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
+    let bar_chord = BarChord::played(chord, BeatPosition::on_beat(1).unwrap(), ChordSize::Default);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::OpenRepeat;
+        built.end = BarLine::CloseRepeat;
+        built.chords = vec![bar_chord];
+        built.symbol = Some(MusicalSymbol::Segno);
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
-    let bar = Bar {
-        start: BarLine::OpenRepeat,
-        end: BarLine::CloseRepeat,
-        chords: vec![bar_chord],
-        ending: None,
-        symbol: Some(MusicalSymbol::Segno),
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
-    };
-    IrealSong {
-        title: "Sample Chart".into(),
-        composer: Some("Sample Composer".into()),
-        style: Some("Medium Swing".into()),
-        key_signature: KeySignature {
-            root: ChordRoot {
-                note: 'E',
-                accidental: Accidental::Natural,
-            },
+    {
+        let mut built = IrealSong::new();
+        built.title = "Sample Chart".into();
+        built.composer = Some("Sample Composer".into());
+        built.style = Some("Medium Swing".into());
+        built.key_signature = KeySignature {
+            root: ChordRoot::new('E', Accidental::Natural).unwrap(),
             mode: KeyMode::Minor,
-        },
-        time_signature: TimeSignature::default(),
-        tempo: Some(120),
-        transpose: 0,
-        sections: vec![Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar],
-        }],
+        };
+        built.time_signature = TimeSignature::default();
+        built.tempo = Some(120);
+        built.transpose = 0;
+        built.sections = vec![{
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar];
+            built
+        }];
+        built
     }
 }
 
@@ -146,23 +139,21 @@ fn flat_key_emits_unicode_flat_glyph() {
     // glyph reaches the SVG unescaped.
     let mut song = IrealSong::new();
     let chord = Chord::triad(
-        ChordRoot {
-            note: 'B',
-            accidental: Accidental::Flat,
-        },
+        ChordRoot::new('B', Accidental::Flat).unwrap(),
         ChordQuality::Major,
     );
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            chords: vec![BarChord {
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![{
+            let mut built = Bar::new();
+            built.chords = vec![BarChord::played(
                 chord,
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            }],
-            ..Bar::new()
-        }],
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            )];
+            built
+        }];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     // Engraved-chart layout splits root + accidental: "B" lives
@@ -190,9 +181,10 @@ fn multi_row_bar_grid_emits_one_barline_per_bar() {
     for _ in 0..9 {
         bars.push(Bar::new());
     }
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     let single_barline_count = svg.matches("class=\"barline-single\"").count();
@@ -212,9 +204,10 @@ fn grid_aligns_to_right_margin() {
     use chordsketch_render_ireal::internal::{BARS_PER_ROW, MARGIN_X, PAGE_WIDTH};
     let mut song = IrealSong::new();
     let bars = (0..BARS_PER_ROW).map(|_| Bar::new()).collect();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     // Every barline appears as `<line x1="X" y1="..." x2="X" ...
@@ -269,9 +262,10 @@ fn render_clamps_bar_count_to_max_bars() {
     for _ in 0..bar_count {
         bars.push(Bar::new());
     }
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     // Expected: MAX_BARS left barlines + (MAX_BARS / BARS_PER_ROW)
@@ -282,44 +276,6 @@ fn render_clamps_bar_count_to_max_bars() {
     assert_eq!(
         actual, expected_lines,
         "expected {expected_lines} barlines (MAX_BARS + row-ends), got {actual}"
-    );
-}
-
-#[test]
-fn out_of_range_chord_root_falls_back_to_question_mark() {
-    // Direct field assignment on `pub` AST fields can produce an
-    // out-of-range note letter; the renderer falls back to `?` so
-    // a corrupted root produces a deterministic, visually distinct
-    // output rather than nonsense.
-    use chordsketch_ireal::{Accidental, ChordRoot, ChordSize};
-    let mut song = IrealSong::new();
-    let chord = Chord::triad(
-        ChordRoot {
-            note: 'X',
-            accidental: Accidental::Natural,
-        },
-        ChordQuality::Major,
-    );
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            chords: vec![BarChord {
-                chord,
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            }],
-            ..Bar::new()
-        }],
-    });
-    let svg = render_svg(&song, &RenderOptions::default());
-    assert!(
-        svg.contains("class=\"chord-root\">?</tspan>"),
-        "expected `?` fallback for out-of-range note: {svg}"
-    );
-    assert!(
-        !svg.contains("class=\"chord-root\">X</tspan>"),
-        "out-of-range note must not flow into the SVG: {svg}"
     );
 }
 
@@ -349,23 +305,21 @@ fn sharp_key_emits_unicode_sharp_glyph() {
     // `escape_xml` unchanged.
     let mut song = IrealSong::new();
     let chord = Chord::triad(
-        ChordRoot {
-            note: 'F',
-            accidental: Accidental::Sharp,
-        },
+        ChordRoot::new('F', Accidental::Sharp).unwrap(),
         ChordQuality::Major,
     );
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            chords: vec![BarChord {
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![{
+            let mut built = Bar::new();
+            built.chords = vec![BarChord::played(
                 chord,
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            }],
-            ..Bar::new()
-        }],
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            )];
+            built
+        }];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     assert!(
@@ -385,24 +339,25 @@ fn slash_chord_renders_with_chord_slash_and_chord_bass_classes() {
     // path. Without a slash chord in any progression fixture, the
     // `chord-slash` / `chord-bass` `<tspan>` branches were
     // unexercised for coverage purposes.
-    let bar = Bar {
-        chords: vec![BarChord {
-            chord: Chord {
-                root: ChordRoot::natural('C'),
-                quality: ChordQuality::Major7,
-                bass: Some(ChordRoot::natural('G')),
-                alternate: None,
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![BarChord::played(
+            {
+                let mut built =
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7);
+                built.bass = Some(ChordRoot::natural('G').unwrap());
+                built
             },
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     };
     let mut song = IrealSong::new();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     assert!(
@@ -436,24 +391,24 @@ fn slash_chord_without_quality_uses_unshifted_slash_span() {
     // When the chord has no quality (Major triad), the slash and
     // bass run on the original baseline directly — no `dy`
     // restore is needed because no extension preceded them.
-    let bar = Bar {
-        chords: vec![BarChord {
-            chord: Chord {
-                root: ChordRoot::natural('C'),
-                quality: ChordQuality::Major,
-                bass: Some(ChordRoot::natural('E')),
-                alternate: None,
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![BarChord::played(
+            {
+                let mut built = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major);
+                built.bass = Some(ChordRoot::natural('E').unwrap());
+                built
             },
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     };
     let mut song = IrealSong::new();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     assert!(svg.contains("<tspan class=\"chord-slash\">/</tspan>"));
@@ -473,27 +428,27 @@ fn multi_chord_bar_emits_one_text_per_chord() {
     // line. Verify both chords appear with their own root spans
     // (the engraved layout does not need an inter-chord baseline-
     // restore separator).
-    let bar = Bar {
-        chords: vec![
-            BarChord {
-                chord: Chord::triad(ChordRoot::natural('A'), ChordQuality::Minor7),
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            },
-            BarChord {
-                chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Minor7),
-                position: BeatPosition::on_beat(3).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            },
-        ],
-        ..Bar::new()
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![
+            BarChord::played(
+                Chord::triad(ChordRoot::natural('A').unwrap(), ChordQuality::Minor7),
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            ),
+            BarChord::played(
+                Chord::triad(ChordRoot::natural('D').unwrap(), ChordQuality::Minor7),
+                BeatPosition::on_beat(3).unwrap(),
+                ChordSize::Default,
+            ),
+        ];
+        built
     };
     let mut song = IrealSong::new();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     assert!(
@@ -517,21 +472,22 @@ fn excess_chords_per_bar_render_at_most_max_chords_per_bar_root_spans() {
     use chordsketch_render_ireal::internal::MAX_CHORDS_PER_BAR;
     let mut chords = Vec::with_capacity(MAX_CHORDS_PER_BAR + 100);
     for _ in 0..(MAX_CHORDS_PER_BAR + 100) {
-        chords.push(BarChord {
-            chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major),
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        });
+        chords.push(BarChord::played(
+            Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major),
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        ));
     }
-    let bar = Bar {
-        chords,
-        ..Bar::new()
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = chords;
+        built
     };
     let mut song = IrealSong::new();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     let root_spans = svg.matches("class=\"chord-root\"").count();
@@ -549,22 +505,23 @@ fn custom_quality_xml_reserved_chars_are_escaped_at_emit_boundary() {
     // asserts the contract end-to-end so a refactor that
     // bypasses `escape_xml` at the embedding boundary cannot
     // smuggle markup through.
-    let bar = Bar {
-        chords: vec![BarChord {
-            chord: Chord::triad(
-                ChordRoot::natural('C'),
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![BarChord::played(
+            Chord::triad(
+                ChordRoot::natural('C').unwrap(),
                 ChordQuality::Custom("<x>&\"'".into()),
             ),
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     };
     let mut song = IrealSong::new();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     assert!(

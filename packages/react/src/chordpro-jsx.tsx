@@ -77,10 +77,12 @@ import type {
   ChordproLyricsLine,
   ChordproLyricsSegment,
   ChordproMetadata,
+  ChordproDocument,
   ChordproSong,
   ChordproTextSpan,
 } from './chordpro-ast';
 import type {
+  ChordDefine,
   ChordDiagramInstrument,
   ChordDiagramOrientation,
 } from './use-chord-diagram';
@@ -1771,7 +1773,8 @@ interface LyricsDiagramConfig {
   mode: DiagramsMode;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
+  off: ReadonlySet<string>;
 }
 
 /**
@@ -1800,7 +1803,7 @@ function ChordCell(props: {
   dragProps: Record<string, unknown> | undefined;
   instrument: ChordDiagramInstrument;
   orientation: ChordDiagramOrientation | undefined;
-  defines: ReadonlyArray<readonly [string, string]> | undefined;
+  defines: ReadonlyArray<ChordDefine> | undefined;
   /** Chord-audio config (#2686). `null` keeps the diagram cell inert. */
   chordAudio: ChordAudioConfig | null;
 }): JSX.Element {
@@ -1815,11 +1818,7 @@ function ChordCell(props: {
     defines,
     chordAudio,
   } = props;
-  // The wasm voicing lookup keys on the {define} display override when
-  // present, falling back to the raw chord name — the same expression
-  // collectChordNames uses for the end-of-song grid. The
-  // unicodeAccidentals() / renderChord formatting is NOT applied here.
-  const chordName = chord.display ?? chord.name;
+  const chordName = chord.name;
   const nameNode = (
     <>
       {marker}
@@ -1827,22 +1826,14 @@ function ChordCell(props: {
     </>
   );
 
-  // Chord-audio (#2686). Play the RAW chord name — `chordName` above may
-  // be a `display` spelling override (e.g. `"A−"`) that the audio pitch
-  // lookup cannot parse, so the diagram is looked up by `chordName` but
-  // auditioned by `chord.name` (the same raw name the chord-name path
-  // plays). `null` when audio is off / the chord has no name.
-  const audioName = chord.name ?? '';
-  const audioOn = Boolean(chordAudio?.enabled) && audioName.length > 0;
+  const audioOn = Boolean(chordAudio?.enabled) && chordName.length > 0;
 
   // Diagram-voicing audio (#2736). In HOVER mode the chord NAME span owns the
   // click (the diagram is a non-interactive popover), so resolve the diagram's
   // voicing here to sound the drawn shape. In INLINE mode the compact diagram
   // IS the play target, so `<ChordDiagram>` resolves and plays its own pitches
   // — we only forward a `playPitches` channel to it below, and skip the lookup
-  // here. Looked up by `chordName` (the rendered/`display` spelling) to match
-  // the diagram drawn; falls back to the raw-name block voicing when the
-  // diagram has no pitches (unparseable display, stale bundle).
+  // here. Falls back to the block voicing when the diagram has no pitches.
   const hoverDiagramPitches = useChordDiagramPitches(chordName, {
     instrument,
     defines,
@@ -1852,7 +1843,7 @@ function ChordCell(props: {
     if (chordAudio?.playPitches && hoverDiagramPitches && hoverDiagramPitches.length > 0) {
       chordAudio.playPitches(hoverDiagramPitches);
     } else {
-      chordAudio?.play(audioName);
+      chordAudio?.play(chordName);
     }
   };
 
@@ -1869,8 +1860,8 @@ function ChordCell(props: {
     const hoverAudioProps = audioOn
       ? {
           role: 'button' as const,
-          'aria-label': `Play chord ${audioName}`,
-          'data-chord': audioName,
+          'aria-label': `Play chord ${chordName}`,
+          'data-chord': chordName,
           onClick: (e: ReactMouseEvent<HTMLSpanElement>) => {
             playHoverChord();
             pulseElement(e.currentTarget, 'chord--ringing');
@@ -1916,18 +1907,15 @@ function ChordCell(props: {
   }
 
   // inline: the compact diagram stands in for the chord name, so the
-  // diagram itself is the play button. Hand `<ChordDiagram>` a config that
-  // auditions the RAW name (see `audioName` above) regardless of the
-  // `display`-spelled `chordName` it renders. `playPitches` is forwarded to
-  // the parent so the diagram sounds its own concrete voicing (#2736): the
-  // child `<ChordDiagram>` resolves the drawn diagram's pitches and hands them
-  // here. The `play` fallback still uses the raw chord name for older bundles
-  // / unparseable displays where no diagram pitches resolve.
+  // diagram itself is the play button. Hand `<ChordDiagram>` a config whose
+  // `playPitches` is forwarded to the parent so the diagram sounds its own
+  // concrete voicing (#2736); `play` covers older bundles where no diagram
+  // pitches resolve.
   const parentPlayPitches = chordAudio?.playPitches;
   const inlineAudio: ChordAudioConfig | null = audioOn
     ? {
         enabled: true,
-        play: () => chordAudio?.play(audioName),
+        play: () => chordAudio?.play(chordName),
         playPitches: parentPlayPitches ? (p: number[]) => parentPlayPitches(p) : undefined,
       }
     : null;
@@ -2483,6 +2471,7 @@ function LyricsLine({
             {segment.chord ? (
               diagrams &&
               !isAnnotation &&
+              !diagrams.off.has(segment.chord.name) &&
               (diagrams.mode === 'inline' || diagrams.mode === 'hover') ? (
                 // chordsketch inline / hover diagram above the lyric.
                 // `<ChordCell>` is a component so its
@@ -3188,28 +3177,14 @@ interface DiagramsState {
 // `chordsketch-render-html`'s `chord_names` accumulator —
 // preserving order of first appearance so the diagram grid
 // reads top-to-bottom in source order.
-/**
- * A chord listed in the end-of-song grid. `name` is the diagram-lookup
- * key (the `{define} display=` override when present, else the raw chord
- * name) — what the grid shows and looks the voicing up by. `rawName` is
- * the underlying parseable chord name used for AUDIO: a `display=`
- * override can be an arbitrary label (e.g. `"C⁹"`) the pitch lookup
- * cannot parse, so the two are kept distinct exactly as the inline/hover
- * `<ChordCell>` keeps them distinct.
- */
-interface GridChord {
-  name: string;
-  rawName: string;
-}
-
-function collectChordNames(song: ChordproSong): GridChord[] {
+function collectChordNames(song: ChordproSong): string[] {
+  const off = new Set(song.diagramsOff);
   const seen = new Set<string>();
-  const out: GridChord[] = [];
-  const add = (name: string | undefined, rawName: string | undefined): void => {
-    if (!name) return;
-    if (seen.has(name)) return;
+  const out: string[] = [];
+  const add = (name: string | undefined): void => {
+    if (!name || seen.has(name) || off.has(name)) return;
     seen.add(name);
-    out.push({ name, rawName: rawName ?? name });
+    out.push(name);
   };
   const lines = song.lines.flatMap((line) =>
     line.kind === 'directive' && line.value.recall ? line.value.recall.lines : [line],
@@ -3218,16 +3193,14 @@ function collectChordNames(song: ChordproSong): GridChord[] {
     if (line.kind === 'lyrics') {
       for (const seg of line.value.segments) {
         if (seg.chord && !isAnnotationName(seg.chord.name)) {
-          add(seg.chord.display ?? seg.chord.name, seg.chord.name);
+          add(seg.chord.name);
         }
       }
     } else if (line.kind === 'directive') {
       const kind = line.value.kind;
       // `{define}` / `{chord}` values lead with the chord name —
       // pluck it so the grid lists explicitly-defined chords
-      // even when they don't appear in the lyrics. The first word IS
-      // the raw chord name (the `display=` override is a later token),
-      // so it doubles as the audio name.
+      // even when they don't appear in the lyrics.
       if ((kind.tag === 'define' || kind.tag === 'chordDirective') && line.value.value) {
         const firstWord = line.value.value.trim().split(/\s+/)[0];
         if (firstWord) {
@@ -3235,7 +3208,7 @@ function collectChordNames(song: ChordproSong): GridChord[] {
           const unwrapped = firstWord.startsWith('[') && firstWord.endsWith(']')
             ? firstWord.slice(1, -1)
             : firstWord;
-          add(unwrapped, unwrapped);
+          add(unwrapped);
         }
       }
     }
@@ -3245,7 +3218,7 @@ function collectChordNames(song: ChordproSong): GridChord[] {
 
 /**
  * Pull every `{define: <name> <raw>}` directive into a list of
- * `[name, raw]` tuples the wasm `chordDiagramSvgWithDefines`
+ * `{ name, raw }` voicings the wasm `chordDiagramSvg`
  * boundary can consume. Mirrors the Rust-side
  * `Song::fretted_defines()` accessor — the rest of the value
  * (`base-fret 1 frets …`) is the diagram spec, the first word
@@ -3259,15 +3232,16 @@ function collectChordNames(song: ChordproSong): GridChord[] {
  * to the inline `<ChordDiagram>` to maintain orientation parity with
  * the end-of-song grid (and with the Rust HTML output).
  */
-function collectDefines(song: ChordproSong): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
+function collectDefines(song: ChordproSong): ChordDefine[] {
+  const out: ChordDefine[] = [];
   for (const line of song.lines) {
     if (line.kind !== 'directive') continue;
-    if (line.value.kind.tag !== 'define') continue;
+    const { tag } = line.value.kind;
+    if (tag !== 'define' && tag !== 'chordDirective') continue;
     const value = line.value.value;
     if (!value) continue;
     const trimmed = value.trim();
-    const spaceIdx = trimmed.indexOf(' ');
+    const spaceIdx = trimmed.search(/\s/);
     if (spaceIdx === -1) continue; // no body → cannot render a diagram
     const rawName = trimmed.substring(0, spaceIdx);
     const raw = trimmed.substring(spaceIdx + 1).trim();
@@ -3278,7 +3252,7 @@ function collectDefines(song: ChordproSong): Array<[string, string]> {
       rawName.startsWith('[') && rawName.endsWith(']')
         ? rawName.slice(1, -1)
         : rawName;
-    out.push([name, raw]);
+    out.push({ name, raw });
   }
   return out;
 }
@@ -3625,7 +3599,7 @@ function collectMetadataLines(song: ChordproSong): MetadataLines {
   };
   song.lines.forEach((line, i) => {
     if (line.kind !== 'directive') return;
-    const sourceLine = i + 1;
+    const sourceLine = song.firstLine + i;
     const kind = line.value.kind;
     switch (kind.tag) {
       case 'title':
@@ -4084,7 +4058,8 @@ interface WalkContext {
    * Per-`{define}` chord voicings collected once so inline / hover
    * diagrams honour user-defined shapes (mirrors the end-of-song grid).
    */
-  diagramDefines?: ReadonlyArray<readonly [string, string]>;
+  diagramDefines?: ReadonlyArray<ChordDefine>;
+  diagramsOff: ReadonlySet<string>;
   /**
    * Consumer-supplied default instrument / orientation for diagrams,
    * copied from `options.chordDiagrams` so the per-line chord-block
@@ -4659,6 +4634,7 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
                   'guitar',
                 orientation: ctx.chordDiagramsOrientation,
                 defines: ctx.diagramDefines,
+                off: ctx.diagramsOff,
               }
             : null,
           ctx.chordAudio,
@@ -4668,6 +4644,8 @@ function renderLine(ctx: WalkContext, line: ChordproLine, key: number): void {
       );
       return;
     }
+    case 'sourceComment':
+      return;
     case 'comment':
       pushElement(ctx, renderComment(
         line.style,
@@ -4709,19 +4687,37 @@ function renderRecalledChorus(ctx: WalkContext, recall: ChordproChorusRecall): J
 }
 
 /**
- * Top-level renderer: AST → React tree. The output is wrapped in
- * `<div class="song">` to match `chordsketch-render-html`'s
- * top-level container so existing CSS (and any consumer
+ * Top-level renderer: AST → React tree. Each song is rendered in
+ * order in its own `<article class="song">`, with
+ * `<hr class="song-separator">` between songs, to match
+ * `chordsketch-render-html` so existing CSS (and any consumer
  * stylesheet keyed on `.song`) lights up unchanged.
  *
- * @param song    Parsed AST returned by
+ * @param document Parsed document returned by
  *                `@chordsketch/wasm::parseChordpro*`.
  * @param options Optional render hints (caret marker, chord selection
  *                and editing). Pass `{}` or omit for a static sheet.
  */
 export function renderChordproAst(
-  song: ChordproSong,
+  document: ChordproDocument,
   options: RenderChordproAstOptions = {},
+): JSX.Element {
+  return (
+    <>
+      {document.songs.map((song, index) => (
+        <Fragment key={index}>
+          {index > 0 ? <hr className="song-separator" /> : null}
+          {renderSong(song, index, options)}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function renderSong(
+  song: ChordproSong,
+  songIndex: number,
+  options: RenderChordproAstOptions,
 ): JSX.Element {
   // While a chord is selected, suppress the preview caret-marker: the
   // selected-chord badge already marks the position, and the marker's
@@ -4761,6 +4757,7 @@ export function renderChordproAst(
     chordAudio: options.chordAudio ?? null,
     diagramsState: options.chordDiagrams ? resolveDiagramsState(song) : null,
     diagramDefines: options.chordDiagrams ? collectDefines(song) : undefined,
+    diagramsOff: new Set(song.diagramsOff),
     chordDiagramsInstrument: options.chordDiagrams?.instrument,
     chordDiagramsOrientation: options.chordDiagrams?.orientation,
   };
@@ -4796,15 +4793,15 @@ export function renderChordproAst(
   // the count of header wrappers (0 or 1) when the body walk
   // begins.
   const headEnd = ctx.out.length;
-  song.lines.forEach((line, i) => renderLine(ctx, line, i + 1));
+  song.lines.forEach((line, i) => renderLine(ctx, line, song.firstLine + i));
   // Final close: if the song ends inside an open section, flush
   // it so the user sees their lines instead of dropping them.
-  flushSection(ctx, song.lines.length + 1);
+  flushSection(ctx, song.firstLine + song.lines.length);
 
   // Chord-diagrams section. Mirrors
   // `chordsketch-render-html`'s `<section class="chord-diagrams">`
   // emit, but each diagram is a `<ChordDiagram>` component
-  // (which calls `chord_diagram_svg` from `@chordsketch/wasm`
+  // (which calls `chordDiagramSvg` from `@chordsketch/wasm`
   // internally) so the React surface gets per-cell loading /
   // error / not-found states for free.
   //
@@ -4848,7 +4845,8 @@ export function renderChordproAst(
       // voicings reach the wasm `lookup_diagram` call. Mirrors
       // the Rust HTML renderer's `song.fretted_defines()` path.
       const defines = collectDefines(song);
-      const diagramsLabelId = 'cs-chord-diagrams-label';
+      const diagramsLabelId =
+        songIndex === 0 ? 'cs-chord-diagrams-label' : `cs-chord-diagrams-label-${songIndex + 1}`;
       const section = (
         <section
           key="chord-diagrams"
@@ -4860,7 +4858,7 @@ export function renderChordproAst(
             Chord Diagrams
           </h3>
           <div className="chord-diagrams-grid">
-            {names.map(({ name, rawName }) => (
+            {names.map((name) => (
               // Each diagram is a self-contained figure — the
               // rendered SVG includes the chord name as a label
               // glyph so a separate `<figcaption>` would visually
@@ -4876,21 +4874,15 @@ export function renderChordproAst(
                   orientation={chordDiagramsOpts.orientation}
                   // When chord-audio is on, each grid diagram is a play
                   // button (#2686, #2736) sounding the chord it depicts.
-                  // The diagram is looked up by `name` (the display
-                  // override) but auditioned by `rawName` — a `display=`
-                  // label may not be a parseable chord — so the `play`
-                  // closure always uses `rawName` regardless of the
-                  // `chord` prop `<ChordDiagram>` passes. `playPitches`
-                  // is forwarded directly: when the diagram voicing
-                  // resolves (#2736), `<ChordDiagram>` calls it with the
-                  // diagram's own pitches; when it doesn't (stale bundle /
-                  // unparseable display label), the fallback `play`
-                  // closure still sounds `rawName`.
+                  // `playPitches` is forwarded directly: when the diagram
+                  // voicing resolves, `<ChordDiagram>` calls it with the
+                  // diagram's own pitches; when it doesn't (stale bundle),
+                  // the fallback `play` sounds the chord name.
                   chordAudio={
                     ctx.chordAudio?.enabled
                       ? {
                           enabled: true,
-                          play: () => ctx.chordAudio?.play(rawName),
+                          play: () => ctx.chordAudio?.play(name),
                           playPitches: ctx.chordAudio?.playPitches,
                         }
                       : null

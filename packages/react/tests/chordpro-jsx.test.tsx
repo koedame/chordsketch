@@ -3,11 +3,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 
 import { renderChordproAst } from '../src/chordpro-jsx';
-import type { ChordSelection } from '../src/chordpro-jsx';
+import type { ChordSelection, RenderChordproAstOptions } from '../src/chordpro-jsx';
 import type { ChordproSong } from '../src/chordpro-ast';
 import { repositionedChordOrdinal } from '../src/chord-source-edit';
 import type { ChordRepositionEvent } from '../src/chord-source-edit';
@@ -39,9 +39,19 @@ const EMPTY_META: ChordproSong['metadata'] = {
   custom: [],
 };
 
+type SongBody = Pick<ChordproSong, 'metadata' | 'lines' | 'diagramsOff'>;
+
+/** Render a document holding one song that starts on the first source line. */
+function renderOneSong(song: SongBody, options?: RenderChordproAstOptions): JSX.Element {
+  return renderChordproAst(
+    { formatVersion: 1, songs: [{ firstLine: 1, transposedKey: null, ...song }] },
+    options,
+  );
+}
+
 describe('renderChordproAst', () => {
   test('emits an empty `<div class="song">` for an empty AST', () => {
-    const { container } = render(renderChordproAst({ metadata: EMPTY_META, lines: [] }));
+    const { container } = render(renderOneSong({ metadata: EMPTY_META, lines: [] }));
     const song = container.querySelector('.song');
     expect(song).not.toBeNull();
     expect(song?.children.length).toBe(0);
@@ -58,7 +68,7 @@ describe('renderChordproAst', () => {
     // Sister-site to `chordsketch-render-html`'s `render_lyrics_line`
     // (#2142).
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -98,7 +108,7 @@ describe('renderChordproAst', () => {
     // protect) and the chord row should disappear entirely so
     // lyric-only lines render flush.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -119,7 +129,7 @@ describe('renderChordproAst', () => {
   test('emits a chord-diagrams grid when the option is set, suppressing on {no_diagrams}', () => {
     // Diagrams visible by default
     const visible = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -154,7 +164,7 @@ describe('renderChordproAst', () => {
 
     // {no_diagrams} suppresses the grid even when the option is set
     const suppressed = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -194,7 +204,7 @@ describe('renderChordproAst', () => {
   // and not exercised here — these tests only enforce the
   // walker's AST → DOM contract.
 
-  function songWithDiagramsValue(value: string | null): ChordproSong {
+  function songWithDiagramsValue(value: string | null): SongBody {
     return {
       metadata: EMPTY_META,
       lines: [
@@ -225,7 +235,7 @@ describe('renderChordproAst', () => {
 
   test('defaults `{diagrams}` without value to position=bottom', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue(null), {
+      renderOneSong(songWithDiagramsValue(null), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -244,7 +254,7 @@ describe('renderChordproAst', () => {
     // first body element (`.line`) but AFTER the title node.
     ast.metadata = { ...EMPTY_META, title: 'Demo' };
     const { container } = render(
-      renderChordproAst(ast, { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(ast, { chordDiagrams: { instrument: 'guitar' } }),
     );
     const section = container.querySelector('.chord-diagrams');
     expect(section?.getAttribute('data-position')).toBe('top');
@@ -266,7 +276,7 @@ describe('renderChordproAst', () => {
 
   test('{diagrams: right} flags the wrapper for the side-column layout', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('right'), {
+      renderOneSong(songWithDiagramsValue('right'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -282,7 +292,7 @@ describe('renderChordproAst', () => {
     // it. The fix wraps the body in a single flex item so the
     // section sits beside the entire body flow, not above it.
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('right'), {
+      renderOneSong(songWithDiagramsValue('right'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -302,7 +312,7 @@ describe('renderChordproAst', () => {
 
   test('{diagrams: below} places the section at the tail and tags below', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('below'), {
+      renderOneSong(songWithDiagramsValue('below'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -316,7 +326,7 @@ describe('renderChordproAst', () => {
 
   test('case-insensitive position values are recognised', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('TOP'), {
+      renderOneSong(songWithDiagramsValue('TOP'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -333,7 +343,7 @@ describe('renderChordproAst', () => {
     // forwarding is covered by `chord-diagram.test.tsx` — this
     // test only proves the AST → walker → prop chain wires up.
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('piano'), {
+      renderOneSong(songWithDiagramsValue('piano'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -346,7 +356,7 @@ describe('renderChordproAst', () => {
 
   test('{diagrams: charango} draws the grid as charango diagrams', async () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValue('charango'), {
+      renderOneSong(songWithDiagramsValue('charango'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -360,7 +370,7 @@ describe('renderChordproAst', () => {
   });
 
   test('multiple {diagrams: …} lines apply last-wins for position', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -396,7 +406,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(ast, { chordDiagrams: { instrument: 'guitar' } }),
     );
     expect(container.querySelector('.chord-diagrams')?.getAttribute('data-position')).toBe('right');
   });
@@ -408,7 +418,7 @@ describe('renderChordproAst', () => {
   // `options.activeSourceLine`.
   test('tags every body element with data-source-line', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           { kind: 'comment', style: 'normal', text: 'first' },
@@ -440,7 +450,7 @@ describe('renderChordproAst', () => {
 
   test('applies .line--active to the line matching activeSourceLine', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -475,7 +485,7 @@ describe('renderChordproAst', () => {
 
   test('activeSourceLine pointing at a comment line activates that comment', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -508,7 +518,7 @@ describe('renderChordproAst', () => {
 
   test('activeSourceLine out of range produces no active marker', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -543,7 +553,7 @@ describe('renderChordproAst', () => {
   // just one row, so the user editing the open or close tag sees
   // the full section as the contextual highlight.
   test('activeSourceLine on a start_of_verse directive highlights the whole section', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -576,7 +586,7 @@ describe('renderChordproAst', () => {
     };
     // Caret on line 1 — the start_of_verse directive.
     const { container } = render(
-      renderChordproAst(ast, { activeSourceLine: 1 }),
+      renderOneSong(ast, { activeSourceLine: 1 }),
     );
     const section = container.querySelector('section.verse');
     expect(section).not.toBeNull();
@@ -590,7 +600,7 @@ describe('renderChordproAst', () => {
   });
 
   test('activeSourceLine on end_of_verse highlights the same section', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -624,7 +634,7 @@ describe('renderChordproAst', () => {
     // Line 3 is the end_of_verse — the section closes on flushSection,
     // which receives line 3 as the `key` argument.
     const { container } = render(
-      renderChordproAst(ast, { activeSourceLine: 3 }),
+      renderOneSong(ast, { activeSourceLine: 3 }),
     );
     const section = container.querySelector('section.verse');
     expect(section?.classList.contains('line--active')).toBe(true);
@@ -638,7 +648,7 @@ describe('renderChordproAst', () => {
   // marks the "80 BPM" span in the meta strip as active, leaving
   // every other metadata cell unstyled.
   test('activeSourceLine on tempo directive highlights the BPM span', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: {
         ...EMPTY_META,
         title: 'Test',
@@ -689,7 +699,7 @@ describe('renderChordproAst', () => {
     };
     // Caret on line 4 — the tempo directive.
     const { container } = render(
-      renderChordproAst(ast, { activeSourceLine: 4 }),
+      renderOneSong(ast, { activeSourceLine: 4 }),
     );
     // The tempo value is no longer in the header chip strip —
     // it surfaces as a positional inline marker
@@ -712,7 +722,7 @@ describe('renderChordproAst', () => {
   // `column / lineLength` ratio.
   test('caret-marker on chord-less lyrics uses the source-column ratio', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -748,7 +758,7 @@ describe('renderChordproAst', () => {
   // distinction.
   test('chord-bearing line places caret on upper chord row vs lower lyrics row', () => {
     // Source: `[Am]Hello World` — 15 chars (4 bracket + 11 text).
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -786,7 +796,7 @@ describe('renderChordproAst', () => {
     // Caret at source col 2 (inside the `[Am]` bracket between
     // "A" and "m") → chord row, 50% across the rendered "Am".
     let r = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         activeSourceLine: 1,
         caretColumn: 2,
         caretLineLength: 15,
@@ -807,7 +817,7 @@ describe('renderChordproAst', () => {
     // "H") → lyrics row, BEFORE the first lyric char (0 chars
     // precede the caret marker).
     r = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         activeSourceLine: 1,
         caretColumn: 4,
         caretLineLength: 15,
@@ -827,7 +837,7 @@ describe('renderChordproAst', () => {
     // and " World") → lyrics row, between char 4 ("o") and 5
     // (" ") — i.e. 5 lyric chars precede the marker.
     r = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         activeSourceLine: 1,
         caretColumn: 9,
         caretLineLength: 15,
@@ -839,7 +849,7 @@ describe('renderChordproAst', () => {
     // 11 chars in "Hello World" (so 11 lyric chars precede the
     // marker).
     r = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         activeSourceLine: 1,
         caretColumn: 15,
         caretLineLength: 15,
@@ -852,7 +862,7 @@ describe('renderChordproAst', () => {
   // passed, `.chord` spans become draggable and `.lyrics` spans
   // become drop targets. Without the option, both stay inert.
   test('chord drag/drop affordances are off by default', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -869,7 +879,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast, {}));
+    const { container } = render(renderOneSong(ast, {}));
     const chord = container.querySelector('.chord');
     // No `onChordReposition` → not draggable.
     expect(chord?.getAttribute('draggable')).toBeNull();
@@ -877,7 +887,7 @@ describe('renderChordproAst', () => {
 
   test('passing onChordReposition turns chord spans into drag sources', () => {
     const repo = vi.fn();
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -895,7 +905,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, { onChordReposition: repo }),
+      renderOneSong(ast, { onChordReposition: repo }),
     );
     const chord = container.querySelector('.chord') as HTMLElement | null;
     expect(chord?.getAttribute('draggable')).toBe('true');
@@ -908,7 +918,7 @@ describe('renderChordproAst', () => {
   // land above. The highlight clears on drop / dragleave.
   test('drop indicator outlines the targeted lyric character', () => {
     const repo = vi.fn();
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -931,7 +941,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, { onChordReposition: repo }),
+      renderOneSong(ast, { onChordReposition: repo }),
     );
     const line = container.querySelector('.line') as HTMLElement;
     const blocks = container.querySelectorAll('.chord-block');
@@ -993,7 +1003,7 @@ describe('renderChordproAst', () => {
   // the same X, just different Y).
   test('drop on chord row maps to the underlying lyrics character', () => {
     const repo = vi.fn();
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1016,7 +1026,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, { onChordReposition: repo }),
+      renderOneSong(ast, { onChordReposition: repo }),
     );
     const blocks = container.querySelectorAll('.chord-block');
     const targetChord = blocks[1].querySelector('.chord') as HTMLElement;
@@ -1058,7 +1068,7 @@ describe('renderChordproAst', () => {
   test('dropping a chord reports its new position as the selection', () => {
     const repo = vi.fn();
     const setSelected = vi.fn();
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1073,7 +1083,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         onChordReposition: repo,
         chordSelection: null,
         setChordSelection: setSelected,
@@ -1120,7 +1130,7 @@ describe('renderChordproAst', () => {
     // Source: `[Am]Hello [G]world` — 18 chars total.
     // segments[0]: chord="Am" (cols 0..3), text="Hello " (cols 4..9)
     // segments[1]: chord="G"  (cols 10..12), text="world" (cols 13..17)
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1145,7 +1155,7 @@ describe('renderChordproAst', () => {
     // Caret at col 11 — inside the `[G]` bracket of segment 1
     // (cols 10..12). Should land in segment 1's chord row.
     const r = render(
-      renderChordproAst(ast, {
+      renderOneSong(ast, {
         activeSourceLine: 1,
         caretColumn: 11,
         caretLineLength: 18,
@@ -1166,7 +1176,7 @@ describe('renderChordproAst', () => {
 
   test('caret-marker omitted when caretColumn / caretLineLength are absent', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -1195,7 +1205,7 @@ describe('renderChordproAst', () => {
     // chordSelection is active — the selected-chord badge already marks
     // the spot, so the blinking marker is suppressed to avoid fighting it.
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -1220,7 +1230,7 @@ describe('renderChordproAst', () => {
 
   test('caret-marker ratio clamps to 0..1 on overrun', () => {
     const { container } = render(
-      renderChordproAst(
+      renderOneSong(
         {
           metadata: EMPTY_META,
           lines: [
@@ -1242,7 +1252,7 @@ describe('renderChordproAst', () => {
   });
 
   test('activeSourceLine on title directive highlights the h1 itself', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: { ...EMPTY_META, title: 'Hello' },
       lines: [
         {
@@ -1257,7 +1267,7 @@ describe('renderChordproAst', () => {
       ],
     };
     const { container } = render(
-      renderChordproAst(ast, { activeSourceLine: 1 }),
+      renderOneSong(ast, { activeSourceLine: 1 }),
     );
     const h1 = container.querySelector('h1');
     expect(h1?.classList.contains('line--active')).toBe(true);
@@ -1279,7 +1289,7 @@ describe('renderChordproAst', () => {
       { name: 'time', value: '4/4', selector: 'meta-inline--time' },
     ];
     for (const c of cases) {
-      const ast: ChordproSong = {
+      const ast: SongBody = {
         metadata: EMPTY_META,
         lines: [
           {
@@ -1294,7 +1304,7 @@ describe('renderChordproAst', () => {
         ],
       };
       const { container } = render(
-        renderChordproAst(ast, {
+        renderOneSong(ast, {
           activeSourceLine: 1,
           caretColumn: 10,
           caretLineLength: 10,
@@ -1309,7 +1319,7 @@ describe('renderChordproAst', () => {
 
   test('renders a chord+lyric pair as `.chord-block`', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -1347,7 +1357,7 @@ describe('renderChordproAst', () => {
   // strip keeps only the metadata values that have no
   // positional inline display: `{capo}` and `{duration}`.
   test('key value is omitted from the header chip strip', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: { ...EMPTY_META, title: 'My Song', key: 'G', keys: ['G'] },
       lines: [
         {
@@ -1358,7 +1368,7 @@ describe('renderChordproAst', () => {
     };
     for (const soundingKey of [undefined, 'A', 'G']) {
       const { container } = render(
-        renderChordproAst({
+        renderOneSong({
           ...ast,
           lines: [
             {
@@ -1388,7 +1398,7 @@ describe('renderChordproAst', () => {
   // "performer / composer / lyricist / tag" without parsing the
   // textual labels.
   test('header attribution rows carry role icons', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: {
         ...EMPTY_META,
         title: 'Demo',
@@ -1399,7 +1409,7 @@ describe('renderChordproAst', () => {
       },
       lines: [],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelector('.role-icon--artist')).not.toBeNull();
     expect(container.querySelector('.role-icon--composer')).not.toBeNull();
     expect(container.querySelector('.role-icon--lyricist')).not.toBeNull();
@@ -1412,7 +1422,7 @@ describe('renderChordproAst', () => {
   // grid layout (bars + barlines + chord cells) instead of as
   // plain monospace text.
   test('grid-section lyrics line renders structured iReal-style bars', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1443,7 +1453,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const gridLine = container.querySelector('.grid-line');
     expect(gridLine).not.toBeNull();
     // Repeat-start at the beginning.
@@ -1467,7 +1477,7 @@ describe('renderChordproAst', () => {
 
   test('grid bar with multiple chords places each on its own beat slot', () => {
     // `| G . C . |` → 4 slots, G in slot 1, C in slot 3.
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1494,7 +1504,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const bar = container.querySelector('.grid-bar');
     expect(bar?.getAttribute('data-beats')).toBe('4');
     const slots = bar?.querySelectorAll('.grid-beat') ?? [];
@@ -1507,7 +1517,7 @@ describe('renderChordproAst', () => {
 
   test('grid bars survive a volta + final barline source', () => {
     // `|: G | C | D | G | |1 Em | C :| |2 Am | G |.`
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1542,7 +1552,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const gridLine = container.querySelector('.grid-line');
     expect(gridLine).not.toBeNull();
     // Two volta brackets surface in the row. The source has
@@ -1571,7 +1581,7 @@ describe('renderChordproAst', () => {
   // surfaced as a left-side `.grid-row__label` cell rendered
   // outside the bar grid proper.
   test('grid row label is rendered in a `.grid-row__label` cell', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1590,14 +1600,14 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelector('.grid-row__label')?.textContent).toBe('Coda');
   });
 
   // Grid row trailing comment (any text after the last barline)
   // surfaces as a right-side `.grid-row__comment` cell.
   test('grid row trailing comment renders in a `.grid-row__comment` cell', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1616,7 +1626,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelector('.grid-row__comment')?.textContent).toBe('repeat 4 times');
   });
 
@@ -1628,7 +1638,7 @@ describe('renderChordproAst', () => {
   // bar rather than draw one straddle-glyph across the
   // barline. After expansion, no `--percent2` cells survive.
   test('grid measure-repeat: `%` stays single-bar, `%%` expands to `%` in this bar and the next', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1647,7 +1657,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelectorAll('.grid-beat--percent1').length).toBe(3);
     expect(container.querySelectorAll('.grid-beat--percent2').length).toBe(0);
   });
@@ -1661,7 +1671,7 @@ describe('renderChordproAst', () => {
   // the expansion preconditions are not met), and the chord
   // bar keeps its chord.
   test('grid `%%` does not overwrite a following bar that already has content', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1678,7 +1688,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // `%%` survives as percent2 (rendered with 2-bar glyph),
     // bar 3 keeps its C chord, and no half-rewrite to `%` happens.
     expect(container.querySelectorAll('.grid-beat--percent2').length).toBe(1);
@@ -1697,7 +1707,7 @@ describe('renderChordproAst', () => {
   // a `CODA` row align their bar-start positions even though
   // their groups are independent grids.
   test('grid section emits CSS vars for widest label/comment across all rows', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1726,7 +1736,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const section = container.querySelector('section.grid') as HTMLElement | null;
     expect(section).not.toBeNull();
     // The CSS vars are quoted CSS string literals; the widest
@@ -1742,7 +1752,7 @@ describe('renderChordproAst', () => {
   // shipped an empty / mis-shaped template would crash CSS
   // grid placement and stack cells vertically.
   test('grid body template handles single-bar and empty-body edge cases', () => {
-    const makeAst = (text: string): ChordproSong => ({
+    const makeAst = (text: string): SongBody => ({
       metadata: EMPTY_META,
       lines: [
         {
@@ -1763,7 +1773,7 @@ describe('renderChordproAst', () => {
     // Single-bar row: lead `|`, bar(G), trail `|`. Body has
     // just the one bar — template should be `1fr` (one column).
     {
-      const { container, unmount } = render(renderChordproAst(makeAst('| G . |')));
+      const { container, unmount } = render(renderOneSong(makeAst('| G . |')));
       const body = container.querySelector('.grid-line__body') as HTMLElement | null;
       expect(body).not.toBeNull();
       expect(body!.style.gridTemplateColumns).toBe('1fr');
@@ -1775,7 +1785,7 @@ describe('renderChordproAst', () => {
     // single `||` becomes lead, no trail, body is empty. Template
     // falls back to `auto` so the grid still resolves.
     {
-      const { container, unmount } = render(renderChordproAst(makeAst('||')));
+      const { container, unmount } = render(renderOneSong(makeAst('||')));
       const body = container.querySelector('.grid-line__body') as HTMLElement | null;
       expect(body).not.toBeNull();
       expect(body!.style.gridTemplateColumns).toBe('auto');
@@ -1802,7 +1812,7 @@ describe('renderChordproAst', () => {
   // `renderBeat` paints the real 2-bar repeat glyph as the
   // best available representation of malformed input.
   test('grid `%%` in the first bar of a section is left unexpanded (no prior bar to repeat)', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1820,7 +1830,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // The %% survives as a percent2 beat (rendered with the
     // 2-bar fallback glyph), and the following empty bar is
     // NOT silently filled with a `%` — empty stays empty so
@@ -1835,7 +1845,7 @@ describe('renderChordproAst', () => {
   // single `%` would change the engraved meaning from
   // "repeat previous TWO" to "repeat previous ONE".
   test('grid `%%` with no following bar is left unexpanded', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1853,7 +1863,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelectorAll('.grid-beat--percent2').length).toBe(1);
     expect(container.querySelectorAll('.grid-beat--percent1').length).toBe(0);
   });
@@ -1864,7 +1874,7 @@ describe('renderChordproAst', () => {
   // first match, leaving subsequent `percent2` beats to fall
   // through to the renderBeat "should not be reachable" arm.
   test('grid expands every `%%` beat in a multi-%% bar (not just the first)', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1883,7 +1893,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // Both `%%` in bar 2 rewrite to `%`, plus the next bar
     // gets a `%` (one expansion run only — multiple `%%` in
     // the same bar still target a single next-bar expansion).
@@ -1899,7 +1909,7 @@ describe('renderChordproAst', () => {
   // a standalone `.grid-volta` cell, double-drawing the
   // barline visually.
   test('grid collapses chained voltas (`:| |2 |3`) into one overlay carrying every ending', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1916,7 +1926,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // No standalone `.grid-volta` cell survives — both `|2`
     // and `|3` collapse into the `:|` host's overlay.
     expect(container.querySelectorAll('.grid-volta').length).toBe(0);
@@ -1932,7 +1942,7 @@ describe('renderChordproAst', () => {
   // flanked by separator dots — the visible glyph would be a
   // stray `··` with no corresponding source token.
   test('grid strum row drops empty segments from `~~` consecutive-tilde tokens', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -1949,7 +1959,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // `dn~~up` → split [dn, '', up] → empty filtered → 2 parts
     // → 1 separator dot (between dn and up). No empty parts.
     expect(container.querySelectorAll('.grid-strum__part').length).toBe(2);
@@ -2010,7 +2020,7 @@ describe('renderChordproAst', () => {
       },
     ];
     for (const c of cases) {
-      const ast: ChordproSong = {
+      const ast: SongBody = {
         metadata: EMPTY_META,
         lines: [
           {
@@ -2027,7 +2037,7 @@ describe('renderChordproAst', () => {
           },
         ],
       };
-      const { container, unmount } = render(renderChordproAst(ast));
+      const { container, unmount } = render(renderOneSong(ast));
       // Find the host marker carrying the bracket overlay.
       const hostsWithBracket = Array.from(
         container.querySelectorAll(c.hostSelector),
@@ -2056,7 +2066,7 @@ describe('renderChordproAst', () => {
   // wrapped the overflow cells onto fake new rows, breaking
   // the entire grid. Regression guard.
   test('grid body template matches cell count when markers cluster', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2078,7 +2088,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const body = container.querySelector('.grid-line__body') as HTMLElement | null;
     expect(body).not.toBeNull();
     const template = body!.style.gridTemplateColumns;
@@ -2127,7 +2137,7 @@ describe('renderChordproAst', () => {
       { source: ':|: G . | C . :|:', leadKind: 'repeat-both', trailKind: 'repeat-both' },
     ];
     for (const c of cases) {
-      const ast: ChordproSong = {
+      const ast: SongBody = {
         metadata: EMPTY_META,
         lines: [
           {
@@ -2144,7 +2154,7 @@ describe('renderChordproAst', () => {
           },
         ],
       };
-      const { container, unmount } = render(renderChordproAst(ast));
+      const { container, unmount } = render(renderOneSong(ast));
       const lead = container.querySelector('.grid-row__lead');
       const trail = container.querySelector('.grid-row__trail');
       expect(
@@ -2181,7 +2191,7 @@ describe('renderChordproAst', () => {
       { source: '|: G . | C . :|: D . :|', expectedEm: 1.7 },
     ];
     for (const c of cases) {
-      const ast: ChordproSong = {
+      const ast: SongBody = {
         metadata: EMPTY_META,
         lines: [
           {
@@ -2198,7 +2208,7 @@ describe('renderChordproAst', () => {
           },
         ],
       };
-      const { container, unmount } = render(renderChordproAst(ast));
+      const { container, unmount } = render(renderOneSong(ast));
       const section = container.querySelector('section.grid') as HTMLElement | null;
       expect(section).not.toBeNull();
       // Inline style carries the var assignment; the value is
@@ -2217,7 +2227,7 @@ describe('renderChordproAst', () => {
   // attribute is the contract — verify it for a row that has
   // a mix of kinds.
   test('grid row exposes data-max-barline-em equal to its widest barline kind', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2235,7 +2245,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const line = container.querySelector('.grid-line') as HTMLElement | null;
     expect(line?.getAttribute('data-max-barline-em')).toBe('1.2');
   });
@@ -2247,7 +2257,7 @@ describe('renderChordproAst', () => {
   // leading barline left by one column — visible regression
   // when a labelled and an unlabelled row are siblings.
   test('grid row emits .grid-row__label cell even when label text is empty', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2265,7 +2275,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const label = container.querySelector('.grid-row__label');
     expect(label, 'label cell must exist even for empty label').not.toBeNull();
     // Empty label is marked aria-hidden so AT does not announce
@@ -2288,7 +2298,7 @@ describe('renderChordproAst', () => {
   // (`~up`) prefixes a faded `~` and renders the remaining
   // glyph.
   test('grid strum row splits ~-separated compound tokens into arrow glyphs', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2309,7 +2319,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // Strum rows pick up the `grid-line--strum` modifier.
     expect(container.querySelector('.grid-line--strum')).not.toBeNull();
     // Compound tokens emit one `.grid-strum__part` per side of
@@ -2336,7 +2346,7 @@ describe('renderChordproAst', () => {
   // starts and ends at the same X — independently of bar count
   // or leading-barline kind (`|` / `||` / `|:`).
   test('grid row separates leading and trailing barlines into their own cells', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2353,7 +2363,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const lead = container.querySelector('.grid-row__lead');
     const trail = container.querySelector('.grid-row__trail');
     const body = container.querySelector('.grid-line__body');
@@ -2367,7 +2377,7 @@ describe('renderChordproAst', () => {
   // Cell-internal `~` puts multiple chords in one beat slot
   // (`C~G` → both chords share a `.grid-beat--multi`).
   test('grid multi-chord cell (`C~G`) renders in a `.grid-beat--multi` slot', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2384,7 +2394,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const multi = container.querySelector('.grid-beat--multi');
     expect(multi).not.toBeNull();
     const chordNames = Array.from(multi?.querySelectorAll('.grid-chord') ?? []).map(
@@ -2397,7 +2407,7 @@ describe('renderChordproAst', () => {
   // Combined `:|:` barline renders as a single `.grid-barline--repeat-both`
   // marker (not as repeat-end followed by repeat-start).
   test('combined `:|:` barline renders as a single `--repeat-both` marker', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2414,7 +2424,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     expect(container.querySelectorAll('.grid-barline--repeat-both').length).toBe(1);
     // The `:|:` glyph should NOT decompose into separate
     // repeat-end + repeat-start barlines.
@@ -2427,7 +2437,7 @@ describe('renderChordproAst', () => {
   // get arrow glyphs and modifier classes; dialect tokens
   // (`dn~up`, `~ux`) survive verbatim under `--custom`.
   test('strum row detects leading `s` and emits arrow glyphs', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: EMPTY_META,
       lines: [
         {
@@ -2444,7 +2454,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const line = container.querySelector('.grid-line--strum');
     expect(line).not.toBeNull();
     // Strum cells with modifier classes per token shape.
@@ -2461,7 +2471,7 @@ describe('renderChordproAst', () => {
   // `Bb major` reads as "B♭ major" and a chord `[Bb]`
   // shows as "B♭" in the chord row.
   test('chord and key displays use ♭ / ♯ Unicode accidentals', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: { ...EMPTY_META, key: 'Bb major', keys: ['Bb major'] },
       lines: [
         {
@@ -2479,7 +2489,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     // Inline `{key}` marker carries the value (the header chip
     // for `{key}` was retired in favour of the inline marker).
     const inlineValue = container.querySelector('.meta-inline--key .meta-inline__value');
@@ -2494,7 +2504,7 @@ describe('renderChordproAst', () => {
   // both the written (notated) and sounding (concert) key with
   // their respective key-signature glyphs.
   test('inline {key} marker shows Original + Playing when transpose is active', () => {
-    const ast: ChordproSong = {
+    const ast: SongBody = {
       metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
       lines: [
         {
@@ -2509,7 +2519,7 @@ describe('renderChordproAst', () => {
         },
       ],
     };
-    const { container } = render(renderChordproAst(ast));
+    const { container } = render(renderOneSong(ast));
     const marker = container.querySelector('.meta-inline--key-pair');
     expect(marker).not.toBeNull();
     const groups = marker?.querySelectorAll('.meta-inline__group');
@@ -2526,7 +2536,7 @@ describe('renderChordproAst', () => {
 
   test('inline {key} marker stays single when its line carries no sounding key', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
         lines: [
           {
@@ -2558,7 +2568,7 @@ describe('renderChordproAst', () => {
       },
     });
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: { ...EMPTY_META, key: 'G major', keys: ['G major'] },
         lines: [keyLine(), keyLine('A major'), keyLine('B♭ major')],
       }),
@@ -2580,7 +2590,7 @@ describe('renderChordproAst', () => {
     //   Tier 3: supplementary (album / year / copyright)
     //   Tier 4: tags (separate row with pill chips)
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: {
           ...EMPTY_META,
           title: 'Tour',
@@ -2635,7 +2645,7 @@ describe('renderChordproAst', () => {
 
   test('renders the metadata header in tiered rows', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: {
           ...EMPTY_META,
           title: 'My Song',
@@ -2667,7 +2677,7 @@ describe('renderChordproAst', () => {
   // Capo / Duration (no inline marker) stay in the chip row.
   test('multi-value {key} / {tempo} / {time} produce no header chips', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: {
           ...EMPTY_META,
           title: 'Multi-meter song',
@@ -2701,7 +2711,7 @@ describe('renderChordproAst', () => {
   // site to `crates/render-html/src/lib.rs::render_song_body_into`.
   test('renders inline meta markers at the source position of {key} / {tempo} / {time}', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: {
           ...EMPTY_META,
           keys: ['D major'],
@@ -2769,7 +2779,7 @@ describe('renderChordproAst', () => {
 
   test('drops the inline meta marker when the directive value is empty', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -2788,7 +2798,7 @@ describe('renderChordproAst', () => {
 
   test('wraps section directives in a `<section>` with the section-label', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -2832,7 +2842,7 @@ describe('renderChordproAst', () => {
     // walker tracks `lastChorusBody` per song so multiple
     // recalls on the same song reuse the same source.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           // First, declare the chorus
@@ -2886,7 +2896,7 @@ describe('renderChordproAst', () => {
     // chorus has been declared. The walker has nothing to replay
     // and falls back to the label-only form.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -2923,7 +2933,7 @@ describe('renderChordproAst', () => {
       },
     });
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           directive('start_of_chorus', 'startOfChorus'),
@@ -2944,7 +2954,7 @@ describe('renderChordproAst', () => {
 
   test('renders comment lines with the right classes', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           { kind: 'comment', style: 'normal', text: 'plain comment' },
@@ -2975,7 +2985,7 @@ describe('renderChordproAst', () => {
 
   function renderImageWithSrc(src: string): HTMLElement {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3100,7 +3110,7 @@ describe('renderChordproAst', () => {
   // so the rendered image ignored the requested box.
   test('width/height land on the <img> as HTML attributes', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3143,7 +3153,7 @@ describe('renderChordproAst', () => {
 
   test('renders highlight / inline-comment / styled span variants', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3194,7 +3204,7 @@ describe('renderChordproAst', () => {
 
   test('wraps custom-section directives in `<section class="section-<sanitized>">`', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3234,7 +3244,7 @@ describe('renderChordproAst', () => {
 
   test('delegate-section directives wrap content with the documented default label', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3274,7 +3284,7 @@ describe('renderChordproAst', () => {
 
   test('renders empty lines as `.empty-line`', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [{ kind: 'empty' }, { kind: 'empty' }],
       }),
@@ -3284,7 +3294,7 @@ describe('renderChordproAst', () => {
 
   test('renders inline span markup as nested HTML', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3321,7 +3331,7 @@ describe('renderChordproAst', () => {
 
   test('uses the chord display override when set', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3352,7 +3362,7 @@ describe('renderChordproAst', () => {
 
   test('{textfont} / {textsize} / {textcolour} apply to lyric .lyrics spans', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3403,7 +3413,7 @@ describe('renderChordproAst', () => {
 
   test('{chordfont} / {chordsize} / {chordcolour} apply to .chord spans', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3447,7 +3457,7 @@ describe('renderChordproAst', () => {
 
   test('{titlefont} / {titlesize} / {titlecolour} apply to the <h1> title', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: { ...EMPTY_META, title: 'Styled Song' },
         lines: [
           {
@@ -3484,7 +3494,7 @@ describe('renderChordproAst', () => {
     // mirrors the Rust renderer's emit order — the header lands
     // first, before any in-body directive has had a chance to fire.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: { ...EMPTY_META, title: 'Song' },
         lines: [
           {
@@ -3509,7 +3519,7 @@ describe('renderChordproAst', () => {
 
   test('{labelfont} / {labelcolour} apply to .section-label inside <section>', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3553,7 +3563,7 @@ describe('renderChordproAst', () => {
 
   test('{choruscolour} applies to the chorus <section> wrapper', () => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3601,7 +3611,7 @@ describe('renderChordproAst', () => {
     // `.grid`. Mirrors `chordsketch-render-html`'s per-section
     // style override.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3649,7 +3659,7 @@ describe('renderChordproAst', () => {
     // don't leak into subsequent verses. Sister-site parity with
     // the Rust renderer's save/restore.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3710,7 +3720,7 @@ describe('renderChordproAst', () => {
     // back to 200, -42 to 0.5. Both end up as point sizes via the
     // bare-numeric path in `elementStyleToCss`.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3745,7 +3755,7 @@ describe('renderChordproAst', () => {
     ['1e1', '10pt'],
   ])('font-size directive %s renders as %j (fractional gets pt, non-numeric ignored)', (value, expected) => {
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3771,7 +3781,7 @@ describe('renderChordproAst', () => {
   test('font-size directive with a very long digit run is rejected quickly', () => {
     const start = performance.now();
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3801,7 +3811,7 @@ describe('renderChordproAst', () => {
     // `;` or `(` through to the inline style. Anything outside
     // `[A-Za-z0-9# . - <space> , % +]` is stripped.
     const { container } = render(
-      renderChordproAst({
+      renderOneSong({
         metadata: EMPTY_META,
         lines: [
           {
@@ -3891,7 +3901,7 @@ describe('renderChordproAst', () => {
       ],
     };
 
-    const tree = renderChordproAst(song, {
+    const tree = renderOneSong(song, {
       chordDiagrams: {
         instrument: 'guitar',
         orientation: 'horizontal',
@@ -3948,7 +3958,7 @@ describe('renderChordproAst', () => {
     // Default — chordDiagrams.orientation is undefined → walker forwards
     // undefined, which becomes "do nothing different" at <ChordDiagram>'s
     // default-prop layer. The component default kicks in.
-    const tree = renderChordproAst(song, {
+    const tree = renderOneSong(song, {
       chordDiagrams: { instrument: 'guitar' },
     });
     const diagramProps = collectChordDiagramProps(tree);
@@ -3970,13 +3980,13 @@ describe('renderChordproAst click-to-focus + nudge (#2614)', () => {
     ast,
     onReposition,
   }: {
-    ast: ChordproSong;
+    ast: SongBody;
     onReposition: (event: ChordRepositionEvent) => void;
   }): JSX.Element {
     const [selected, setSelected] = useState<ChordSelection | null>(null);
     return (
       <>
-        {renderChordproAst(ast, {
+        {renderOneSong(ast, {
           onChordReposition: onReposition,
           chordSelection: selected,
           setChordSelection: setSelected,
@@ -3987,7 +3997,7 @@ describe('renderChordproAst click-to-focus + nudge (#2614)', () => {
 
   // `[Am]Hello [G]World` — Am at offset 0, G at offset 6, 11 lyric
   // chars total.
-  function twoChordAst(): ChordproSong {
+  function twoChordAst(): SongBody {
     return {
       metadata: EMPTY_META,
       lines: [
@@ -4107,7 +4117,7 @@ describe('renderChordproAst click-to-focus + nudge (#2614)', () => {
     // (offset 6) from a clean state.
     const setChordSelection = vi.fn();
     const { container } = render(
-      renderChordproAst(twoChordAst(), {
+      renderOneSong(twoChordAst(), {
         onChordReposition: vi.fn(),
         chordSelection: null,
         setChordSelection,
@@ -4125,7 +4135,7 @@ describe('renderChordproAst click-to-focus + nudge (#2614)', () => {
 
   test('without setChordSelection, chords are not select buttons (drag-only)', () => {
     const { container } = render(
-      renderChordproAst(twoChordAst(), { onChordReposition: vi.fn() }),
+      renderOneSong(twoChordAst(), { onChordReposition: vi.fn() }),
     );
     const chord = container.querySelector('.chord') as HTMLElement;
     // Drag still wired…
@@ -4144,7 +4154,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   // the resolved SVG.
   function songWithDiagramsValues(
     ...values: Array<string | null>
-  ): ChordproSong {
+  ): SongBody {
     return {
       metadata: EMPTY_META,
       lines: [
@@ -4175,7 +4185,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
   test('{diagrams: inline} replaces the chord name with a compact diagram cell above the lyric', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('inline'), {
+      renderOneSong(songWithDiagramsValues('inline'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -4189,7 +4199,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
   test('{diagrams: hover} keeps the chord name and adds a focusable popover trigger', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('hover'), {
+      renderOneSong(songWithDiagramsValues('hover'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -4210,7 +4220,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
   test('default (section) mode renders the end-of-song grid, not inline cells', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues(null), {
+      renderOneSong(songWithDiagramsValues(null), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -4221,7 +4231,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
   test('{diagrams: off} after {diagrams: inline} suppresses inline diagrams (last-wins visibility)', () => {
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('inline', 'off'), {
+      renderOneSong(songWithDiagramsValues('inline', 'off'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -4234,7 +4244,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     const { container } = render(
       // No instrument option — {diagrams: guitar} supplies it and
       // {diagrams: inline} supplies the mode.
-      renderChordproAst(songWithDiagramsValues('inline', 'guitar'), {
+      renderOneSong(songWithDiagramsValues('inline', 'guitar'), {
         chordDiagrams: {},
       }),
     );
@@ -4248,7 +4258,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // who set `{diagrams: inline}` can switch back without removing the
     // first directive.
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('inline', 'section'), {
+      renderOneSong(songWithDiagramsValues('inline', 'section'), {
         chordDiagrams: { instrument: 'guitar' },
       }),
     );
@@ -4263,7 +4273,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // of the instrument-selection path so diagrams mode + non-guitar
     // instrument compose correctly.
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('hover'), {
+      renderOneSong(songWithDiagramsValues('hover'), {
         chordDiagrams: { instrument: 'piano' },
       }),
     );
@@ -4291,9 +4301,9 @@ describe('renderChordproAst inline / hover diagrams', () => {
   // before any SVG resolves, since the audio props apply to the
   // loading / not-found branches too).
 
-  // A define-override song: the chord renders/looks-up under its
-  // `display` spelling but must AUDITION the raw `name`.
-  function displayOverrideSong(mode: string | null): ChordproSong {
+  // A define-override song: the chord renders under its `display`
+  // spelling but is looked up and auditioned by the raw `name`.
+  function displayOverrideSong(mode: string | null): SongBody {
     return {
       metadata: EMPTY_META,
       lines: [
@@ -4329,7 +4339,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('end-of-song grid: chord-audio makes each diagram a play button', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues(null), {
+      renderOneSong(songWithDiagramsValues(null), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: true, play },
       }),
@@ -4346,7 +4356,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('end-of-song grid: a display-override diagram auditions the RAW chord name', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(displayOverrideSong(null), {
+      renderOneSong(displayOverrideSong(null), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: true, play },
       }),
@@ -4360,10 +4370,39 @@ describe('renderChordproAst inline / hover diagrams', () => {
     expect(play).toHaveBeenCalledWith('Am');
   });
 
+  test('end-of-song grid: a display-override chord is looked up by its own name', () => {
+    const { container } = render(
+      renderOneSong(displayOverrideSong(null), {
+        chordDiagrams: { instrument: 'guitar' },
+        chordAudio: { enabled: true, play: vi.fn() },
+      }),
+    );
+    const diagram = container.querySelector('.chord-diagrams .chordsketch-diagram--audio');
+    expect(diagram?.getAttribute('data-chord')).toBe('Am');
+  });
+
+  test('a chord listed in diagramsOff gets no grid entry and no inline diagram', () => {
+    const grid = render(
+      renderOneSong(
+        { ...songWithDiagramsValues(null), diagramsOff: ['C'] },
+        { chordDiagrams: { instrument: 'guitar' } },
+      ),
+    );
+    expect(grid.container.querySelector('.chord-diagrams')).toBeNull();
+    const inline = render(
+      renderOneSong(
+        { ...songWithDiagramsValues('inline'), diagramsOff: ['C'] },
+        { chordDiagrams: { instrument: 'guitar' } },
+      ),
+    );
+    expect(inline.container.querySelector('.chord-block-inline-diagram')).toBeNull();
+    expect(inline.container.querySelector('.chord-block .chord')?.textContent).toBe('C');
+  });
+
   test('grid diagrams stay inert when chord-audio is off', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues(null), {
+      renderOneSong(songWithDiagramsValues(null), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: false, play },
       }),
@@ -4377,7 +4416,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('{diagrams: inline}: the inline diagram cell plays the chord on click', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('inline'), {
+      renderOneSong(songWithDiagramsValues('inline'), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: true, play },
       }),
@@ -4394,7 +4433,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('{diagrams: inline}: a display-override cell auditions the RAW chord name', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(displayOverrideSong('inline'), {
+      renderOneSong(displayOverrideSong('inline'), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: true, play },
       }),
@@ -4410,7 +4449,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('{diagrams: hover}: the chord-name trigger plays the chord; the popover stays a tooltip', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('hover'), {
+      renderOneSong(songWithDiagramsValues('hover'), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: true, play },
       }),
@@ -4437,7 +4476,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('hover diagram cells stay inert when chord-audio is off', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(songWithDiagramsValues('hover'), {
+      renderOneSong(songWithDiagramsValues('hover'), {
         chordDiagrams: { instrument: 'guitar' },
         chordAudio: { enabled: false, play },
       }),
@@ -4454,7 +4493,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   // a `{diagrams: …}` mode. Exercises the inline-diagram baseline-
   // alignment hook, the meta-inline chip-className invariant, and the
   // `song--diagrams-*` wrapper gate.
-  function mixedSegmentSong(diagramsValue: string): ChordproSong {
+  function mixedSegmentSong(diagramsValue: string): SongBody {
     return {
       metadata: EMPTY_META,
       lines: [
@@ -4500,7 +4539,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // elsewhere. The ACTUAL baseline alignment is verified in a real
     // browser by `tests-e2e/diagrams-inline-hover.spec.ts`.
     const inline = render(
-      renderChordproAst(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     const inlineLine = inline.container.querySelector('div.line');
     expect(inlineLine).not.toBeNull();
@@ -4514,7 +4553,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // bottom-alignment to inline keeps regular/hover layout (and their
     // snapshots) unchanged.
     const section = render(
-      renderChordproAst(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     expect(
       section.container.querySelector('div.line')?.classList.contains('line--inline-diagrams'),
@@ -4523,7 +4562,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // Hover mode keeps the chord NAME as the trigger (same ~1em height
     // as regular), so it does NOT need — and must not get — the hook.
     const hover = render(
-      renderChordproAst(mixedSegmentSong('hover'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('hover'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     expect(
       hover.container.querySelector('div.line')?.classList.contains('line--inline-diagrams'),
@@ -4545,10 +4584,10 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // past the wrapper-class test. It deliberately does NOT claim to
     // prove the chips "render identically" (jsdom can't measure layout).
     const inline = render(
-      renderChordproAst(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     const section = render(
-      renderChordproAst(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     const chipClasses = (root: HTMLElement): string[] =>
       Array.from(root.querySelectorAll('.meta-inline')).map((el) => (el as HTMLElement).className);
@@ -4590,7 +4629,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // `.line` stay aligned with the shifted lyric lines instead of a
     // gutter scoped to `.line--inline-diagrams` leaving them behind.
     const inline = render(
-      renderChordproAst(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('inline'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     const inlineSong = inline.container.querySelector('.song');
     expect(inlineSong).not.toBeNull();
@@ -4607,7 +4646,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
     // Hover mode: same as inline — grid suppressed, plain `.song`.
     const hover = render(
-      renderChordproAst(mixedSegmentSong('hover'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('hover'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     expect(hover.container.querySelector('.song')?.className).toBe('song');
     expect(hover.container.querySelector('.chord-diagrams')).toBeNull();
@@ -4619,7 +4658,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     // single `.song__body` flex child so only the body wrapper + the
     // grid section feel the column-flex (chips inside flow inline).
     const section = render(
-      renderChordproAst(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
+      renderOneSong(mixedSegmentSong('section'), { chordDiagrams: { instrument: 'guitar' } }),
     );
     const sectionSong = section.container.querySelector('.song');
     expect(sectionSong?.className).toBe('song song--diagrams-bottom');
@@ -4630,7 +4669,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
   // ---- Chord audio (#2650) ---------------------------------------
 
-  const chordLineSong = (): ChordproSong => ({
+  const chordLineSong = (): SongBody => ({
     metadata: EMPTY_META,
     lines: [
       {
@@ -4651,7 +4690,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('chord-audio mode makes the chord a play button that calls play with the raw name', () => {
     const play = vi.fn();
     const { container } = render(
-      renderChordproAst(chordLineSong(), {
+      renderOneSong(chordLineSong(), {
         chordAudio: { enabled: true, play },
       }),
     );
@@ -4675,7 +4714,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
   test('chords stay inert when chord-audio is disabled or absent', () => {
     const play = vi.fn();
     const disabled = render(
-      renderChordproAst(chordLineSong(), {
+      renderOneSong(chordLineSong(), {
         chordAudio: { enabled: false, play },
       }),
     );
@@ -4684,7 +4723,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     fireEvent.click(chord);
     expect(play).not.toHaveBeenCalled();
 
-    const absent = render(renderChordproAst(chordLineSong()));
+    const absent = render(renderOneSong(chordLineSong()));
     expect(absent.container.querySelector('.chord--audio')).toBeNull();
   });
 
@@ -4711,7 +4750,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     try {
       const play = vi.fn();
       const { container } = render(
-        renderChordproAst(chordLineSong(), {
+        renderOneSong(chordLineSong(), {
           chordAudio: { enabled: true, play },
         }),
       );
@@ -4746,7 +4785,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
     const [selected, setSelected] = useState<ChordSelection | null>(null);
     return (
       <>
-        {renderChordproAst(chordLineSong(), {
+        {renderOneSong(chordLineSong(), {
           onChordReposition: vi.fn(),
           chordSelection: selected,
           setChordSelection: setSelected,
@@ -4827,7 +4866,7 @@ describe('renderChordproAst inline / hover diagrams', () => {
 
 
 describe('renderChordproAst formatting directives', () => {
-  type Line = ChordproSong['lines'][number];
+  type Line = SongBody['lines'][number];
 
   const directive = (tag: string, value: string | null = null): Line =>
     ({
@@ -4848,7 +4887,7 @@ describe('renderChordproAst formatting directives', () => {
   });
   const comment = (text: string): Line => ({ kind: 'comment', style: 'normal', text });
   const sheet = (lines: Line[]) =>
-    render(renderChordproAst({ metadata: EMPTY_META, lines })).container;
+    render(renderOneSong({ metadata: EMPTY_META, lines })).container;
   const styleOf = (root: Element, selector: string) =>
     [...root.querySelectorAll<HTMLElement>(selector)].map(
       (el) => el.getAttribute('style') ?? '',
@@ -4928,5 +4967,20 @@ describe('renderChordproAst formatting directives', () => {
     expect(styleOf(root, '.section-label')).toEqual(['']);
     expect(styleOf(root, 'section.chorus')).toEqual(['']);
     expect(styleOf(root, '.lyrics')).toEqual(['color: red;']);
+  });
+});
+
+describe('renderChordproAst source comments', () => {
+  test('when a line is a source comment, draws nothing and keeps later line numbers', () => {
+    const { container } = render(
+      renderOneSong({
+        metadata: EMPTY_META,
+        lines: [{ kind: 'sourceComment', text: 'memo' }, { kind: 'empty' }],
+      }),
+    );
+    expect(container.textContent).not.toContain('memo');
+    const lines = container.querySelectorAll('[data-source-line]');
+    expect(lines.length).toBe(1);
+    expect(lines[0]?.getAttribute('data-source-line')).toBe('2');
   });
 });

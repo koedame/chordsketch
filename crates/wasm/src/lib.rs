@@ -34,7 +34,8 @@
 
 use chordsketch_chordpro::RenderResult;
 use chordsketch_chordpro::binding_error::{self, BindingError};
-use chordsketch_chordpro::warning::{Warning, WarningKind};
+use chordsketch_chordpro::internal::render_result::render_lenient;
+use chordsketch_chordpro::warning::Warning;
 use serde::Serialize;
 
 pub mod bindings;
@@ -63,6 +64,15 @@ pub(crate) fn resolve_config_inner(
     binding_error::resolve_config(opts.config.as_deref())
 }
 
+fn core_options(
+    config: &chordsketch_chordpro::config::Config,
+    transpose: i8,
+) -> chordsketch_chordpro::RenderOptions {
+    chordsketch_chordpro::RenderOptions::new()
+        .with_transpose(transpose)
+        .with_config(config.clone())
+}
+
 /// Forward each warning in a [`RenderResult`] to `console.warn` and
 /// unwrap the output. Single source of truth for the warning side
 /// effect, called by both [`do_render_string`] and [`do_render_bytes`].
@@ -88,12 +98,12 @@ pub(crate) fn do_render_string(
     transpose: i8,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<String>,
 ) -> String {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, &core_options(config, transpose))
+    }))
 }
 
 /// Parse input and render songs to bytes (PDF). See [`do_render_string`].
@@ -109,12 +119,12 @@ pub(crate) fn do_render_bytes(
     transpose: i8,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<Vec<u8>>,
 ) -> Vec<u8> {
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    flush_warnings(render_fn(&songs, transpose, config))
+    flush_warnings(render_lenient(input, |songs| {
+        render_fn(songs, &core_options(config, transpose))
+    }))
 }
 
 /// Pure-Rust core for the `*_with_warnings` family: parse + render +
@@ -125,13 +135,13 @@ pub(crate) fn render_string_with_warnings_core(
     opts: &RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<String>,
 ) -> Result<(String, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = render_fn(&songs, opts.transpose, &config);
+    let result = render_lenient(input, |songs| {
+        render_fn(songs, &core_options(&config, opts.transpose))
+    });
     Ok((result.output, result.warnings))
 }
 
@@ -146,73 +156,39 @@ pub(crate) fn render_bytes_with_warnings_core(
     opts: &RenderOptions,
     render_fn: fn(
         &[chordsketch_chordpro::ast::Song],
-        i8,
-        &chordsketch_chordpro::config::Config,
+        &chordsketch_chordpro::RenderOptions,
     ) -> RenderResult<Vec<u8>>,
 ) -> Result<(Vec<u8>, Vec<Warning>), BindingError> {
     let config = resolve_config_inner(opts)?;
-    let songs = chordsketch_chordpro::parse_multi_lenient(input).into_songs();
-    let result = render_fn(&songs, opts.transpose, &config);
+    let result = render_lenient(input, |songs| {
+        render_fn(songs, &core_options(&config, opts.transpose))
+    });
     Ok((result.output, result.warnings))
 }
 
-/// Look up an SVG chord diagram for the given chord name and
-/// instrument. Pure-Rust core that [`bindings::chord_diagram_svg`] and
-/// [`bindings::chord_diagram_svg_with_defines`] both delegate to.
-///
-/// `instrument` accepts (case-insensitive): `"guitar"`, `"ukulele"`
-/// (alias `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`).
-///
-/// Returns `Result<_, String>` (not `Result<_, JsValue>`) so unit
-/// tests can exercise every match arm without constructing a
-/// `JsValue` — `JsValue::Drop` calls a wasm-bindgen-imported function
-/// that panics on non-wasm32 targets. Sister-site to the NAPI binding's
-/// `chord_diagram_svg_inner` and the FFI binding's
-/// `chord_diagram_svg_with_defines`.
+/// What a chord diagram is drawn with, as `bindings` reads it from the
+/// options object.
+#[derive(Default)]
+pub(crate) struct ChordDiagramOptions {
+    /// Song-level `{define}` voicings as `(name, raw)`, consulted before the
+    /// built-in database.
+    pub(crate) defines: Vec<(String, String)>,
+    /// `"vertical"` (default) or `"horizontal"`.
+    pub(crate) orientation: Option<String>,
+    /// Draw the smaller above-a-lyric layout.
+    pub(crate) compact: bool,
+}
+
+/// Pure-Rust core of [`bindings::chord_diagram_svg`]. `Ok(None)` when the
+/// voicing database has no entry for the chord.
 pub(crate) fn chord_diagram_svg_inner(
     chord: &str,
     instrument: &str,
-    defines: &[(String, String)],
-) -> Result<Option<String>, BindingError> {
-    chord_diagram_svg_inner_with_orientation(chord, instrument, defines, None)
-}
-
-/// Variant of [`chord_diagram_svg_inner`] that accepts a diagram
-/// orientation as a string — the wire-level shape exposed to wasm /
-/// NAPI / FFI consumers so every binding surface honours the same
-/// orientation knob.
-///
-/// `None` falls back to the project default (vertical layout). A string other
-/// than `"vertical"` or `"horizontal"` is an error.
-pub(crate) fn chord_diagram_svg_inner_with_orientation(
-    chord: &str,
-    instrument: &str,
-    defines: &[(String, String)],
-    orientation: Option<&str>,
-) -> Result<Option<String>, BindingError> {
-    chord_diagram_svg_inner_with_options(chord, instrument, defines, orientation, false)
-}
-
-/// Variant of [`chord_diagram_svg_inner_with_orientation`] that also takes
-/// the chordsketch compact-size flag.
-///
-/// `compact == true` selects [`DiagramSize::Compact`] — the smaller
-/// above-a-lyric layout used by the `{diagrams: inline}` / `{diagrams:
-/// hover}` modes — for both fretted and keyboard diagrams. `false`
-/// reproduces the regular-size output exactly. `compact` is a plain bool
-/// here (rather than the core `DiagramSize` enum) to keep this wire-shape
-/// layer dependency-light, matching the already-stringly `orientation`
-/// argument; it is mapped to `DiagramSize` immediately below.
-pub(crate) fn chord_diagram_svg_inner_with_options(
-    chord: &str,
-    instrument: &str,
-    defines: &[(String, String)],
-    orientation: Option<&str>,
-    compact: bool,
+    options: &ChordDiagramOptions,
 ) -> Result<Option<String>, BindingError> {
     use chordsketch_chordpro::chord_diagram::DiagramSize;
 
-    let size = if compact {
+    let size = if options.compact {
         DiagramSize::Compact
     } else {
         DiagramSize::Regular
@@ -220,8 +196,8 @@ pub(crate) fn chord_diagram_svg_inner_with_options(
     Ok(chordsketch_chordpro::diagram_instrument::render_svg(
         chord,
         instrument,
-        defines,
-        binding_error::check_orientation(orientation)?,
+        &options.defines,
+        binding_error::check_orientation(options.orientation.as_deref())?,
         size,
     )?)
 }
@@ -247,7 +223,7 @@ pub(crate) fn chord_pitches_inner(chord: &str) -> Option<Vec<u8>> {
 /// runs the same lookup chain as the SVG renderer, so the audited pitches are
 /// exactly the pitches of the drawn shape (per-string for fretted instruments,
 /// highlighted keys for keyboard). `frets_shown` is fixed at `5` to match the
-/// SVG path in [`chord_diagram_svg_inner_with_options`], so a diagram and its
+/// SVG path in [`chord_diagram_svg_inner`], so a diagram and its
 /// audio resolve to the same voicing. Sister-site to the NAPI
 /// `diagram_pitches_inner` and the FFI binding's `diagram_pitches`.
 ///
@@ -363,24 +339,14 @@ pub(crate) struct DirectiveInfoPayload {
 /// Maps the core directive catalog into the serializable payload shape.
 /// Native helper shared by the wasm wrapper and unit tests.
 pub(crate) fn do_list_directives() -> Vec<DirectiveInfoPayload> {
-    use chordsketch_chordpro::directive_catalog::{self, DirectiveValueKind};
-    directive_catalog::directives()
+    chordsketch_chordpro::directive_catalog::directives()
         .iter()
-        .map(|d| {
-            let (value_kind, values) = match d.value {
-                DirectiveValueKind::None => ("none", Vec::new()),
-                DirectiveValueKind::FreeForm => ("freeform", Vec::new()),
-                DirectiveValueKind::Enum(vs) => {
-                    ("enum", vs.iter().map(|v| (*v).to_string()).collect())
-                }
-            };
-            DirectiveInfoPayload {
-                name: d.name.to_string(),
-                aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
-                value_kind: value_kind.to_string(),
-                values,
-                summary: d.summary.to_string(),
-            }
+        .map(|d| DirectiveInfoPayload {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
         })
         .collect()
 }
@@ -413,158 +379,23 @@ pub(crate) fn validate_inner(input: &str) -> Vec<ValidationErrorPayload> {
 
 // ---- ChordPro parse-to-AST binding -----------------------------
 
-/// Tuple returned by [`do_parse_chordpro`]. Carried as a type
-/// alias so callers do not trip clippy's `type_complexity` lint
-/// and so the React-binding plumbing in `bindings.rs` has a
-/// single source of truth for the shape.
-///
-/// Fields, in order:
-///
-/// - `String` — the AST JSON document.
-/// - `Vec<Warning>` — recoverable lenient-parser warnings.
-/// - `Option<String>` — the song-primary `{key}` as it sounds where it is
-///   declared; `None` when that is the authored key or it cannot be parsed.
-pub(crate) type ParseChordproPayload = (String, Vec<Warning>, Option<String>);
+/// The AST JSON document and the warnings, in that order.
+pub(crate) type ParseChordproPayload = (String, Vec<Warning>);
 
-/// The song-primary `{key}` as displayed at the position that declares it.
-fn sounding_primary_key(
-    song: &chordsketch_chordpro::ast::Song,
-    walked: &chordsketch_chordpro::internal::song_walk::TransposedSong,
-    transpose_at_top: &chordsketch_chordpro::internal::song_walk::SongTranspose,
-) -> Option<String> {
-    use chordsketch_chordpro::ast::{DirectiveKind, Line};
-    let declaration = song.lines.iter().rposition(
-        |line| matches!(line, Line::Directive(d) if d.kind == DirectiveKind::Key && d.value.is_some()),
-    );
-    if let Some(index) = declaration {
-        return walked.sounding_keys.get(&index).cloned();
-    }
-    let top = transpose_at_top.at(&song.metadata);
-    let authored = song.metadata.key.as_deref()?;
-    top.key(authored)
-        .filter(|sounding| !top.is_identity() && sounding != authored)
-}
-
-/// Normalise every `{key}` directive value — and the `metadata.key` / `keys`
-/// views — to its canonical spelling for the React AST.
-/// Recognised human key spellings (`Gm`, `Gmin`, `C Dorian`, …) collapse to
-/// their spelled-out canonical form (`G minor`, `G minor`, `C dorian`); values
-/// that are not keys (chord extensions, no note-letter root) are left untouched
-/// so the JSX walker renders them verbatim. The editor textarea is unaffected —
-/// only the AST the preview renders from is normalised.
-fn canonicalize_key_directives(song: &mut chordsketch_chordpro::ast::Song) {
-    use chordsketch_chordpro::ast::{DirectiveKind, Line};
-    fn canon(v: &str) -> Option<String> {
-        chordsketch_chordpro::parse_key(v).map(|k| k.to_string())
-    }
-    for line in &mut song.lines {
-        if let Line::Directive(directive) = line {
-            let is_key = match &directive.kind {
-                DirectiveKind::Key => true,
-                DirectiveKind::Meta(name) => name.eq_ignore_ascii_case("key"),
-                _ => false,
-            };
-            if is_key && let Some(canonical) = directive.value.as_deref().and_then(canon) {
-                directive.value = Some(canonical);
-            }
-        }
-    }
-    if let Some(canonical) = song.metadata.key.as_deref().and_then(canon) {
-        song.metadata.key = Some(canonical);
-    }
-    for entry in &mut song.metadata.keys {
-        if let Some(canonical) = canon(entry) {
-            *entry = canonical;
-        }
-    }
-}
-
-/// Run the ChordPro source → AST JSON pipeline; native helper used
-/// by the wasm wrapper and Rust unit tests. The pipeline:
-///
-///   1. `chordsketch_chordpro::parse_lenient_with_options` —
-///      collects parse warnings non-fatally; the lenient flavour
-///      always returns an AST plus a warnings vector, so the only
-///      `Err` paths are pre-parser preconditions enforced by
-///      `parse_lenient_with_options` itself.
-///   2. `chordsketch_chordpro::internal::song_walk::transpose_walk`, applied AFTER
-///      parse, so capo, the requested transpose and the song's own
-///      `{transpose}` directives reach the AST exactly as they reach the
-///      Rust HTML / PDF / text renderers.
-///   3. `chordsketch_chordpro::json::ToJson::to_json_string` — the
-///      hand-rolled, zero-dep serialiser the
-///      `@chordsketch/react` AST → JSX walker consumes.
+/// Pure-Rust core of [`bindings::parse_chordpro`] and
+/// [`bindings::parse_chordpro_with_warnings`].
 pub(crate) fn do_parse_chordpro(
     input: &str,
     options: Option<&RenderOptions>,
 ) -> Result<ParseChordproPayload, BindingError> {
-    use chordsketch_chordpro::json::ToJson;
-
-    // The AST does not depend on the configuration, but a configuration the
-    // renderers would reject is rejected here too.
-    if let Some(opts) = options {
-        resolve_config_inner(opts)?;
-    }
-
-    let parse_options = chordsketch_chordpro::ParseOptions::default();
-    let parse_result = chordsketch_chordpro::parse_lenient_with_options(input, &parse_options);
-    // The lenient parser exposes recoverable issues as `errors` —
-    // the structural recovery happens inline. Surface them to the
-    // React preview as `warnings` so they ride alongside the AST
-    // without aborting the render.
-    let mut warnings: Vec<Warning> = parse_result
-        .errors
-        .iter()
-        .map(|e| Warning::new(WarningKind::ParseError, e.to_string()).at(e.span.start))
-        .collect();
-
-    let mut song = parse_result.song;
-    // Render the canonical key on the React surface too:
-    // the editor textarea keeps whatever the user typed, but the AST the JSX
-    // walker renders from carries the canonical spelling, so a `{key: Gm}` chip
-    // shows `G minor` (and a transposed chip its canonical transposed value).
-    // Only the displayed AST is normalised here — recognised key spellings
-    // collapse to `G minor` / `G major` / `C dorian`; values that aren't keys
-    // (chord extensions, no note root) are left verbatim. Done before the
-    // transpose + map build below so every downstream key surface (header,
-    // per-directive map) agrees.
-    canonicalize_key_directives(&mut song);
-    let cli_transpose = options.map(|o| o.transpose).unwrap_or(0);
-    let config = options
-        .map(resolve_config_inner)
-        .transpose()?
-        .unwrap_or_else(chordsketch_chordpro::config::Config::defaults);
-    // Mirror the Rust renderers' validate_capo invocation so the
-    // React preview surfaces the same "{capo} value N out of range"
-    // diagnostic instead of going silent. The renderer code path emits this
-    // warning at the top of render_song_impl; the wasm parse path
-    // is the React surface's equivalent entry point.
-    chordsketch_chordpro::internal::render_result::validate_capo(&song, &mut warnings);
-    // Mirror the Rust renderers' validate_keys invocation so the React preview
-    // surfaces the same "{key} value … is not a valid key" diagnostic.
-    // The lenient key
-    // spellings (`G minor`, `Gmin`, …) are accepted and canonicalised above, so
-    // this warns only for values that are not keys at all (chord extensions
-    // like `{key: G7}`, non-note roots like `{key: H}`), which render verbatim.
-    chordsketch_chordpro::internal::render_result::validate_keys(&song, &mut warnings);
-    // Mirror the Rust renderers' validate_ambiguous_chords invocation so the
-    // React preview flags ambiguous chord notation (`G13`, `C(9)`) and points
-    // the editor user at the explicit spelling. The editor never *produces* these forms, but a song
-    // loaded from elsewhere may carry them.
-    chordsketch_chordpro::internal::render_result::validate_ambiguous_chords(&song, &mut warnings);
-    let transpose_at_top = chordsketch_chordpro::internal::song_walk::SongTranspose::new(
-        &song,
-        &config,
-        cli_transpose,
-        &mut warnings,
+    let default_options = RenderOptions::default();
+    let options = options.unwrap_or(&default_options);
+    let parsed = chordsketch_chordpro::json::parse_to_json(
+        input,
+        &resolve_config_inner(options)?,
+        options.transpose,
     );
-    let walked = chordsketch_chordpro::internal::song_walk::transpose_walk(
-        &song,
-        transpose_at_top.clone(),
-        &mut warnings,
-    );
-    let transposed_key = sounding_primary_key(&song, &walked, &transpose_at_top);
-    Ok((walked.to_json_string(), warnings, transposed_key))
+    Ok((parsed.json, parsed.warnings))
 }
 
 // ---- iReal Pro conversion bindings (#2067 Phase 1) ----
@@ -631,7 +462,10 @@ pub(crate) fn do_convert_irealb_to_chordpro_text(
 
 /// Map a core conversion result onto the wasm surface.
 fn conversion_result(
-    result: Result<chordsketch_convert::strings::ConvertedText, String>,
+    result: Result<
+        chordsketch_convert::strings::ConvertedText,
+        chordsketch_convert::ConversionError,
+    >,
 ) -> Result<ConversionWithWarnings, BindingError> {
     result
         .map(|c| ConversionWithWarnings {
@@ -654,26 +488,36 @@ pub(crate) fn do_render_ireal_svg(input: &str) -> Result<String, BindingError> {
 /// Run the iReal URL → AST JSON pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_parse_irealb(input: &str) -> Result<String, BindingError> {
-    use chordsketch_ireal::json::ToJson;
-    let song = chordsketch_ireal::parse(input).map_err(BindingError::conversion_failed)?;
-    Ok(song.to_json_string())
+    let (songs, name) =
+        chordsketch_ireal::parse_collection(input).map_err(BindingError::conversion_failed)?;
+    Ok(chordsketch_ireal::json::collection_to_json(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Run the AST JSON → iReal URL pipeline; native helper used by the
 /// wasm wrapper and by Rust unit tests.
 pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, BindingError> {
-    use chordsketch_ireal::json::FromJson;
-    let song = chordsketch_ireal::IrealSong::from_json_str(input)
-        .map_err(BindingError::invalid_ast_json)?;
-    Ok(chordsketch_ireal::irealb_serialize(&song))
+    use chordsketch_ireal::json::{DocumentError, collection_from_json};
+    let (songs, name) = collection_from_json(input).map_err(|error| match error {
+        DocumentError::UnsupportedVersion { .. } => {
+            BindingError::invalid_argument(error.to_string())
+        }
+        _ => BindingError::invalid_ast_json(error),
+    })?;
+    Ok(chordsketch_ireal::serialize_collection(
+        &songs,
+        name.as_deref(),
+    ))
 }
 
 /// Decompose an iReal Pro chord (passed as the JSON shape that
 /// [`bindings::parse_irealb`] emits inside `BarChord.chord`) into
 /// the engraved typography spans the chart should render.
 ///
-/// Output JSON shape — `{ "spans": [{ "kind": "Root" | "Accidental"
-/// | "Extension" | "Slash" | "Bass", "text": "<glyph>" }, …] }`.
+/// Output JSON shape — `{ "formatVersion": 1, "spans": [{ "kind": "Root"
+/// | "Accidental" | "Extension" | "Slash" | "Bass", "text": "<glyph>" }, …] }`.
 ///
 /// The shorthand-to-glyph translation (`^→Δ`, `h→ø`, `o→°`, `-→−`,
 /// `b→♭`, `#→♯`) lives inside
@@ -688,53 +532,8 @@ pub(crate) fn do_serialize_irealb(input: &str) -> Result<String, BindingError> {
 /// AST-shaped JSON. The `JsValue` mapping is done by the wrapper
 /// in [`bindings::chord_typography`].
 pub(crate) fn do_chord_typography(chord_json: &str) -> Result<String, BindingError> {
-    use chordsketch_ireal::json::FromJson;
-    let value = chordsketch_ireal::json::parse_json(chord_json)
-        .map_err(|e| BindingError::invalid_argument(format!("invalid chord JSON: {e}")))?;
-    let chord = chordsketch_ireal::Chord::from_json_value(&value)
-        .map_err(|e| BindingError::invalid_argument(format!("invalid chord shape: {e}")))?;
-    let typography = chordsketch_render_ireal::chord_to_typography(&chord);
-    let mut out = String::with_capacity(64);
-    out.push_str("{\"spans\":[");
-    for (i, span) in typography.spans.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"kind\":\"");
-        out.push_str(match span.kind {
-            chordsketch_render_ireal::SpanKind::Root => "Root",
-            chordsketch_render_ireal::SpanKind::Accidental => "Accidental",
-            chordsketch_render_ireal::SpanKind::Extension => "Extension",
-            chordsketch_render_ireal::SpanKind::Slash => "Slash",
-            chordsketch_render_ireal::SpanKind::Bass => "Bass",
-        });
-        out.push_str("\",\"text\":");
-        json_escape_into(&span.text, &mut out);
-        out.push('}');
-    }
-    out.push_str("]}");
-    Ok(out)
-}
-
-/// Minimal JSON string escaper for the typography output. Mirrors
-/// the escape semantics used by the iReal serializer's
-/// `write_str` so cross-binding behaviour stays consistent.
-fn json_escape_into(s: &str, out: &mut String) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    chordsketch_render_ireal::chord_typography_json(chord_json)
+        .map_err(|e| BindingError::invalid_argument(format!("invalid chord JSON: {e}")))
 }
 
 /// Run the iReal PNG-rasterise pipeline; native helper used by the
@@ -772,6 +571,14 @@ pub(crate) fn do_render_ireal_pdf(input: &str) -> Result<Vec<u8>, BindingError> 
 mod tests {
     use super::*;
 
+    fn first_transposed_key(json: &str) -> Option<String> {
+        let (_, rest) = json
+            .split_once("\"transposedKey\":")
+            .expect("every song carries transposedKey");
+        rest.strip_prefix('"')
+            .map(|key| key[..key.find('"').expect("closing quote")].to_string())
+    }
+
     #[test]
     fn the_type_declarations_list_every_warning_kind() {
         let declarations = include_str!("bindings.rs");
@@ -781,7 +588,10 @@ mod tests {
             .and_then(|rest| rest.split(';').next())
             .expect("bindings.rs declares the WarningKind union");
         let listed: Vec<&str> = union.split('\'').skip(1).step_by(2).collect();
-        let known: Vec<&str> = WarningKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        let known: Vec<&str> = chordsketch_chordpro::warning::WarningKind::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect();
         assert_eq!(listed, known);
     }
 
@@ -803,34 +613,49 @@ mod tests {
     }
 
     #[test]
+    fn an_unclosed_block_is_reported_to_the_ast_consumer() {
+        let (_, warnings) = do_parse_chordpro("{start_of_svg}\n[C]kept", None).unwrap();
+        let payload = warning_payloads(warnings);
+        assert_eq!(payload[0].kind, "unclosed-section");
+        assert_eq!(payload[0].line, Some(1));
+    }
+
+    #[test]
     fn a_parse_warning_reaches_the_payload_with_its_kind_and_position() {
-        let (_, warnings, _) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
+        let (_, warnings) = do_parse_chordpro("{title: T}\n[G", None).unwrap();
         let payload = warning_payloads(warnings);
         assert_eq!(payload[0].kind, "parse-error");
         assert_eq!(payload[0].line, Some(2));
         assert!(payload[0].column.is_some());
     }
-    use crate::bindings::{render_html, render_html_body, render_html_css, render_text, version};
+    use crate::bindings::version;
 
-    #[cfg(feature = "png-pdf")]
-    use crate::bindings::render_pdf;
+    fn render_html(input: &str) -> String {
+        do_render_string(
+            input,
+            &chordsketch_chordpro::config::Config::defaults(),
+            0,
+            chordsketch_render_html::render_songs,
+        )
+    }
 
     const MINIMAL_INPUT: &str = "{title: Test}\n[C]Hello";
 
     #[test]
     fn test_render_html_returns_content() {
-        let result = render_html(MINIMAL_INPUT);
-        assert!(result.is_ok());
-        let html = result.unwrap();
+        let html = render_html(MINIMAL_INPUT);
         assert!(!html.is_empty());
         assert!(html.contains("Test"));
     }
 
     #[test]
     fn test_render_text_returns_content() {
-        let result = render_text(MINIMAL_INPUT);
-        assert!(result.is_ok());
-        let text = result.unwrap();
+        let text = do_render_string(
+            MINIMAL_INPUT,
+            &chordsketch_chordpro::config::Config::defaults(),
+            0,
+            chordsketch_render_text::render_songs,
+        );
         assert!(!text.is_empty());
         assert!(text.contains("Test"));
     }
@@ -838,9 +663,12 @@ mod tests {
     #[cfg(feature = "png-pdf")]
     #[test]
     fn test_render_pdf_returns_bytes() {
-        let result = render_pdf(MINIMAL_INPUT);
-        assert!(result.is_ok());
-        let bytes = result.unwrap();
+        let bytes = do_render_bytes(
+            MINIMAL_INPUT,
+            &chordsketch_chordpro::config::Config::defaults(),
+            0,
+            chordsketch_render_pdf::render_songs,
+        );
         assert!(!bytes.is_empty());
         // PDF files start with %PDF
         assert!(bytes.starts_with(b"%PDF"));
@@ -849,13 +677,17 @@ mod tests {
     #[test]
     fn test_empty_input_returns_ok() {
         // Lenient parser produces an empty song even for blank input.
-        let result = render_html("");
-        assert!(result.is_ok());
+        assert!(!render_html("").is_empty());
     }
 
     #[test]
     fn test_render_html_body_omits_document_envelope() {
-        let body = render_html_body(MINIMAL_INPUT).unwrap();
+        let body = do_render_string(
+            MINIMAL_INPUT,
+            &chordsketch_chordpro::config::Config::defaults(),
+            0,
+            chordsketch_render_html::render_songs_body,
+        );
         // Body-only contract — none of the document-level wrappers
         // emitted by `render_html` may appear here.
         assert!(!body.contains("<!DOCTYPE"));
@@ -874,7 +706,7 @@ mod tests {
 
     #[test]
     fn test_render_html_css_returns_canonical_block() {
-        let css = render_html_css();
+        let css = chordsketch_render_html::css(&chordsketch_chordpro::config::Config::defaults());
         // Pin the load-bearing selectors that make the
         // chord-over-lyrics layout work.
         assert!(css.contains(".chord-block"));
@@ -882,7 +714,7 @@ mod tests {
         // The full-document renderer embeds *exactly* this string —
         // assert lockstep so future divergence between the WASM
         // export and the embedded copy is caught immediately.
-        let full = render_html(MINIMAL_INPUT).unwrap();
+        let full = render_html(MINIMAL_INPUT);
         assert!(full.contains(&css));
     }
 
@@ -978,6 +810,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_with_warnings_cores_report_syntax_errors_with_their_position() {
+        let input = "{title: T}\n[C]kept\n[G]lost [Am line";
+        let opts = RenderOptions::default();
+        let (_, text) =
+            render_string_with_warnings_core(input, &opts, chordsketch_render_text::render_songs)
+                .unwrap();
+        let (_, pdf) =
+            render_bytes_with_warnings_core(input, &opts, chordsketch_render_pdf::render_songs)
+                .unwrap();
+        for warnings in [text, pdf] {
+            let position = warnings
+                .iter()
+                .find(|w| w.kind == chordsketch_chordpro::warning::WarningKind::ParseError)
+                .and_then(|w| w.position)
+                .expect("a parse-error warning with a position");
+            assert_eq!((position.line, position.column), (3, 9));
+        }
+    }
+
     // -- *_with_warnings captures structured output (#1827) ----------------
     //
     // The `#[wasm_bindgen]` wrappers `render_*_with_warnings` call
@@ -994,17 +846,15 @@ mod tests {
     fn test_with_warnings_core_renderers_return_output_and_empty_warnings_on_clean_input() {
         let parse = chordsketch_chordpro::parse_multi_lenient(MINIMAL_INPUT);
         let songs: Vec<_> = parse.results.into_iter().map(|r| r.song).collect();
-        let text = chordsketch_render_text::render_songs_with_warnings(
+        let text = chordsketch_render_text::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(!text.output.is_empty());
         assert!(text.warnings.is_empty());
-        let html = chordsketch_render_html::render_songs_with_warnings(
+        let html = chordsketch_render_html::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(html.output.contains("<html"));
         assert!(html.warnings.is_empty());
@@ -1020,10 +870,9 @@ mod tests {
     fn test_with_warnings_pdf_renderer_returns_pdf_bytes_on_clean_input() {
         let parse = chordsketch_chordpro::parse_multi_lenient(MINIMAL_INPUT);
         let songs: Vec<_> = parse.results.into_iter().map(|r| r.song).collect();
-        let pdf = chordsketch_render_pdf::render_songs_with_warnings(
+        let pdf = chordsketch_render_pdf::render_songs(
             &songs,
-            0,
-            &chordsketch_chordpro::config::Config::defaults(),
+            &chordsketch_chordpro::RenderOptions::new(),
         );
         assert!(pdf.output.starts_with(b"%PDF"));
         assert!(pdf.warnings.is_empty());
@@ -1162,7 +1011,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_emits_ast_json() {
-        let (json, warnings, _transposed_key) =
+        let (json, warnings) =
             do_parse_chordpro("{title: My Song}\n[Am]Hello [G]world", None).unwrap();
         assert!(json.starts_with('{'), "expected JSON object, got: {json}");
         assert!(
@@ -1185,7 +1034,7 @@ mod tests {
         // The AST JSON carries each chord's real source column (#2634) so the
         // React chord editor does not re-derive it from escape-stripped text.
         // `[Am]` after the escaped `\[` sits at the true column 6, not 5.
-        let (json, _, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
+        let (json, _) = do_parse_chordpro("do\\[re[Am]mi", None).unwrap();
         assert!(
             json.contains("\"sourceColumn\":6"),
             "escape-safe chord column must reach the wasm payload, got: {json}"
@@ -1198,7 +1047,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         // C transposed up 2 semitones lands on D.
         assert!(
             json.contains("\"name\":\"D\""),
@@ -1212,7 +1061,7 @@ mod tests {
             transpose: 1,
             config: Some(r#"{"settings": {"transpose": 2}}"#.to_string()),
         };
-        let (json, _, _) = do_parse_chordpro("{transpose: 2f}\n[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("{transpose: 2f}\n[C]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"F\""),
             "config 2 + argument 1 + directive 2 must move C to F, got: {json}"
@@ -1225,7 +1074,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, _, _transposed_key) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("[C]Hello", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "transpose=0 must not alter chord names, got: {json}"
@@ -1234,7 +1083,7 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_empty_input_returns_empty_song() {
-        let (json, warnings, _transposed_key) = do_parse_chordpro("", None).unwrap();
+        let (json, warnings) = do_parse_chordpro("", None).unwrap();
         assert!(
             json.contains("\"lines\":[]"),
             "empty input must yield an empty lines array, got: {json}"
@@ -1252,8 +1101,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             json.contains("\"key\":\"G major\""),
             "original key stays on the AST, canonicalised, got: {json}"
@@ -1278,8 +1127,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key) =
-            do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{key: G7}\n[Gm]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             warnings
                 .iter()
@@ -1304,8 +1153,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, warnings, transposed_key) =
-            do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{key: G minor}\n[Gm]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             !warnings
                 .iter()
@@ -1325,7 +1174,7 @@ mod tests {
         // The `{meta: key …}` long form is canonicalised
         // for the React AST too, while a non-key directive (`{title}`) is left
         // alone.
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{title: T}\n{meta: key G minor}\n[Gm]Hi", None).unwrap();
         assert!(
             json.contains("\"key\":\"G minor\""),
@@ -1343,7 +1192,7 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{key: G}\n[G]Hello\n{key: D}\n[D]world", Some(&opts)).unwrap();
         assert!(json.contains("\"soundingKey\":\"A major\""), "got: {json}");
         assert!(json.contains("\"soundingKey\":\"E major\""), "got: {json}");
@@ -1353,7 +1202,8 @@ mod tests {
     fn test_parse_chordpro_applies_the_in_file_transpose_with_its_spelling() {
         for (suffix, names) in [("f", ["Eb", "Ab", "Bb"]), ("s", ["D#", "G#", "A#"])] {
             let source = format!("{{key: C}}\n{{transpose: 3{suffix}}}\n[C]one [F]two [G]three");
-            let (json, warnings, transposed_key) = do_parse_chordpro(&source, None).unwrap();
+            let (json, warnings) = do_parse_chordpro(&source, None).unwrap();
+            let transposed_key = first_transposed_key(&json);
             for name in names {
                 assert!(
                     json.contains(&format!("\"name\":\"{name}\"")),
@@ -1370,22 +1220,23 @@ mod tests {
 
     #[test]
     fn test_parse_chordpro_reports_the_key_declared_after_a_transpose_as_it_sounds() {
-        let (json, _warnings, transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{transpose: 3f}\n{key: C}\n[C]one", None).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert_eq!(transposed_key.as_deref(), Some("Eb major"));
         assert!(json.contains("\"soundingKey\":\"Eb major\""), "got: {json}");
     }
 
     #[test]
     fn test_parse_chordpro_applies_the_config_transpose_override() {
-        let (json, _warnings, _transposed_key) =
+        let (json, _warnings) =
             do_parse_chordpro("{+config.settings.transpose: 2}\n[C]one", None).unwrap();
         assert!(json.contains("\"name\":\"D\""), "got: {json}");
     }
 
     #[test]
     fn test_parse_chordpro_carries_the_recalled_chorus_when_it_sounds_different() {
-        let (json, _warnings, _transposed_key) = do_parse_chordpro(
+        let (json, _warnings) = do_parse_chordpro(
             "{start_of_chorus}\n[C]La\n{end_of_chorus}\n{transpose: 2}\n{chorus}",
             None,
         )
@@ -1412,7 +1263,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _) =
+        let (json, warnings) =
             do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"Bb\""),
@@ -1439,8 +1290,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _, transposed_key) =
-            do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
+        let (json, _) = do_parse_chordpro("{key: C}\n{capo: 2}\n[C]Hi", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             json.contains("\"name\":\"C\""),
             "cli=+2 - capo=2 must net 0 so [C] stays [C], got: {json}"
@@ -1464,7 +1315,7 @@ mod tests {
             transpose: i8::MIN,
             config: None,
         };
-        let (_, warnings, _) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
+        let (_, warnings) = do_parse_chordpro("{capo: 5}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             warnings
                 .iter()
@@ -1485,7 +1336,7 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (json, warnings, _) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
+        let (json, warnings) = do_parse_chordpro("{capo: 999}\n[C]Hi", Some(&opts)).unwrap();
         assert!(
             json.contains("\"name\":\"C\""),
             "out-of-range capo must fall back to a no-op offset, got: {json}"
@@ -1505,8 +1356,8 @@ mod tests {
                 transpose,
                 config: None,
             };
-            let (json, _warnings, transposed_key) =
-                do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
+            let (json, _warnings) = do_parse_chordpro("{key: C}\n[C]Hello", Some(&opts)).unwrap();
+            let transposed_key = first_transposed_key(&json);
             assert!(!json.contains("soundingKey"), "got: {json}");
             assert_eq!(transposed_key, None);
         }
@@ -1518,8 +1369,8 @@ mod tests {
             transpose: 0,
             config: None,
         };
-        let (_json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: G}\n[G]Hello", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             transposed_key.is_none(),
             "transpose=0 must not emit a transposed_key (avoids a redundant duplicate)"
@@ -1539,8 +1390,8 @@ mod tests {
             transpose: 2,
             config: None,
         };
-        let (json, _warnings, transposed_key) =
-            do_parse_chordpro("{key: ???}", Some(&opts)).unwrap();
+        let (json, _warnings) = do_parse_chordpro("{key: ???}", Some(&opts)).unwrap();
+        let transposed_key = first_transposed_key(&json);
         assert!(
             transposed_key.is_none(),
             "unparseable key must surface as `None` so the React surface can fall back, got: {transposed_key:?}"
@@ -1637,21 +1488,21 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_inner_guitar_known_chord_returns_svg() {
-        let svg = chord_diagram_svg_inner("C", "guitar", &[]).unwrap();
+        let svg = chord_diagram_svg_inner("C", "guitar", &ChordDiagramOptions::default()).unwrap();
         let svg = svg.expect("guitar C must have a built-in diagram");
         assert!(svg.contains("<svg"));
     }
 
     #[test]
     fn test_chord_diagram_svg_inner_ukulele_alias_resolves() {
-        let svg = chord_diagram_svg_inner("C", "uke", &[]).unwrap();
+        let svg = chord_diagram_svg_inner("C", "uke", &ChordDiagramOptions::default()).unwrap();
         assert!(svg.is_some(), "ukulele C must resolve via the uke alias");
     }
 
     #[test]
     fn test_chord_diagram_svg_inner_piano_keyboard_aliases_resolve() {
         for alias in ["piano", "keyboard", "keys"] {
-            let result = chord_diagram_svg_inner("C", alias, &[]);
+            let result = chord_diagram_svg_inner("C", alias, &ChordDiagramOptions::default());
             assert!(
                 result.is_ok(),
                 "{alias:?} must be accepted as a piano alias; got {result:?}"
@@ -1661,7 +1512,9 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_inner_unknown_chord_returns_none() {
-        let result = chord_diagram_svg_inner("XYZ-not-a-chord", "guitar", &[]).unwrap();
+        let result =
+            chord_diagram_svg_inner("XYZ-not-a-chord", "guitar", &ChordDiagramOptions::default())
+                .unwrap();
         assert!(result.is_none());
     }
 
@@ -1736,7 +1589,7 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_inner_charango_returns_a_diagram() {
-        let svg = chord_diagram_svg_inner("C", "Charango", &[])
+        let svg = chord_diagram_svg_inner("C", "Charango", &ChordDiagramOptions::default())
             .unwrap()
             .unwrap();
         assert!(svg.starts_with("<svg"), "{svg}");
@@ -1786,7 +1639,8 @@ mod tests {
 
     #[test]
     fn test_chord_diagram_svg_inner_unknown_instrument_errors() {
-        let err = chord_diagram_svg_inner("C", "harmonica", &[]).unwrap_err();
+        let err =
+            chord_diagram_svg_inner("C", "harmonica", &ChordDiagramOptions::default()).unwrap_err();
         assert!(
             err.message.contains("unknown instrument") && err.message.contains("harmonica"),
             "error must name the offending instrument; got {err:?}"
@@ -1796,7 +1650,7 @@ mod tests {
     #[test]
     fn test_chord_diagram_svg_inner_instrument_lookup_is_case_insensitive() {
         for variant in ["GUITAR", "Guitar", "gUiTaR"] {
-            let svg = chord_diagram_svg_inner("C", variant, &[])
+            let svg = chord_diagram_svg_inner("C", variant, &ChordDiagramOptions::default())
                 .unwrap_or_else(|e| panic!("case variant {variant:?} must not error; got {e:?}"));
             assert!(
                 svg.is_some(),
@@ -1852,7 +1706,7 @@ mod tests {
         let (output, warnings) = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_html::render_songs_with_warnings,
+            chordsketch_render_html::render_songs,
         )
         .unwrap();
         assert!(output.contains("<html"), "must emit a full HTML document");
@@ -1869,7 +1723,7 @@ mod tests {
         let (_output, warnings) = render_string_with_warnings_core(
             "{title: T}\n{transpose: 100}\n[C]Hello",
             &opts,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap();
         assert!(
@@ -1887,7 +1741,7 @@ mod tests {
         let err = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &opts,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap_err();
         assert!(
@@ -1901,7 +1755,7 @@ mod tests {
         let (output, _) = render_string_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         )
         .unwrap();
         // Text path emits no HTML envelope.
@@ -1915,7 +1769,7 @@ mod tests {
         let (bytes, warnings) = render_bytes_with_warnings_core(
             MINIMAL_INPUT,
             &RenderOptions::default(),
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         )
         .unwrap();
         assert!(bytes.starts_with(b"%PDF"));
@@ -1932,7 +1786,7 @@ mod tests {
         let err = render_bytes_with_warnings_core(
             MINIMAL_INPUT,
             &opts,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         )
         .unwrap_err();
         assert!(err.message.contains("not a known preset"));
@@ -1946,13 +1800,13 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         );
         let shifted = do_render_string(
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             2,
-            chordsketch_render_text::render_songs_with_warnings,
+            chordsketch_render_text::render_songs,
         );
         assert_ne!(zero, shifted, "transpose=2 must alter rendered text");
     }
@@ -1964,51 +1818,69 @@ mod tests {
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             0,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         );
         let shifted = do_render_bytes(
             MINIMAL_INPUT,
             &chordsketch_chordpro::config::Config::defaults(),
             2,
-            chordsketch_render_pdf::render_songs_with_warnings,
+            chordsketch_render_pdf::render_songs,
         );
         assert_ne!(zero, shifted, "transpose=2 must alter PDF byte stream");
         assert!(zero.starts_with(b"%PDF"));
     }
 
     // -----------------------------------------------------------------------
-    // chord_diagram_svg_inner_with_orientation (#2572) — sister to the napi
+    // chord_diagram_svg_inner with an orientation (#2572) — sister to the napi
     // and ffi inner-function tests so all three bindings exercise the
     // orientation dispatch path under native `cargo test`.
     // -----------------------------------------------------------------------
 
     #[test]
-    fn chord_diagram_svg_inner_with_orientation_horizontal_marks_class() {
-        let svg = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("horizontal"))
-            .unwrap()
-            .expect("Am voicing should resolve for guitar");
+    fn chord_diagram_svg_inner_orientation_horizontal_marks_class() {
+        let svg = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                orientation: Some("horizontal".to_string()),
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .expect("Am voicing should resolve for guitar");
         assert!(svg.contains("chord-diagram-horizontal"));
     }
 
     #[test]
-    fn chord_diagram_svg_inner_with_orientation_defaults_match_legacy() {
-        // Calling the orientation-aware path with all-None must produce
-        // byte-identical output to the legacy chord_diagram_svg_inner so
-        // pre-2572 callers see no behavioural drift across the bindings.
-        let legacy = chord_diagram_svg_inner("Am", "guitar", &[])
+    fn chord_diagram_svg_inner_orientation_defaults_to_vertical() {
+        let legacy = chord_diagram_svg_inner("Am", "guitar", &ChordDiagramOptions::default())
             .unwrap()
             .unwrap();
-        let oriented = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], None)
-            .unwrap()
-            .unwrap();
+        let oriented = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                orientation: Some("vertical".to_string()),
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(legacy, oriented);
     }
 
     #[test]
-    fn chord_diagram_svg_inner_with_orientation_unknown_orientation_errors() {
+    fn chord_diagram_svg_inner_orientation_unknown_orientation_errors() {
         // Sister to the ffi `unknown_orientation_is_an_invalid_argument` test.
-        let err = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], Some("nonsense"))
-            .unwrap_err();
+        let err = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                orientation: Some("nonsense".to_string()),
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap_err();
         assert_eq!(
             err.code,
             chordsketch_chordpro::binding_error::ErrorCode::InvalidArgument
@@ -2016,54 +1888,88 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // chord_diagram_svg_inner_with_options — the compact-size flag the
+    // chord_diagram_svg_inner with the compact-size flag the
     // chordsketch `{diagrams: inline}` / `{diagrams: hover}` modes use.
     // -----------------------------------------------------------------------
 
     #[test]
     fn chord_diagram_svg_inner_compact_marks_class() {
-        let svg = chord_diagram_svg_inner_with_options("Am", "guitar", &[], None, true)
-            .unwrap()
-            .expect("Am voicing should resolve for guitar");
+        let svg = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                compact: true,
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .expect("Am voicing should resolve for guitar");
         assert!(svg.contains("chord-diagram-compact"));
     }
 
     #[test]
-    fn chord_diagram_svg_inner_compact_false_matches_orientation_path() {
+    fn chord_diagram_svg_inner_compact_false_matches_default_path() {
         // compact=false must reproduce the regular orientation-aware output
         // exactly, so the new flag is additive for existing callers.
-        let regular = chord_diagram_svg_inner_with_orientation("Am", "guitar", &[], None)
+        let regular = chord_diagram_svg_inner("Am", "guitar", &ChordDiagramOptions::default())
             .unwrap()
             .unwrap();
-        let via_options = chord_diagram_svg_inner_with_options("Am", "guitar", &[], None, false)
-            .unwrap()
-            .unwrap();
+        let via_options = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                compact: false,
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(regular, via_options);
     }
 
     #[test]
     fn chord_diagram_svg_inner_compact_keyboard_marks_class() {
-        let svg = chord_diagram_svg_inner_with_options("C", "piano", &[], None, true)
-            .unwrap()
-            .expect("C voicing should resolve for piano");
+        let svg = chord_diagram_svg_inner(
+            "C",
+            "piano",
+            &ChordDiagramOptions {
+                compact: true,
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .expect("C voicing should resolve for piano");
         assert!(svg.contains("keyboard-diagram-compact"));
     }
 
     #[test]
     fn chord_diagram_svg_inner_compact_horizontal_marks_both_classes() {
-        let svg =
-            chord_diagram_svg_inner_with_options("Am", "guitar", &[], Some("horizontal"), true)
-                .unwrap()
-                .unwrap();
+        let svg = chord_diagram_svg_inner(
+            "Am",
+            "guitar",
+            &ChordDiagramOptions {
+                orientation: Some("horizontal".to_string()),
+                compact: true,
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert!(svg.contains("chord-diagram-horizontal"));
         assert!(svg.contains("chord-diagram-compact"));
     }
 
     #[test]
     fn chord_diagram_svg_inner_compact_unknown_chord_returns_none() {
-        let result =
-            chord_diagram_svg_inner_with_options("XYZ-not-a-chord", "guitar", &[], None, true)
-                .unwrap();
+        let result = chord_diagram_svg_inner(
+            "XYZ-not-a-chord",
+            "guitar",
+            &ChordDiagramOptions {
+                compact: true,
+                ..ChordDiagramOptions::default()
+            },
+        )
+        .unwrap();
         assert!(result.is_none());
     }
 
@@ -2122,6 +2028,60 @@ mod tests {
         assert!(do_directive_value_options("title").is_none());
         assert!(do_directive_value_options("not-a-directive").is_none());
     }
+
+    const WITH_SELECTORS: &str = "{title: T}\n{title-piano: For piano}\n\
+        {comment-piano: P}\n{ci-piano: I}\n{comment_box-piano: B}\n\
+        {start_of_chorus-piano}\n[C]keys\n{end_of_chorus}\n\
+        {comment-guitar: G}\nalways";
+    const AS_GUITAR: &str = "{title: T}\n#\n#\n#\n#\n#\n#\n#\n{comment: G}\nalways";
+    const AS_PIANO: &str = "{title: T}\n{title: For piano}\n\
+        {comment: P}\n{ci: I}\n{comment_box: B}\n\
+        {start_of_chorus}\n[C]keys\n{end_of_chorus}\n\
+        #\nalways";
+    const PIANO: &str = r#"{"instrument": {"type": "piano"}}"#;
+
+    fn options(config: Option<&str>) -> RenderOptions {
+        RenderOptions {
+            config: config.map(str::to_string),
+            ..RenderOptions::default()
+        }
+    }
+
+    #[test]
+    fn a_song_with_selectors_gives_the_ast_of_what_applies() {
+        for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let options = options(config);
+            let ast = |input: &str| do_parse_chordpro(input, Some(&options)).unwrap().0;
+            assert_eq!(ast(WITH_SELECTORS), ast(expected), "{config:?}");
+        }
+        let ast = |input: &str| do_parse_chordpro(input, None).unwrap().0;
+        assert_eq!(ast(WITH_SELECTORS), ast(AS_GUITAR));
+    }
+
+    #[test]
+    fn a_song_with_selectors_renders_what_applies() {
+        for (config, expected) in [(None, AS_GUITAR), (Some(PIANO), AS_PIANO)] {
+            let config = resolve_config_inner(&options(config)).unwrap();
+            for render in [
+                chordsketch_render_text::render_songs,
+                chordsketch_render_html::render_songs,
+            ] {
+                assert_eq!(
+                    do_render_string(WITH_SELECTORS, &config, 0, render),
+                    do_render_string(expected, &config, 0, render)
+                );
+            }
+            #[cfg(feature = "png-pdf")]
+            assert!(
+                do_render_bytes(
+                    WITH_SELECTORS,
+                    &config,
+                    0,
+                    chordsketch_render_pdf::render_songs
+                ) == do_render_bytes(expected, &config, 0, chordsketch_render_pdf::render_songs)
+            );
+        }
+    }
 }
 
 /// Integration tests that exercise the actual `#[wasm_bindgen]` ->
@@ -2135,20 +2095,15 @@ mod tests {
 #[cfg(all(test, target_arch = "wasm32"))]
 mod wasm_tests {
     use super::bindings::{
-        chord_diagram_svg, chord_diagram_svg_with_defines,
-        chord_diagram_svg_with_defines_orientation, chord_diagram_svg_with_orientation,
-        convert_irealb_to_chordpro_text, diagram_pitches, parse_chordpro_with_warnings,
-        parse_chordpro_with_warnings_and_options, parse_irealb, render_html,
-        render_html_css_with_options, render_html_with_options, render_html_with_warnings,
-        render_html_with_warnings_and_options, render_ireal_svg, render_text,
-        render_text_with_options, render_text_with_warnings, render_text_with_warnings_and_options,
+        chord_diagram_svg, convert_irealb_to_chordpro_text, diagram_pitches, parse_chordpro,
+        parse_chordpro_with_warnings, parse_irealb, render_html, render_html_css,
+        render_html_with_warnings, render_ireal_svg, render_text, render_text_with_warnings,
         serialize_irealb, start, validate, version,
     };
 
     #[cfg(feature = "png-pdf")]
     use super::bindings::{
-        render_ireal_pdf, render_ireal_png, render_pdf, render_pdf_with_options,
-        render_pdf_with_warnings, render_pdf_with_warnings_and_options,
+        render_ireal_pdf, render_ireal_png, render_pdf, render_pdf_with_warnings,
     };
 
     use js_sys::{Array, Reflect};
@@ -2157,48 +2112,46 @@ mod wasm_tests {
 
     const MINIMAL_INPUT: &str = "{title: Test}\n[C]Hello";
 
-    /// `render_html_with_options` accepts a real JS object and produces
+    /// `render_html` accepts a real JS object and produces
     /// HTML containing the rendered title. Exercises the
     /// `serde_wasm_bindgen::from_value` deserialization path that
     /// native tests bypass.
     #[wasm_bindgen_test]
-    fn render_html_with_options_object() {
+    fn render_html_options_object() {
         let opts = js_sys::Object::new();
         Reflect::set(&opts, &"transpose".into(), &JsValue::from(2)).unwrap();
         Reflect::set(&opts, &"config".into(), &JsValue::from_str("guitar")).unwrap();
-        let result = render_html_with_options(MINIMAL_INPUT, opts.into()).unwrap();
+        let result = render_html(MINIMAL_INPUT, opts.into()).unwrap();
         assert!(result.contains("Test"));
     }
 
-    /// `render_*_with_options(undefined)` is the spelling the no-options
-    /// entry points use to delegate. The deserializer treats `undefined`
-    /// as the default `RenderOptions`.
+    /// An `undefined` options argument selects the default `RenderOptions`.
     #[wasm_bindgen_test]
-    fn render_html_with_options_undefined() {
-        let result = render_html_with_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_html_options_undefined() {
+        let result = render_html(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         assert!(result.contains("Test"));
     }
 
     #[wasm_bindgen_test]
-    fn render_html_with_options_null() {
-        let result = render_html_with_options(MINIMAL_INPUT, JsValue::NULL).unwrap();
+    fn render_html_options_null() {
+        let result = render_html(MINIMAL_INPUT, JsValue::NULL).unwrap();
         assert!(result.contains("Test"));
     }
 
     /// A non-numeric `transpose` is rejected instead of being coerced.
     #[wasm_bindgen_test]
-    fn render_html_with_options_invalid_transpose_type() {
+    fn render_html_options_invalid_transpose_type() {
         let opts = object(&[("transpose", JsValue::from_str("not a number"))]);
-        let err = render_html_with_options(MINIMAL_INPUT, opts).unwrap_err();
+        let err = render_html(MINIMAL_INPUT, opts).unwrap_err();
         assert_eq!(thrown(&err).0, "InvalidArgument");
     }
 
     /// `NaN` and the infinities cannot be written in the shared JSON table.
     #[wasm_bindgen_test]
-    fn render_text_with_options_rejects_non_finite_transpose() {
+    fn render_text_options_rejects_non_finite_transpose() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let opts = object(&[("transpose", JsValue::from_f64(value))]);
-            let err = render_text_with_options(MINIMAL_INPUT, opts).unwrap_err();
+            let err = render_text(MINIMAL_INPUT, opts).unwrap_err();
             assert_eq!(thrown(&err).0, "InvalidArgument", "{value}");
         }
     }
@@ -2211,12 +2164,12 @@ mod wasm_tests {
             ("transpose", JsValue::UNDEFINED),
             ("config", JsValue::from_str("ukulele")),
         ]);
-        assert!(render_text_with_options(MINIMAL_INPUT, only_config).is_ok());
+        assert!(render_text(MINIMAL_INPUT, only_config).is_ok());
         let only_transpose = object(&[
             ("transpose", JsValue::from(2)),
             ("config", JsValue::UNDEFINED),
         ]);
-        assert!(render_text_with_options(MINIMAL_INPUT, only_transpose).is_ok());
+        assert!(render_text(MINIMAL_INPUT, only_transpose).is_ok());
     }
 
     /// The same table is run by the Node.js addon and the FFI crate.
@@ -2240,16 +2193,10 @@ mod wasm_tests {
     fn call_binding(call: &str, args: &Array) -> Result<(), JsValue> {
         let string = |index: u32| args.get(index).as_string().expect("string argument");
         match call {
-            "renderTextWithOptions" => render_text_with_options(&string(0), args.get(1)).map(drop),
-            "renderHtmlCssWithOptions" => render_html_css_with_options(args.get(0)).map(drop),
-            "chordDiagramSvg" => chord_diagram_svg(&string(0), &string(1)).map(drop),
-            "chordDiagramSvgWithDefines" => {
-                chord_diagram_svg_with_defines(&string(0), &string(1), args.get(2)).map(drop)
-            }
-            "chordDiagramSvgWithOrientation" => {
-                chord_diagram_svg_with_orientation(&string(0), &string(1), args.get(2).as_string())
-                    .map(drop)
-            }
+            "renderText" => render_text(&string(0), args.get(1)).map(drop),
+            "renderHtmlCss" => render_html_css(args.get(0)).map(drop),
+            "parseChordpro" => parse_chordpro(&string(0), args.get(1)).map(drop),
+            "chordDiagramSvg" => chord_diagram_svg(&string(0), &string(1), args.get(2)).map(drop),
             "diagramPitches" => diagram_pitches(&string(0), &string(1), args.get(2)).map(drop),
             "convertIrealbToChordproText" => convert_irealb_to_chordpro_text(&string(0)).map(drop),
             "renderIrealSvg" => render_ireal_svg(&string(0)).map(drop),
@@ -2281,7 +2228,7 @@ mod wasm_tests {
     /// Invalid `config` strings (neither a known preset nor valid RRJSON)
     /// produce a `JsValue` error string from `resolve_config`.
     #[wasm_bindgen_test]
-    fn render_html_with_options_invalid_config() {
+    fn render_html_options_invalid_config() {
         let opts = js_sys::Object::new();
         Reflect::set(
             &opts,
@@ -2289,7 +2236,7 @@ mod wasm_tests {
             &JsValue::from_str("{ not valid rrjson"),
         )
         .unwrap();
-        let result = render_html_with_options(MINIMAL_INPUT, opts.into());
+        let result = render_html(MINIMAL_INPUT, opts.into());
         assert!(result.is_err(), "invalid config should fail to resolve");
         let err = result.unwrap_err();
         let (code, msg) = thrown(&err);
@@ -2300,23 +2247,23 @@ mod wasm_tests {
         );
     }
 
-    /// `render_pdf_with_options` returns a `Uint8Array` (mapped from
+    /// `render_pdf` returns a `Uint8Array` (mapped from
     /// `Vec<u8>` by wasm-bindgen). Verify the magic header.
     #[cfg(feature = "png-pdf")]
     #[wasm_bindgen_test]
-    fn render_pdf_with_options_undefined_returns_pdf() {
-        let result = render_pdf_with_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_pdf_options_undefined_returns_pdf() {
+        let result = render_pdf(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         assert!(result.len() > 4);
         assert_eq!(&result[0..4], b"%PDF");
     }
 
-    // -- *_with_warnings_and_options (#1895) ------------------------------
+    // -- *_with_warnings with options (#1895) -----------------------------
 
-    /// `render_html_with_warnings_and_options(undefined)` degrades to the
+    /// `render_html_with_warnings(undefined)` degrades to the
     /// defaults path and returns `{ output, warnings }`.
     #[wasm_bindgen_test]
-    fn render_html_with_warnings_and_options_undefined() {
-        let v = render_html_with_warnings_and_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_html_with_warnings_options_undefined() {
+        let v = render_html_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         assert!(output.as_string().unwrap_or_default().contains("Test"));
         let warnings = js_sys::Reflect::get(&v, &"warnings".into()).unwrap();
@@ -2333,9 +2280,8 @@ mod wasm_tests {
     /// option is actually wired through to the renderer rather than
     /// silently ignored.
     #[wasm_bindgen_test]
-    fn render_html_with_warnings_and_options_transpose_differs() {
-        let no_opts =
-            render_html_with_warnings_and_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_html_with_warnings_options_transpose_differs() {
+        let no_opts = render_html_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let base = js_sys::Reflect::get(&no_opts, &"output".into())
             .unwrap()
             .as_string()
@@ -2343,7 +2289,7 @@ mod wasm_tests {
 
         let opts = js_sys::Object::new();
         Reflect::set(&opts, &"transpose".into(), &JsValue::from(2)).unwrap();
-        let transposed = render_html_with_warnings_and_options(MINIMAL_INPUT, opts.into()).unwrap();
+        let transposed = render_html_with_warnings(MINIMAL_INPUT, opts.into()).unwrap();
         let shifted = js_sys::Reflect::get(&transposed, &"output".into())
             .unwrap()
             .as_string()
@@ -2356,9 +2302,9 @@ mod wasm_tests {
     }
 
     /// Invalid `config` strings surface through the same `JsValue` error
-    /// channel as `render_*_with_options`.
+    /// channel as the `render_*` exports.
     #[wasm_bindgen_test]
-    fn render_html_with_warnings_and_options_invalid_config() {
+    fn render_html_with_warnings_options_invalid_config() {
         let opts = js_sys::Object::new();
         Reflect::set(
             &opts,
@@ -2366,7 +2312,7 @@ mod wasm_tests {
             &JsValue::from_str("{ not valid rrjson"),
         )
         .unwrap();
-        let result = render_html_with_warnings_and_options(MINIMAL_INPUT, opts.into());
+        let result = render_html_with_warnings(MINIMAL_INPUT, opts.into());
         assert!(result.is_err(), "invalid config should fail to resolve");
     }
 
@@ -2374,8 +2320,8 @@ mod wasm_tests {
     /// a quick smoke test so a future refactor that forgets to plumb
     /// `opts.transpose` in one variant fails loudly.
     #[wasm_bindgen_test]
-    fn render_text_with_warnings_and_options_smoke() {
-        let v = render_text_with_warnings_and_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_text_with_warnings_options_smoke() {
+        let v = render_text_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         assert!(output.as_string().unwrap_or_default().contains("Test"));
         let warnings = js_sys::Reflect::get(&v, &"warnings".into()).unwrap();
@@ -2389,8 +2335,8 @@ mod wasm_tests {
     /// through the options-aware `*_with_warnings` path.
     #[cfg(feature = "png-pdf")]
     #[wasm_bindgen_test]
-    fn render_pdf_with_warnings_and_options_returns_pdf_bytes() {
-        let v = render_pdf_with_warnings_and_options(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
+    fn render_pdf_with_warnings_options_returns_pdf_bytes() {
+        let v = render_pdf_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         let bytes = js_sys::Uint8Array::from(output);
         assert!(bytes.length() > 4);
@@ -2409,16 +2355,14 @@ mod wasm_tests {
 
     // -- *_with_warnings (no-options) at the JsValue boundary (#1894) -----
     //
-    // The `*_and_options` siblings above already exercise the options
-    // path; these tests pin the plain no-options entry points so a
-    // future refactor of the delegation shape can't silently drop the
-    // `{ output, warnings }` shape or the Uint8Array payload type.
+    // These pin the `{ output, warnings }` shape and the `Uint8Array` payload
+    // type when no options are passed.
 
     /// `renderTextWithWarnings` returns `{ output: string, warnings: ChordSketchWarning[] }`
     /// at the JS boundary. Clean input → empty warnings array.
     #[wasm_bindgen_test]
     fn render_text_with_warnings_returns_object_with_output_and_warnings() {
-        let v = render_text_with_warnings(MINIMAL_INPUT).unwrap();
+        let v = render_text_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         assert!(
             output.is_string(),
@@ -2451,7 +2395,7 @@ mod wasm_tests {
     /// `renderHtmlWithWarnings` — same structural check.
     #[wasm_bindgen_test]
     fn render_html_with_warnings_returns_object_with_output_and_warnings() {
-        let v = render_html_with_warnings(MINIMAL_INPUT).unwrap();
+        let v = render_html_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         assert!(output.is_string(), "output must be a JS string");
         // Match the text variant: also confirm the render reached the
@@ -2473,7 +2417,7 @@ mod wasm_tests {
     #[cfg(feature = "png-pdf")]
     #[wasm_bindgen_test]
     fn render_pdf_with_warnings_returns_uint8array_output() {
-        let v = render_pdf_with_warnings(MINIMAL_INPUT).unwrap();
+        let v = render_pdf_with_warnings(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         let output = js_sys::Reflect::get(&v, &"output".into()).unwrap();
         // `Uint8Array::from(value)` panics on non-Uint8Array input, so
         // check with `instanceof` first for a clean failure message.
@@ -2509,7 +2453,8 @@ mod wasm_tests {
     /// and does not saturate — no warning emitted, assertion fails.
     #[wasm_bindgen_test]
     fn render_text_with_warnings_captures_out_of_range_capo_warning() {
-        let v = render_text_with_warnings("{title: T}\n{capo: 999}\n[C]Hello").unwrap();
+        let v = render_text_with_warnings("{title: T}\n{capo: 999}\n[C]Hello", JsValue::UNDEFINED)
+            .unwrap();
         let warnings = js_sys::Reflect::get(&v, &"warnings".into()).unwrap();
         assert!(Array::is_array(&warnings), "warnings must be a JS array");
         let arr = Array::from(&warnings);
@@ -2543,37 +2488,33 @@ mod wasm_tests {
 
     // -- bare public entry points (#1982) --------------------------------
     //
-    // The `_with_options` variants have explicit JS-boundary tests above,
-    // but the bare `render_text` / `render_html` / `render_pdf` and
-    // `render_text_with_options` entry points only had native `#[test]`
-    // coverage. Add wasm-side tests so a future regression in the bare
-    // delegation path is caught by `wasm-pack test --node` in CI.
+    // The calls without options, at the JS boundary.
 
     #[wasm_bindgen_test]
     fn render_html_bare_js_boundary() {
-        let result = render_html(MINIMAL_INPUT).unwrap();
+        let result = render_html(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         assert!(result.contains("Test"));
     }
 
     #[wasm_bindgen_test]
     fn render_text_bare_js_boundary() {
-        let result = render_text(MINIMAL_INPUT).unwrap();
+        let result = render_text(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         assert!(result.contains("Test"));
     }
 
     #[cfg(feature = "png-pdf")]
     #[wasm_bindgen_test]
     fn render_pdf_bare_js_boundary() {
-        let bytes = render_pdf(MINIMAL_INPUT).unwrap();
+        let bytes = render_pdf(MINIMAL_INPUT, JsValue::UNDEFINED).unwrap();
         assert!(bytes.len() > 4);
         assert_eq!(&bytes[0..4], b"%PDF");
     }
 
     #[wasm_bindgen_test]
-    fn render_text_with_options_js_boundary() {
+    fn render_text_transposed_js_boundary() {
         let opts = js_sys::Object::new();
         Reflect::set(&opts, &"transpose".into(), &JsValue::from(2)).unwrap();
-        let result = render_text_with_options(MINIMAL_INPUT, opts.into()).unwrap();
+        let result = render_text(MINIMAL_INPUT, opts.into()).unwrap();
         assert!(result.contains("Test"));
     }
 
@@ -2681,8 +2622,7 @@ mod wasm_tests {
         // which exceeds i8 range and produces a saturation warning.
         let opts = js_sys::Object::new();
         Reflect::set(&opts, &"transpose".into(), &JsValue::from(100)).unwrap();
-        let _ = render_text_with_options("{title: T}\n{transpose: 100}\n[C]Hello", opts.into())
-            .unwrap();
+        let _ = render_text("{title: T}\n{transpose: 100}\n[C]Hello", opts.into()).unwrap();
 
         // Restore the original `console.warn`.
         Reflect::set(&console, &"warn".into(), &original_warn).unwrap();
@@ -2789,12 +2729,12 @@ mod wasm_tests {
         );
     }
 
-    // ---- chord_diagram_svg / chord_diagram_svg_with_defines (#2164) ----
+    // ---- chord_diagram_svg (#2164) ----
 
     /// `chord_diagram_svg(chord, "guitar")` returns the inline SVG.
     #[wasm_bindgen_test]
     fn chord_diagram_svg_guitar_known_chord_returns_svg() {
-        let svg = chord_diagram_svg("C", "guitar").unwrap();
+        let svg = chord_diagram_svg("C", "guitar", JsValue::UNDEFINED).unwrap();
         assert!(svg.as_string().unwrap().contains("<svg"));
     }
 
@@ -2802,31 +2742,26 @@ mod wasm_tests {
     /// error.
     #[wasm_bindgen_test]
     fn chord_diagram_svg_unknown_chord_returns_none() {
-        let svg = chord_diagram_svg("XYZ-not-a-chord", "guitar").unwrap();
+        let svg = chord_diagram_svg("XYZ-not-a-chord", "guitar", JsValue::UNDEFINED).unwrap();
         assert!(svg.is_null(), "unknown chord should yield null");
     }
 
     /// Unknown instrument is a `JsValue` error.
     #[wasm_bindgen_test]
     fn chord_diagram_svg_unknown_instrument_errors() {
-        let result = chord_diagram_svg("C", "harmonica");
+        let result = chord_diagram_svg("C", "harmonica", JsValue::UNDEFINED);
         assert!(result.is_err(), "unknown instrument should error");
     }
 
-    /// `chord_diagram_svg_with_defines([])` matches the no-defines
-    /// behaviour.
+    /// An empty `defines` list draws the same diagram as no options at all.
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_defines_empty_array_matches_bare() {
-        let bare = chord_diagram_svg("C", "guitar").unwrap();
-        let with_empty = chord_diagram_svg_with_defines("C", "guitar", JsValue::UNDEFINED).unwrap();
+    fn chord_diagram_svg_with_empty_defines_matches_bare() {
+        let bare = chord_diagram_svg("C", "guitar", JsValue::UNDEFINED).unwrap();
+        let options = object(&[("defines", Array::new().into())]);
+        let with_empty = chord_diagram_svg("C", "guitar", options).unwrap();
         assert_eq!(bare, with_empty);
     }
 
-    // ---- iReal Pro PNG / PDF render (#2067 Phase 2c) ----
-
-    /// Exercises the public `renderIrealPng` wrapper through the
-    /// actual `JsValue` boundary. Asserts the returned `Uint8Array`
-    /// starts with the PNG magic bytes.
     #[cfg(feature = "png-pdf")]
     #[wasm_bindgen_test]
     fn render_ireal_png_emits_png_bytes() {
@@ -2870,70 +2805,95 @@ mod wasm_tests {
 
     // -- chordDiagramSvgWith{Orientation,DefinesOrientation} ABI thunks ---
     //
-    // The internal `chord_diagram_svg_inner_with_orientation` helper is
-    // tested under native `cargo test`; these wasm_bindgen_test entries
-    // exercise the `#[wasm_bindgen]` thunks themselves so a regression
-    // that mis-spells the `js_name` attribute, drops the
-    // `Option<String>` orientation argument, or swaps argument order on
-    // the public ABI surface fails through the actual JS boundary
-    // rather than only the internal helper.
+    fn horizontal() -> JsValue {
+        object(&[("orientation", JsValue::from_str("horizontal"))])
+    }
 
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_orientation_horizontal_marks_class() {
-        let svg =
-            chord_diagram_svg_with_orientation("Am", "guitar", Some("horizontal".to_string()))
-                .expect("Am+guitar is known to the voicing database")
-                .as_string()
-                .expect("Am voicing should resolve for guitar");
+    fn chord_diagram_svg_horizontal_marks_class() {
+        let svg = chord_diagram_svg("Am", "guitar", horizontal())
+            .expect("Am+guitar is known to the voicing database")
+            .as_string()
+            .expect("Am voicing should resolve for guitar");
         assert!(svg.contains("chord-diagram-horizontal"));
     }
 
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_orientation_none_matches_legacy_bytes() {
-        let legacy = chord_diagram_svg("Am", "guitar")
+    fn chord_diagram_svg_vertical_matches_the_default() {
+        let default = chord_diagram_svg("Am", "guitar", JsValue::UNDEFINED)
             .unwrap()
             .as_string()
             .unwrap();
-        let oriented = chord_diagram_svg_with_orientation("Am", "guitar", None)
+        let vertical = object(&[("orientation", JsValue::from_str("vertical"))]);
+        let explicit = chord_diagram_svg("Am", "guitar", vertical)
             .unwrap()
             .as_string()
             .unwrap();
-        assert_eq!(
-            legacy, oriented,
-            "the public wasm orientation thunk with None must produce byte-identical \
-             output to chord_diagram_svg so pre-#2572 callers see no drift",
-        );
+        assert_eq!(default, explicit);
     }
 
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_orientation_unknown_errors() {
-        let err = chord_diagram_svg_with_orientation("Am", "guitar", Some("diagonal".to_string()))
-            .unwrap_err();
+    fn chord_diagram_svg_unknown_orientation_errors() {
+        let options = object(&[("orientation", JsValue::from_str("diagonal"))]);
+        let err = chord_diagram_svg("Am", "guitar", options).unwrap_err();
         assert_eq!(thrown(&err).0, "InvalidArgument");
     }
 
     #[wasm_bindgen_test]
-    fn chord_diagram_svg_with_defines_orientation_forwards_both_args() {
-        // Cover the combined surface: a song-level `{define}` override
-        // for Bm at fret 2 plus horizontal orientation. Pins the
-        // 4-argument JS order — a regression that swapped `defines` and
-        // `orientation` on the JS-name binding would surface here, while
-        // the internal-helper tests would not catch it because they
-        // bypass the JsValue deserialisation path.
-        let defines = js_sys::Array::new();
-        let pair = js_sys::Array::new();
-        pair.push(&JsValue::from_str("Bm"));
-        pair.push(&JsValue::from_str("base-fret 2 frets 1 3 4 4 3 1"));
-        defines.push(&pair);
-        let svg = chord_diagram_svg_with_defines_orientation(
-            "Bm",
-            "guitar",
-            defines.into(),
-            Some("horizontal".to_string()),
-        )
-        .expect("Bm with user-supplied voicing should not error")
-        .as_string()
-        .expect("Bm voicing should resolve via the define");
+    fn chord_diagram_svg_applies_defines_orientation_and_compact_together() {
+        let define = object(&[
+            ("name", JsValue::from_str("Bm")),
+            ("raw", JsValue::from_str("base-fret 2 frets 1 3 4 4 3 1")),
+        ]);
+        let options = object(&[
+            ("defines", Array::of1(&define).into()),
+            ("orientation", JsValue::from_str("horizontal")),
+            ("compact", JsValue::TRUE),
+        ]);
+        let svg = chord_diagram_svg("Bm", "guitar", options)
+            .expect("Bm with user-supplied voicing should not error")
+            .as_string()
+            .expect("Bm voicing should resolve via the define");
         assert!(svg.contains("chord-diagram-horizontal"));
+        assert!(svg.contains("chord-diagram-compact"));
+        assert!(svg.contains(">2</text>"));
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+
+    #[test]
+    fn every_song_of_a_chordpro_source_is_in_the_document() {
+        let json = do_parse_chordpro("{title: One}\n{new_song}\n{title: Two}", None)
+            .unwrap()
+            .0;
+        assert!(
+            json.starts_with("{\"formatVersion\":1,\"songs\":[{\"firstLine\":1,"),
+            "{json}"
+        );
+        assert!(json.contains("\"title\":\"One\""), "{json}");
+        assert!(json.contains("{\"firstLine\":3,"), "{json}");
+        assert!(json.contains("\"title\":\"Two\""), "{json}");
+    }
+
+    #[test]
+    fn every_song_of_an_ireal_collection_survives_a_round_trip() {
+        let mut one = chordsketch_ireal::IrealSong::new();
+        one.title = "One".to_string();
+        let mut two = chordsketch_ireal::IrealSong::new();
+        two.title = "Two".to_string();
+        let url = chordsketch_ireal::irealbook_serialize(&[one, two], Some("Set"));
+        let json = do_parse_irealb(&url).unwrap();
+        assert!(
+            json.starts_with(
+                "{\"formatVersion\":1,\"name\":\"Set\",\"songs\":[{\"title\":\"One\","
+            ),
+            "{json}"
+        );
+        assert!(json.contains("{\"title\":\"Two\","), "{json}");
+        let url = do_serialize_irealb(&json).unwrap();
+        assert_eq!(do_parse_irealb(&url).unwrap(), json);
     }
 }

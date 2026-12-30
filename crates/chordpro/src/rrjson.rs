@@ -231,6 +231,7 @@ impl fmt::Display for Value {
 
 /// An error encountered during RRJSON parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParseError {
     /// Human-readable error message.
     pub message: String,
@@ -288,7 +289,7 @@ pub fn parse_rrjson(input: &str) -> Result<Value, ParseError> {
 /// Returns a [`ParseError`] if the input is malformed.
 #[must_use = "parse errors should not be silently discarded"]
 pub fn parse_rrjson_with_warnings(input: &str) -> Result<ParseResult, ParseError> {
-    let mut parser = Parser::new(input);
+    let mut parser = Parser::new(input.strip_prefix('\u{feff}').unwrap_or(input));
     parser.skip_ws_and_comments()?;
 
     // RRJSON: if the input doesn't start with '{' or '[', treat it as

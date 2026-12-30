@@ -76,6 +76,44 @@ test('setCapoInSource rewrites every spelling instead of adding a second line', 
   }
 });
 
+test('setCapoInSource keeps the selector and leaves other instruments alone', () => {
+  const source = '{capo: 1}\n{capo-guitar: 2}\n{capo-piano: 3}\n[C]Hi';
+  assert.equal(readCapo(source), 2);
+  assert.equal(
+    setCapoInSource(source, 5),
+    '{capo: 1}\n{capo-guitar: 5}\n{capo-piano: 3}\n[C]Hi',
+  );
+  assert.equal(setCapoInSource(source, 0), '{capo-piano: 3}\n[C]Hi');
+});
+
+test('the capo that applies is read and rewritten, as the preview renders it', () => {
+  const cases: [string, number, string, string][] = [
+    [
+      '{+config.instrument.type: piano}\n{capo: 1}\n{capo-piano: 3}\n[C]a',
+      3,
+      '{+config.instrument.type: piano}\n{capo: 1}\n{capo-piano: 7}\n[C]a',
+      '{+config.instrument.type: piano}\n[C]a',
+    ],
+    [
+      '{capo: 1}\n{start_of_verse-piano}\n{capo: 5}\n{end_of_verse}\n[C]a',
+      1,
+      '{capo: 7}\n{start_of_verse-piano}\n{capo: 5}\n{end_of_verse}\n[C]a',
+      '{start_of_verse-piano}\n{capo: 5}\n{end_of_verse}\n[C]a',
+    ],
+    [
+      '{title: x}\n{capo: 1}\n{capo-title: 4}\n[C]a',
+      4,
+      '{title: x}\n{capo: 1}\n{capo-title: 7}\n[C]a',
+      '{title: x}\n[C]a',
+    ],
+  ];
+  for (const [source, read, rewritten, removed] of cases) {
+    assert.equal(readCapo(source), read, source);
+    assert.equal(setCapoInSource(source, 7), rewritten);
+    assert.equal(setCapoInSource(source, 0), removed);
+  }
+});
+
 test('setCapoInSource keeps blank lines and indentation below the directive', () => {
   assert.equal(setCapoInSource('{capo: 2}\n\n\n  [D]Hi', 3), '{capo: 3}\n\n\n  [D]Hi');
 });
@@ -90,6 +128,10 @@ test('setCapoInSource leaves commented and verbatim {capo} text alone', () => {
   const source = '# {capo: 2}\n{sot}\n{capo: 3}\n{eot}';
   assert.equal(readCapo(source), 0);
   assert.equal(setCapoInSource(source, 5), `{capo: 5}\n${source}`);
+});
+
+test('a tab left open in one song does not hide the capo of the next', () => {
+  assert.equal(readCapo('{sot}\n{new_song}\n{capo: 2}'), 2);
 });
 
 test('changedLines covers only the lines that differ', () => {

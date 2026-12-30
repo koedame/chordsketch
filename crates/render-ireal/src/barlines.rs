@@ -82,6 +82,7 @@ fn render_barline(cell: &BarCoord, kind: BarLine, side: BarlineSide) -> String {
         BarLine::Final => final_line(edge_x, side, y_top, y_bottom),
         BarLine::OpenRepeat => open_repeat(edge_x, side, y_top, y_bottom),
         BarLine::CloseRepeat => close_repeat(edge_x, side, y_top, y_bottom),
+        _ => vertical_line(edge_x, y_top, y_bottom, 1, "barline-single"),
     }
 }
 

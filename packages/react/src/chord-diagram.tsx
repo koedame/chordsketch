@@ -9,6 +9,7 @@ import { useCallback, useRef } from 'react';
 import { pulseElement } from './chord-pulse';
 import type { ChordAudioConfig } from './use-chord-audio';
 import {
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramWasmLoader,
@@ -25,14 +26,14 @@ export interface ChordDiagramProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   /**
    * Optional list of song-level `{define: <name> <raw>}` voicings
    * to consult before falling back to the built-in voicing
-   * database. Each entry is a `[chord_name, raw]` tuple — the raw
+   * database. Each entry is a `{ name, raw }` object — the raw
    * string carries the directive body (e.g. `"base-fret 1 frets
    * 3 3 0 0 1 3"`). Mirrors `chordsketch_chordpro::voicings::lookup_diagram`'s
    * "song-level defines take priority" rule so user-defined
    * chords show up here exactly like the Rust HTML renderer's
    * `<section class="chord-diagrams">` block.
    */
-  defines?: ReadonlyArray<readonly [string, string]>;
+  defines?: ReadonlyArray<ChordDefine>;
   /**
    * Diagram orientation (#2572). Defaults to `"vertical"` — nut on
    * top, frets running downward. Pass `"horizontal"` for the
@@ -47,8 +48,6 @@ export interface ChordDiagramProps extends Omit<HTMLAttributes<HTMLDivElement>, 
    * the chord-name title and finger glyphs legible while shrinking the
    * grid geometry, and carries a `chord-diagram-compact` /
    * `keyboard-diagram-compact` class on its root for CSS targeting.
-   * Falls back to the regular size on `@chordsketch/wasm` bundles that
-   * predate the compact export.
    */
   compact?: boolean;
   /**
@@ -174,8 +173,7 @@ export function ChordDiagram({
   // and the drawn shape cannot drift. Gated on `audioOn` so the lookup is
   // skipped when chord-audio is off, and only used when the host exposes a
   // `playPitches` channel; otherwise we fall back to the name-based block
-  // voicing via `play`, which also covers older wasm bundles where
-  // `diagramPitches` is absent (the hook returns null).
+  // voicing via `play`.
   const diagramPitches = useChordDiagramPitches(
     chord,
     { instrument, defines, enabled: audioOn },
@@ -222,12 +220,8 @@ export function ChordDiagram({
     ? {
         role: 'button' as const,
         tabIndex: 0,
-        // `aria-label` / `data-chord` name the chord this diagram DEPICTS
-        // (the `chord` prop). For a `{define} display=` override the inline
-        // / grid call sites look the diagram up by — and pass here — the
-        // display spelling, while the audio config they inject auditions
-        // the raw name; the two are intentionally distinct (the label /
-        // hook match the visible glyph, the sound matches the real chord).
+        // `aria-label` / `data-chord` name the chord this diagram was looked
+        // up by (the `chord` prop).
         'aria-label': `Play chord ${chord} (${instrument})`,
         'data-chord': chord,
         onClick: () => handlePlay(),

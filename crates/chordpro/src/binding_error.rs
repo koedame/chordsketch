@@ -22,6 +22,15 @@ use crate::diagram_instrument::UnknownInstrument;
 /// The names a render-options object may carry.
 pub const RENDER_OPTION_KEYS: [&str; 2] = ["transpose", "config"];
 
+/// The names a chord-diagram options object may carry.
+pub const CHORD_DIAGRAM_OPTION_KEYS: [&str; 3] = ["defines", "orientation", "compact"];
+
+/// The names a diagram-pitches options object may carry.
+pub const DIAGRAM_PITCHES_OPTION_KEYS: [&str; 1] = ["defines"];
+
+/// The names a chord-define object carries.
+pub const CHORD_DEFINE_KEYS: [&str; 2] = ["name", "raw"];
+
 /// The kind of a binding error.
 ///
 /// Exhaustive on purpose: each binding maps every code to its own language, so
@@ -60,6 +69,7 @@ impl AsRef<str> for ErrorCode {
 
 /// A rejected binding call.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BindingError {
     /// The kind of failure. Callers branch on this.
     pub code: ErrorCode,
@@ -99,11 +109,38 @@ impl BindingError {
         Self::conversion_failed(format_args!("{format} render failed: {detail}"))
     }
 
-    /// The error for a key that a render-options object does not have.
+    /// The error for a key that an options object does not have. `expected`
+    /// lists the keys it does have.
     #[must_use]
-    pub fn unknown_option(key: &str) -> Self {
+    pub fn unknown_option(key: &str, expected: &[&str]) -> Self {
+        // An oversized key is not echoed back whole.
+        let shown: String = key.chars().take(32).collect();
+        let mut names = String::new();
+        for (i, name) in expected.iter().enumerate() {
+            if i > 0 {
+                names.push_str(if i + 1 == expected.len() {
+                    " or "
+                } else {
+                    ", "
+                });
+            }
+            names.push_str(&format!("{name:?}"));
+        }
+        Self::invalid_argument(format!("unknown option {shown:?}; expected {names}"))
+    }
+
+    /// The error for a `defines` value that is not a list.
+    #[must_use]
+    pub fn invalid_defines() -> Self {
+        Self::invalid_argument("invalid defines option: expected an array of { name, raw } objects")
+    }
+
+    /// The error for the entry of `defines` at `index` that is not a
+    /// `{ name, raw }` object holding two strings.
+    #[must_use]
+    pub fn invalid_define(index: usize) -> Self {
         Self::invalid_argument(format!(
-            "unknown option {key:?}; expected \"transpose\" or \"config\""
+            "invalid defines option: defines[{index}] must be {{ name, raw }} with two strings"
         ))
     }
 }
@@ -178,31 +215,6 @@ pub fn check_orientation(value: Option<&str>) -> Result<Option<&str>, BindingErr
     }
 }
 
-/// Check the `[name, raw]` pairs that carry song-level `{define}` voicings.
-///
-/// # Errors
-///
-/// [`ErrorCode::InvalidArgument`] when an entry does not hold exactly two
-/// strings.
-#[must_use = "callers must handle a malformed define entry"]
-pub fn define_pairs(defines: Vec<Vec<String>>) -> Result<Vec<(String, String)>, BindingError> {
-    defines
-        .into_iter()
-        .enumerate()
-        .map(|(i, entry)| {
-            <[String; 2]>::try_from(entry)
-                .map(|[name, raw]| (name, raw))
-                .map_err(|entry| {
-                    BindingError::invalid_argument(format!(
-                        "invalid defines argument: defines[{i}] must be [name, raw] \
-                         (length 2); got length {}",
-                        entry.len()
-                    ))
-                })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,16 +272,38 @@ mod tests {
     }
 
     #[test]
-    fn define_pairs_takes_exactly_two_strings_per_entry() {
-        let pair = vec![vec!["C".to_string(), "frets 0".to_string()]];
-        assert_eq!(
-            define_pairs(pair),
-            Ok(vec![("C".to_string(), "frets 0".to_string())])
-        );
-        for entry in [vec![], vec!["C".to_string()], vec!["C".to_string(); 3]] {
-            let error = define_pairs(vec![entry]).unwrap_err();
+    fn an_unknown_option_message_names_the_key_and_every_expected_one() {
+        for (keys, expected) in [
+            (
+                &DIAGRAM_PITCHES_OPTION_KEYS[..],
+                "unknown option \"capo\"; expected \"defines\"",
+            ),
+            (
+                &RENDER_OPTION_KEYS[..],
+                "unknown option \"capo\"; expected \"transpose\" or \"config\"",
+            ),
+            (
+                &CHORD_DIAGRAM_OPTION_KEYS[..],
+                "unknown option \"capo\"; expected \"defines\", \"orientation\" or \"compact\"",
+            ),
+        ] {
+            let error = BindingError::unknown_option("capo", keys);
             assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message, expected);
         }
+        let long = BindingError::unknown_option(&"k".repeat(1000), &RENDER_OPTION_KEYS);
+        assert!(long.message.len() < 120, "{}", long.message);
+    }
+
+    #[test]
+    fn a_malformed_define_is_reported_with_its_index() {
+        let error = BindingError::invalid_define(3);
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(error.message.contains("defines[3]"), "{error}");
+        assert_eq!(
+            BindingError::invalid_defines().code,
+            ErrorCode::InvalidArgument
+        );
     }
 
     #[test]

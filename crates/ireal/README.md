@@ -70,10 +70,13 @@ assert_eq!(parsed, song);
 | `irealb_serialize` / `irealbook_serialize` | `fn irealb_serialize(song: &IrealSong) -> String` and `fn irealbook_serialize(songs: &[IrealSong], name: Option<&str>) -> String` | Inverse of `parse` / `parse_collection` — produces the iReal Pro app's `MUSIC_PREFIX` + `obfusc50` export form. AST-level round trip; URL bytes need not match the original. |
 | `serialize_open_protocol` / `serialize_open_protocol_collection` | `fn serialize_open_protocol(song: &IrealSong) -> String` and `fn serialize_open_protocol_collection(songs: &[IrealSong], name: Option<&str>) -> String` | Open-protocol plain-text `irealbook://` serializer ([#2425](https://github.com/koedame/chordsketch/issues/2425)) — emits the 6-field shape from the spec at <https://www.irealpro.com/ireal-pro-custom-chord-chart-protocol>. Single-song output round-trips through `parse`; collection output uses a single `=` separator (not `===`) and is NOT round-trippable via `parse_collection`. |
 
-Validating constructors: `TimeSignature::new`, `Ending::new`,
-`BeatPosition::on_beat` all return `Option`. Direct field
-mutation bypasses these checks — see the module-level "Public-field
-mutation contract" comment in `ast.rs`.
+Validating constructors: `ChordRoot::new`, `ChordRoot::natural`,
+`TimeSignature::new`, `Ending::new` and `BeatPosition::on_beat` all return
+`Option`. `ChordRoot` and `TimeSignature` keep their fields private. The
+other structs that can gain fields are `#[non_exhaustive]`: build them with
+their constructors and then assign the public fields. Assigning a field
+directly skips the range checks; see the module-level "Public-field mutation
+contract" notes in `ast.rs`.
 
 ## Scope
 

@@ -22,7 +22,7 @@
 //! place and every renderer picks it up together.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::ast::{
     CapoValidation, Chord, CommentStyle, Directive, DirectiveKind, Line, LyricsLine, Metadata, Song,
@@ -713,11 +713,65 @@ pub fn replay_chorus_body<R: ChorusReplay>(body: &[Line], sink: &mut R) {
         match line {
             Line::Lyrics(lyrics) => sink.lyrics(lyrics),
             Line::Comment(style, text) => sink.comment(*style, text),
+            Line::SourceComment(_) => {}
             Line::Empty => sink.empty(),
             Line::Directive(d) if !d.kind.is_metadata() => sink.directive(d),
             Line::Directive(_) => {}
         }
     }
+}
+
+/// Warns about every verbatim or notation section that has no end directive.
+///
+/// Returns the indexes in [`Song::lines`] of the start directives a renderer
+/// must pass over: those of unclosed notation blocks, whose following lines
+/// are not notation source.
+pub fn unclosed_sections(song: &Song, warnings: &mut Vec<Warning>) -> BTreeSet<usize> {
+    let mut ended = Vec::new();
+    let mut unclosed = Vec::new();
+    for (index, line) in song.lines.iter().enumerate().rev() {
+        let Line::Directive(directive) = line else {
+            continue;
+        };
+        let end = match directive.kind {
+            DirectiveKind::StartOfTab => DirectiveKind::EndOfTab,
+            DirectiveKind::StartOfGrid => DirectiveKind::EndOfGrid,
+            DirectiveKind::StartOfTextblock => DirectiveKind::EndOfTextblock,
+            DirectiveKind::StartOfAbc => DirectiveKind::EndOfAbc,
+            DirectiveKind::StartOfLy => DirectiveKind::EndOfLy,
+            DirectiveKind::StartOfSvg => DirectiveKind::EndOfSvg,
+            DirectiveKind::StartOfMusicxml => DirectiveKind::EndOfMusicxml,
+            _ => {
+                ended.push(&directive.kind);
+                continue;
+            }
+        };
+        // Each end directive closes the nearest start before it.
+        match ended.iter().position(|kind| **kind == end) {
+            Some(found) => {
+                ended.swap_remove(found);
+            }
+            None => unclosed.push((index, directive)),
+        }
+    }
+    for (_, directive) in unclosed.iter().rev() {
+        push_warning(
+            warnings,
+            Warning::new(
+                WarningKind::UnclosedSection,
+                format!(
+                    "{{{}}} has no matching end directive",
+                    directive.kind.canonical_name()
+                ),
+            )
+            .at(directive.position),
+        );
+    }
+    unclosed
+        .into_iter()
+        .filter(|(_, directive)| NotationKind::from_start_directive(&directive.kind).is_some())
+        .map(|(index, _)| index)
+        .collect()
 }
 
 #[cfg(test)]

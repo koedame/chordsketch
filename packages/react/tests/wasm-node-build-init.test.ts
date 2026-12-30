@@ -28,10 +28,10 @@ describe('the Node build of @chordsketch/wasm', () => {
   test('exposes no callable init, so an unconditional init call would throw', async () => {
     const mod = (await import('@chordsketch/wasm')) as unknown as {
       default?: unknown;
-      render_html: unknown;
+      renderHtml: unknown;
     };
 
-    expect(typeof mod.render_html).toBe('function');
+    expect(typeof mod.renderHtml).toBe('function');
     expect(typeof mod.default).not.toBe('function');
   });
 });

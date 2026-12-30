@@ -1,3 +1,5 @@
+use chordsketch_chordpro::RenderOptions;
+
 /// Golden test for the image directive in the HTML renderer.
 ///
 /// Verifies that `{image}` directives with various attributes (src, width,
@@ -11,7 +13,9 @@ fn image_directive_html_golden() {
         .expect("read expected.html")
         .replace("\r\n", "\n");
 
-    let actual = chordsketch_render_html::render(&input);
+    let actual = chordsketch_render_html::render(&input, &RenderOptions::new())
+        .expect("within the size limit")
+        .output;
 
     assert_eq!(
         actual, expected,

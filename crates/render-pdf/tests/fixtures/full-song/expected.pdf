@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 1244 >>
+<< /Length 1673 >>
 stream
 BT
 /F2 18 Tf
@@ -74,7 +74,22 @@ ET
 BT
 /F1 11 Tf
 56 688 Td
-(Amazing grace, how sweet the sound) Tj
+(Amazing ) Tj
+ET
+BT
+/F1 11 Tf
+101.85 688 Td
+(grace, how ) Tj
+ET
+BT
+/F1 11 Tf
+158.71 688 Td
+(sweet the ) Tj
+ET
+BT
+/F1 11 Tf
+208.85 688 Td
+(sound) Tj
 ET
 BT
 /F2 9 Tf
@@ -94,7 +109,17 @@ ET
 BT
 /F1 11 Tf
 56 662 Td
-(That saved a wretch like me) Tj
+(That saved a ) Tj
+ET
+BT
+/F1 11 Tf
+122.65 662 Td
+(wretch like ) Tj
+ET
+BT
+/F1 11 Tf
+177.66 662 Td
+(me) Tj
 ET
 BT
 /F4 10 Tf
@@ -124,7 +149,22 @@ ET
 BT
 /F1 11 Tf
 56 614 Td
-(I once was lost, but now am found) Tj
+(I once was ) Tj
+ET
+BT
+/F1 11 Tf
+111.64 614 Td
+(lost, but ) Tj
+ET
+BT
+/F1 11 Tf
+153.22 614 Td
+(now am ) Tj
+ET
+BT
+/F1 11 Tf
+194.79 614 Td
+(found) Tj
 ET
 BT
 /F2 9 Tf
@@ -144,7 +184,17 @@ ET
 BT
 /F1 11 Tf
 56 588 Td
-(Was blind, but now I see) Tj
+(Was blind, but ) Tj
+ET
+BT
+/F1 11 Tf
+128.75 588 Td
+(now I ) Tj
+ET
+BT
+/F1 11 Tf
+158.1 588 Td
+(see) Tj
 ET
 BT
 /F4 10 Tf
@@ -169,7 +219,17 @@ ET
 BT
 /F1 11 Tf
 56 540 Td
-(How sweet the sound) Tj
+(How ) Tj
+ET
+BT
+/F1 11 Tf
+81.06 540 Td
+(sweet the ) Tj
+ET
+BT
+/F1 11 Tf
+131.2 540 Td
+(sound) Tj
 ET
 BT
 /F1 9 Tf
@@ -193,9 +253,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000002107 00000 n 
+0000002536 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-2195
+2624
 %%EOF

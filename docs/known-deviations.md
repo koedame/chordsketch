@@ -136,6 +136,20 @@ custom section titled "Grille", not as a grid.
 Being parsed is not the same as being rendered the way Perl renders it. The
 sections below describe where the output differs.
 
+## Selectors
+
+ChordSketch selects directives by instrument, user and metadata as described
+in [Selector Filtering](configuration.md#selector-filtering), with these
+differences:
+
+- `user.name` has no default. Perl sets it from the name of the operating
+  system account; ChordSketch renders the same song the same way for everyone
+  unless the configuration names a user.
+- A `{+config.instrument.type}` directive applies to the whole song. Perl
+  applies it from the line it is written on.
+- `{+config.user.name}` is ignored in a song; the active user comes from the
+  configuration only.
+
 ## Output formats and configuration
 
 - Perl ChordPro can also produce ChordPro, JSON, LaTeX, Markdown, MMA and
@@ -156,6 +170,36 @@ sections below describe where the output differs.
   not drawn: HTML shows the section label and the source lines as text, while
   plain text and PDF show the label and leave the body out with a note. In the
   HTML run above, Perl failed on the corpus files that use these tools.
+
+## Fonts of iReal chart PNG and PDF export
+
+Perl ChordPro does not draw iReal Pro charts, so this is a limit of
+ChordSketch rather than a difference from it. PNG and PDF export draw text
+only with fonts built into ChordSketch, never with the fonts of the machine,
+so that the result is the same everywhere. SVG output only names font
+families and leaves the choice to the program that shows it.
+
+- Latin text is set in Roboto and in a subset of Source Serif 4. Japanese,
+  Chinese (the common ideographs), Greek and Cyrillic come from Noto Sans CJK
+  JP, and `♭` `♮` `♯` from Noto Sans JP.
+- Noto Sans CJK JP is carried in one weight and upright only, so Japanese text
+  in a bold title or an italic line is drawn in that face.
+- A character in none of these fonts is drawn as an empty box. Examples are
+  Korean Hangul, Arabic, Hebrew, Thai, Indic scripts, Vietnamese vowels with
+  two marks (`ệ`), emoji, rarer ideographs, and symbols such as `♪`, `→`, `①`
+  and `Ⅱ`.
+
+## Chord diagrams
+
+- `copy` of a chord that the song does not define takes ChordSketch's built-in
+  voicing, which can differ from upstream's.
+- A defined shape that does not fit the grid moves the diagram up the neck, or
+  adds rows when open strings or a wide shape prevent that. Shapes past fret 24
+  are not drawn.
+- A chord name that ChordSketch only partly understands gets no diagram.
+- A colour given to `diagram` in a `{define}` shows the diagram without that
+  colour.
+- The `keys` of a chord name that starts with no note letter count from C.
 
 ## Font, size and colour directives
 
@@ -286,6 +330,12 @@ side of the circle of fifths that the transposed `{key}` is on (`Eb`, `Ab`,
 spells the same chords with sharps (`D#`, `G#`, `A#`). The pitches are the
 same. An `s` or `f` after the value (`{transpose: 3s}`) picks the spelling in
 both programs.
+
+### Line Continuation
+
+A line ending in `\` is joined with the next one. Perl does this everywhere.
+ChordSketch leaves verbatim sections (tab, grid, textblock and the delegate
+environments) as written, so a `\` in ASCII art or ABC source is kept.
 
 ### Delegate Blocks
 

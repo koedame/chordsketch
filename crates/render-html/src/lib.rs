@@ -2,10 +2,10 @@
 //!
 //! Converts a parsed ChordPro AST into either a self-contained HTML5 document
 //! (with embedded CSS) or a body-only `<article class="song">` fragment suitable
-//! for embedding in a host document. Use [`render_song`] / [`render_songs`]
-//! for the full-document API and [`render_song_body`] / [`render_songs_body`]
-//! for the fragment API. Pair the latter with [`render_html_css`] to obtain
-//! the matching stylesheet.
+//! for embedding in a host document. Use [`render`] / [`render_songs`] for the
+//! full-document API and [`render_body`] / [`render_songs_body`] for the
+//! fragment API. Pair the latter with [`css`] to obtain the matching
+//! stylesheet.
 //!
 //! # Security
 //!
@@ -45,23 +45,19 @@ use chordsketch_chordpro::internal::formatting::{
 };
 use chordsketch_chordpro::internal::song_walk::{
     ChorusReplay, ChorusTracker, SongTranspose, Transposition, replay_chorus_body, transpose_walk,
+    unclosed_sections,
 };
 use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
 use chordsketch_chordpro::notation::NotationKind;
+use chordsketch_chordpro::selector::apply_selectors;
 use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    Position, RenderResult,
+    Position, RenderError, RenderOptions, RenderResult,
     internal::render_result::{
-        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        push_warning, render_source, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
     },
 };
-
-/// Maximum number of warnings the renderer accumulates per render pass.
-/// Re-exported from `chordsketch-chordpro::render_result` so callers can
-/// keep importing `chordsketch_render_html::MAX_WARNINGS` unchanged
-/// (issue #1874).
-pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
 
 /// Maximum number of CSS columns allowed.
 /// Matches `MAX_COLUMNS` in the PDF renderer.
@@ -158,47 +154,75 @@ impl FormattingState {
     }
 }
 
-/// Render a [`Song`] AST to an HTML5 document string.
+/// Render a ChordPro source to a complete HTML5 document.
 ///
-/// The output is a complete `<!DOCTYPE html>` document with embedded CSS
-/// that positions chords above their corresponding lyrics.
+/// Every song of the source (split at `{new_song}`) is rendered, as
+/// [`render_songs`] does. A line the parser cannot read is left out of the
+/// document, and the warnings start with one `parse-error` for each; see
+/// [`RenderResult::has_parse_errors`].
 ///
-/// The `{chorus}` directive recalls the most recently defined chorus section.
-/// Recalled chorus content is wrapped in `<div class="chorus-recall">` and
-/// includes the full chorus body.
-#[must_use]
-pub fn render_song(song: &Song) -> String {
-    render_song_with_transpose(song, 0, &Config::defaults())
+/// ```
+/// use chordsketch_chordpro::RenderOptions;
+///
+/// let result = chordsketch_render_html::render("[G]Hello", &RenderOptions::new())?;
+/// assert!(result.output.starts_with("<!DOCTYPE html>"));
+/// # Ok::<(), chordsketch_chordpro::RenderError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+#[must_use = "callers must handle the input size error"]
+pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<String>, RenderError> {
+    render_source(input, |songs| render_songs(songs, options))
 }
 
-/// Render a [`Song`] AST to an HTML5 document with an additional CLI transposition offset.
+/// Render parsed songs into a single HTML5 document.
 ///
-/// The `cli_transpose` parameter is added to any in-file `{transpose}` directive
-/// values, allowing the CLI `--transpose` flag to combine with in-file directives.
+/// The output is a `<!DOCTYPE html>` document with embedded CSS that
+/// positions chords above their lyrics. The document takes the title of the
+/// first song and `<hr class="song-separator">` separates the songs. No songs
+/// give an empty string.
 ///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_song_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_song_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> String {
-    let result = render_song_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
+/// The `{chorus}` directive recalls the most recently defined chorus section,
+/// wrapped in `<div class="chorus-recall">`.
+pub fn render_songs(songs: &[Song], options: &RenderOptions) -> RenderResult<String> {
+    let (transpose, config) = (options.transpose, &options.config);
+    if let [song] = songs {
+        return render_song_document(song, transpose, config);
     }
-    result.output
+    let mut warnings = Vec::new();
+    let Some(first) = songs.first() else {
+        return RenderResult::with_warnings(String::new(), warnings);
+    };
+    // Use the first song's title for the document
+    let mut html = String::new();
+    let first = apply_selectors(first, config);
+    let title = first.metadata.title.as_deref().unwrap_or("Untitled");
+    let _ = write!(
+        html,
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n",
+        escape(title)
+    );
+    html.push_str("<style>\n");
+    html.push_str(&css_for_wraplines(song_wraplines(&first, config)));
+    html.push_str("</style>\n</head>\n<body>\n");
+
+    for (i, song) in songs.iter().enumerate() {
+        if i > 0 {
+            html.push_str("<hr class=\"song-separator\">\n");
+        }
+        render_song_body_into(song, transpose, config, &mut html, &mut warnings);
+    }
+
+    html.push_str("</body>\n</html>\n");
+    RenderResult::with_warnings(html, warnings)
 }
 
-/// Render a [`Song`] AST to an HTML5 document, returning warnings programmatically.
-///
-/// This is the structured variant of [`render_song_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
+fn render_song_document(song: &Song, cli_transpose: i8, config: &Config) -> RenderResult<String> {
     let mut warnings = Vec::new();
+    let song = &*apply_selectors(song, config);
     let title = song.metadata.title.as_deref().unwrap_or("Untitled");
     let mut html = String::new();
     let _ = write!(
@@ -226,6 +250,7 @@ fn render_song_body_into(
     html: &mut String,
     warnings: &mut Vec<Warning>,
 ) {
+    let song = &*apply_selectors(song, config);
     // Built from the caller's config, before the song-level overrides below.
     let mut transpose = SongTranspose::new(song, config, cli_transpose, warnings);
     let transpose_at_top = transpose.clone();
@@ -264,6 +289,7 @@ fn render_song_body_into(
 
     // Tracks whether a multi-column div is currently open.
     let mut columns_open = false;
+    let mut open_sections: Vec<String> = Vec::new();
     // Buffer for collecting SVG section content. Content is sanitized as a
     // single string on EndOfSvg to prevent multi-line tag splitting bypasses.
     let mut svg_buf: Option<String> = None;
@@ -351,7 +377,12 @@ fn render_song_body_into(
     let mut saved_fmt_state: Option<FormattingState> = None;
     let mut section = BodySection::default();
 
-    for line in &song.lines {
+    let ignored = unclosed_sections(song, warnings);
+
+    for (index, line) in song.lines.iter().enumerate() {
+        if ignored.contains(&index) {
+            continue;
+        }
         match line {
             Line::Lyrics(lyrics_line) => {
                 if let Some(ref mut buf) = svg_buf {
@@ -554,6 +585,7 @@ fn render_song_body_into(
                     fmt_state.apply(&directive.kind, &directive.value);
                     continue;
                 }
+                let rendered_from = html.len();
                 match &directive.kind {
                     DirectiveKind::StartOfChorus => {
                         render_section_start(directive, &fmt_state, html);
@@ -581,6 +613,10 @@ fn render_song_body_into(
                                     show_diagrams,
                                     diagram_frets,
                                     diagram_orientation,
+                                    song,
+                                    instrument: auto_diagrams_instrument
+                                        .as_deref()
+                                        .unwrap_or(&default_instrument),
                                 },
                                 html,
                             );
@@ -596,16 +632,22 @@ fn render_song_body_into(
                             .and_then(|v| v.trim().parse().ok())
                             .unwrap_or(1)
                             .clamp(1, MAX_COLUMNS);
+                        if !columns_open && n == 1 {
+                            continue;
+                        }
+                        html.push_str(&"</section>\n".repeat(open_sections.len()));
                         if columns_open {
                             html.push_str("</div>\n");
-                            columns_open = false;
                         }
-                        if n > 1 {
+                        columns_open = n > 1;
+                        if columns_open {
                             let _ = writeln!(
                                 html,
                                 "<div style=\"column-count: {n};column-gap: 2em;\">"
                             );
-                            columns_open = true;
+                        }
+                        for tag in &open_sections {
+                            let _ = writeln!(html, "{tag}");
                         }
                     }
                     // All page control directives ({new_page}, {new_physical_page},
@@ -632,14 +674,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfAbc if abc_buf.is_some() => {
@@ -662,14 +697,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfLy if ly_buf.is_some() => {
@@ -692,14 +720,7 @@ fn render_song_body_into(
                             delegate_position = directive.position;
                         } else {
                             chorus.record(line);
-                            render_directive_inner(
-                                directive,
-                                show_diagrams,
-                                diagram_frets,
-                                diagram_orientation,
-                                &fmt_state,
-                                html,
-                            );
+                            render_directive_inner(directive, &fmt_state, html);
                         }
                     }
                     DirectiveKind::EndOfMusicxml if musicxml_buf.is_some() => {
@@ -754,41 +775,53 @@ fn render_song_body_into(
                     }
                     _ => {
                         chorus.record(line);
-                        // Track {define} chords that are rendered inline so the
-                        // auto-inject grid can skip them (dedup for #1211/#1245/#1246).
-                        if directive.kind == DirectiveKind::Define
-                            && show_diagrams
-                            && let Some(ref val) = directive.value
-                        {
-                            let name =
-                                chordsketch_chordpro::ast::ChordDefinition::parse_value(val).name;
-                            if !name.is_empty() {
+                        if directive.kind == DirectiveKind::Define && show_diagrams {
+                            let instrument = auto_diagrams_instrument
+                                .as_deref()
+                                .unwrap_or(&default_instrument);
+                            if let Some(name) = render_defined_diagram(
+                                song,
+                                directive,
+                                instrument,
+                                diagram_frets,
+                                diagram_orientation,
+                                html,
+                            ) {
                                 inline_defined.insert(canonical_chord_name(&name));
                             }
                         }
-                        render_directive_inner(
-                            directive,
-                            show_diagrams,
-                            diagram_frets,
-                            diagram_orientation,
-                            &fmt_state,
-                            html,
-                        );
+                        render_directive_inner(directive, &fmt_state, html);
                     }
+                }
+                if directive.kind.is_section_start() {
+                    open_sections.extend(
+                        html[rendered_from..]
+                            .lines()
+                            .next()
+                            .filter(|tag| tag.starts_with("<section"))
+                            .map(str::to_string),
+                    );
+                } else if directive.kind.is_section_end()
+                    && html[rendered_from..].starts_with("</section>")
+                    && open_sections.pop().is_none()
+                {
+                    html.truncate(rendered_from);
                 }
             }
             Line::Comment(style, text) => {
                 chorus.record(line);
                 render_comment(*style, text, &fmt_state.body(section).to_css(), html);
             }
+            Line::SourceComment(_) => {}
             Line::Empty => {
                 chorus.record(line);
                 html.push_str("<div class=\"empty-line\" aria-hidden=\"true\"></div>\n");
             }
+            _ => {}
         }
     }
 
-    // Close any open multi-column div.
+    html.push_str(&"</section>\n".repeat(open_sections.len()));
     if columns_open {
         html.push_str("</div>\n");
     }
@@ -796,24 +829,40 @@ fn render_song_body_into(
     // Auto-inject diagram grid when {diagrams} (or {diagrams: guitar/ukulele/charango/piano/on}) was seen.
     if let Some(ref instrument) = auto_diagrams_instrument {
         let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
+        let fretted_defines = walked.song.fretted_defines();
+        let keyboard_defines = walked.song.keyboard_defines();
+        let diagrams_off = walked.song.diagrams_off();
         // Skip chords that were actually rendered inline via {define} (i.e., show_diagrams
         // was true at the time).  Compare in canonical sharp form to catch enharmonic
         // pairs like {define: Bb …} vs [A#] in lyrics.
         let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
-            .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
+            .filter(|name| {
+                let canonical = canonical_chord_name(name);
+                !inline_defined.contains(&canonical) && !diagrams_off.contains(&canonical)
+            })
             .collect();
+        for name in &chord_names {
+            if let Some(warning) = chordsketch_chordpro::diagram_warning(
+                name,
+                &fretted_defines,
+                &keyboard_defines,
+                instrument,
+                diagram_frets,
+            ) {
+                push_warning(warnings, warning);
+            }
+        }
 
         if instrument == "piano" {
             // Keyboard instrument: use the piano voicing database.
-            let kbd_defines = walked.song.keyboard_defines();
             let displays = walked.song.define_displays();
             let voicings: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut voicing =
-                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)?;
+                        chordsketch_chordpro::lookup_keyboard_voicing(&name, &keyboard_defines)?;
                     if let Some(display) = displays.get(&name) {
                         voicing.display_name = Some(display.clone());
                     }
@@ -836,14 +885,13 @@ fn render_song_body_into(
             }
         } else {
             // Fretted instruments (guitar, ukulele, etc.).
-            let defines = walked.song.fretted_defines();
             let displays = walked.song.define_displays();
             let diagrams: Vec<_> = chord_names
                 .into_iter()
                 .filter_map(|name| {
                     let mut diagram = chordsketch_chordpro::lookup_diagram(
                         &name,
-                        &defines,
+                        &fretted_defines,
                         instrument,
                         diagram_frets,
                     )?;
@@ -879,219 +927,59 @@ fn render_song_body_into(
     html.push_str("</article>\n");
 }
 
-/// Render multiple [`Song`]s into a single HTML5 document.
-#[must_use]
-pub fn render_songs(songs: &[Song]) -> String {
-    render_songs_with_transpose(songs, 0, &Config::defaults())
+/// Render a ChordPro source to the body of [`render`]'s document: one
+/// `<article class="song">` per song, without `<!DOCTYPE>`, `<html>`,
+/// `<head>` or `<style>`.
+///
+/// For a host that supplies its own document (a WebView, a desktop shell, a
+/// static site) and takes the stylesheet from [`css`]. Warnings are those of
+/// [`render`].
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+#[must_use = "callers must handle the input size error"]
+pub fn render_body(
+    input: &str,
+    options: &RenderOptions,
+) -> Result<RenderResult<String>, RenderError> {
+    render_source(input, |songs| render_songs_body(songs, options))
 }
 
-/// Render multiple [`Song`]s into a single HTML5 document with transposition.
+/// Render parsed songs to a body-only HTML fragment.
 ///
-/// When there is only one song, this is identical to [`render_song_with_transpose`].
-/// For multiple songs, the document uses the first song's title and separates
-/// each song with an `<hr class="song-separator">`.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_songs_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_songs_with_transpose(songs: &[Song], cli_transpose: i8, config: &Config) -> String {
-    let result = render_songs_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render multiple [`Song`]s into a single HTML5 document, returning warnings
-/// programmatically.
-///
-/// This is the structured variant of [`render_songs_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
+/// Songs are separated with `<hr class="song-separator">`, as in
+/// [`render_songs`]. See [`render_body`] for what the fragment leaves out.
+pub fn render_songs_body(songs: &[Song], options: &RenderOptions) -> RenderResult<String> {
     let mut warnings = Vec::new();
-    if songs.len() <= 1 {
-        let output = songs
-            .first()
-            .map(|s| {
-                let r = render_song_with_warnings(s, cli_transpose, config);
-                warnings = r.warnings;
-                r.output
-            })
-            .unwrap_or_default();
-        return RenderResult::with_warnings(output, warnings);
-    }
-    // Use the first song's title for the document
-    let mut html = String::new();
-    let title = songs
-        .first()
-        .and_then(|s| s.metadata.title.as_deref())
-        .unwrap_or("Untitled");
-    let _ = write!(
-        html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n",
-        escape(title)
-    );
-    html.push_str("<style>\n");
-    html.push_str(&css_for_wraplines(songs.first().map_or_else(
-        || read_wraplines(config),
-        |s| song_wraplines(s, config),
-    )));
-    html.push_str("</style>\n</head>\n<body>\n");
-
-    for (i, song) in songs.iter().enumerate() {
-        if i > 0 {
-            html.push_str("<hr class=\"song-separator\">\n");
-        }
-        render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
-    }
-
-    html.push_str("</body>\n</html>\n");
-    RenderResult::with_warnings(html, warnings)
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment.
-///
-/// Unlike [`render_song`], this returns just the `<article class="song">...</article>`
-/// markup — no `<!DOCTYPE>`, `<html>`, `<head>`, `<title>`, or embedded
-/// `<style>` block. Use this when the consumer is going to wrap the output
-/// in its own document (e.g. a VS Code WebView, a Tauri shell, or a static
-/// site generator) and supply CSS separately via [`render_html_css`].
-///
-/// Background: prior to #2279 the only public API was the full-document
-/// variants, which forced consumers to either accept a complete HTML
-/// document where they wanted a fragment, or to reimplement body
-/// rendering. The latter produced sister-site drift across the playground,
-/// the desktop shell, and the VS Code preview (each with its own bespoke
-/// `wrapHtml`-style helper). The body-only family closes that gap.
-#[must_use]
-pub fn render_song_body(song: &Song) -> String {
-    render_song_body_with_transpose(song, 0, &Config::defaults())
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment with a CLI
-/// transposition offset.
-///
-/// See [`render_song_body`] for the contract. Warnings are printed to
-/// stderr via `eprintln!`; use [`render_song_body_with_warnings`] to
-/// capture them programmatically.
-#[must_use]
-pub fn render_song_body_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> String {
-    let result = render_song_body_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render a [`Song`] AST to its body-only HTML fragment, returning warnings
-/// programmatically.
-///
-/// This is the structured variant of [`render_song_body_with_transpose`].
-/// See [`render_song_body`] for the contract.
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_body_with_warnings(
-    song: &Song,
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
-    let mut warnings = Vec::new();
-    let mut html = String::new();
-    render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
-    RenderResult::with_warnings(html, warnings)
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment.
-///
-/// Songs are separated with `<hr class="song-separator">`, matching the
-/// inline separator used by [`render_songs`]. See [`render_song_body`]
-/// for the contract.
-#[must_use]
-pub fn render_songs_body(songs: &[Song]) -> String {
-    render_songs_body_with_transpose(songs, 0, &Config::defaults())
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment with
-/// transposition.
-///
-/// See [`render_songs_body`] for the contract. Warnings are printed to
-/// stderr via `eprintln!`; use [`render_songs_body_with_warnings`] to
-/// capture them programmatically.
-#[must_use]
-pub fn render_songs_body_with_transpose(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> String {
-    let result = render_songs_body_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render multiple [`Song`]s into a single body-only HTML fragment, returning
-/// warnings programmatically.
-///
-/// See [`render_songs_body`] for the contract.
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_body_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<String> {
-    let mut warnings = Vec::new();
-    if songs.len() <= 1 {
-        let output = songs
-            .first()
-            .map(|s| {
-                let r = render_song_body_with_warnings(s, cli_transpose, config);
-                warnings = r.warnings;
-                r.output
-            })
-            .unwrap_or_default();
-        return RenderResult::with_warnings(output, warnings);
-    }
     let mut html = String::new();
     for (i, song) in songs.iter().enumerate() {
         if i > 0 {
             html.push_str("<hr class=\"song-separator\">\n");
         }
-        render_song_body_into(song, cli_transpose, config, &mut html, &mut warnings);
+        render_song_body_into(
+            song,
+            options.transpose,
+            &options.config,
+            &mut html,
+            &mut warnings,
+        );
     }
     RenderResult::with_warnings(html, warnings)
 }
 
-/// The canonical chord-over-lyrics CSS that the full-document renderers
-/// embed inside `<style>`.
+/// The chord-over-lyrics stylesheet that a full document embeds in `<style>`,
+/// for use with [`render_body`] and [`render_songs_body`].
 ///
-/// Returns the default-configuration variant (`flex-wrap: wrap` on the
-/// `.line` rule, matching `settings.wraplines: true`). To obtain the CSS
-/// for a non-default `settings.wraplines`, call
-/// [`render_html_css_with_config`] instead.
-///
-/// Pair this with [`render_song_body`] / [`render_songs_body`] when the
-/// consumer is supplying its own document envelope: inline the returned
-/// string inside a `<style>` block, ship it as a separate file referenced
-/// via `<link rel="stylesheet">`, or merge it into the host's existing
-/// stylesheet. The contract is byte-stable; consumers can hash the result
-/// for cache-busting filenames.
+/// When `settings.wraplines` is false, the `.line` rule emits
+/// `flex-wrap: nowrap`, so chord and lyric runs wider than the viewport keep
+/// the source line structure instead of reflowing. Only `config` is read: a
+/// `{+config.settings.wraplines}` override inside a song changes the
+/// stylesheet of a full document, not this one. The result is byte-stable,
+/// so it can be hashed for cache-busting file names.
 #[must_use]
-pub fn render_html_css() -> String {
-    css_for_wraplines(true)
-}
-
-/// Variant of [`render_html_css`] that honours `settings.wraplines` from
-/// the supplied config (R6.100.0). When `wraplines` is false, the `.line`
-/// rule emits `flex-wrap: nowrap` so chord/lyric runs that exceed the
-/// viewport width preserve the source line structure instead of reflowing.
-#[must_use]
-pub fn render_html_css_with_config(config: &Config) -> String {
+pub fn css(config: &Config) -> String {
     css_for_wraplines(read_wraplines(config))
 }
 
@@ -1130,33 +1018,6 @@ fn css_for_wraplines(wraplines: bool) -> String {
         "__LINE_FLEX_WRAP__",
         if wraplines { "wrap" } else { "nowrap" },
     )
-}
-
-/// Parse a ChordPro source string and render it to HTML.
-///
-/// Returns `Ok(html)` on success, or the [`chordsketch_chordpro::ParseError`] if
-/// the input cannot be parsed.
-#[must_use = "parse errors should be handled"]
-pub fn try_render(input: &str) -> Result<String, chordsketch_chordpro::ParseError> {
-    let song = chordsketch_chordpro::parse(input)?;
-    Ok(render_song(&song))
-}
-
-/// Parse a ChordPro source string and render it to HTML.
-///
-/// Convenience wrapper that converts parse errors to a string.
-/// Use [`try_render`] if you need error handling.
-#[must_use]
-pub fn render(input: &str) -> String {
-    match try_render(input) {
-        Ok(html) => html,
-        Err(e) => format!(
-            "<!DOCTYPE html><html><body><pre>Parse error at line {} column {}: {}</pre></body></html>\n",
-            e.line(),
-            e.column(),
-            escape(&e.message)
-        ),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1493,9 +1354,9 @@ fn render_lyrics(
 
         let _ = write!(html, "<span class=\"lyrics\"{text_attr}>");
         if segment.has_markup() {
-            render_spans(&segment.spans, html);
+            render_spans(segment.spans(), html);
         } else {
-            html.push_str(&escape(&segment.text));
+            html.push_str(&escape(segment.text()));
         }
         html.push_str("</span>");
 
@@ -1547,6 +1408,7 @@ fn render_spans(spans: &[TextSpan], html: &mut String) {
                 render_spans(children, html);
                 html.push_str("</span>");
             }
+            _ => html.push_str(&escape(&span.plain_text())),
         }
     }
 }
@@ -1620,12 +1482,9 @@ fn sanitize_css_class(s: &str) -> String {
 /// Render a directive as HTML (dispatches to section open/close/other).
 ///
 /// StartOfChorus, EndOfChorus, and Chorus are handled directly in
-/// `render_song` for chorus-recall state tracking.
+/// `render_song_body_into` for chorus-recall state tracking.
 fn render_directive_inner(
     directive: &chordsketch_chordpro::ast::Directive,
-    show_diagrams: bool,
-    diagram_frets: usize,
-    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
     fmt_state: &FormattingState,
     html: &mut String,
 ) {
@@ -1651,60 +1510,43 @@ fn render_directive_inner(
         DirectiveKind::Image(attrs) => {
             render_image(attrs, html);
         }
-        DirectiveKind::Define if show_diagrams => {
-            if let Some(ref value) = directive.value {
-                let def = chordsketch_chordpro::ast::ChordDefinition::parse_value(value);
-                // Keyboard defines: render a piano keyboard SVG.
-                if let Some(ref keys_raw) = def.keys {
-                    let keys_u8: Vec<u8> = keys_raw
-                        .iter()
-                        .filter_map(|&k| {
-                            if (0i32..=127).contains(&k) {
-                                Some(k as u8)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    if !keys_u8.is_empty() {
-                        let root = keys_u8[0];
-                        let voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing {
-                            name: def.name.clone(),
-                            display_name: def.display.clone(),
-                            keys: keys_u8,
-                            root_key: root,
-                        };
-                        html.push_str("<figure class=\"chord-diagram-container\">");
-                        html.push_str(&chordsketch_chordpro::chord_diagram::render_keyboard_svg(
-                            &voicing,
-                        ));
-                        html.push_str("</figure>\n");
-                    }
-                } else if let Some(ref raw) = def.raw {
-                    // Fretted defines: render the standard fret-grid SVG.
-                    if let Some(mut diagram) =
-                        chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer_frets(
-                            &def.name,
-                            raw,
-                            diagram_frets,
-                        )
-                    {
-                        diagram.display_name = def.display.clone();
-                        html.push_str("<figure class=\"chord-diagram-container\">");
-                        html.push_str(
-                            &chordsketch_chordpro::chord_diagram::render_svg_with_orientation(
-                                &diagram,
-                                diagram_orientation,
-                            ),
-                        );
-                        html.push_str("</figure>\n");
-                    }
-                }
-            }
-        }
-        DirectiveKind::Define => {}
         _ => {}
     }
+}
+
+/// Draws the diagram a `{define}` shows where it stands, returning the name of
+/// the chord it drew.
+fn render_defined_diagram(
+    song: &Song,
+    directive: &chordsketch_chordpro::ast::Directive,
+    instrument: &str,
+    diagram_frets: usize,
+    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    html: &mut String,
+) -> Option<String> {
+    let value = directive.value.as_deref()?;
+    let (name, svg) = match chordsketch_chordpro::defined_directive_diagram(
+        song,
+        value,
+        instrument,
+        diagram_frets,
+    )? {
+        chordsketch_chordpro::DefinedDiagram::Fretted(diagram) => (
+            diagram.name.clone(),
+            chordsketch_chordpro::chord_diagram::render_svg_with_orientation(
+                &diagram,
+                diagram_orientation,
+            ),
+        ),
+        chordsketch_chordpro::DefinedDiagram::Keyboard(voicing) => (
+            voicing.name.clone(),
+            chordsketch_chordpro::chord_diagram::render_keyboard_svg(&voicing),
+        ),
+    };
+    html.push_str("<figure class=\"chord-diagram-container\">");
+    html.push_str(&svg);
+    html.push_str("</figure>\n");
+    Some(name)
 }
 
 /// Render ABC notation content using abc2svg, falling back to preformatted text.
@@ -2394,6 +2236,8 @@ struct ChorusRecallCtx<'a> {
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    song: &'a Song,
+    instrument: &'a str,
 }
 
 fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html: &mut String) {
@@ -2427,6 +2271,8 @@ fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, html:
             show_diagrams,
             diagram_frets,
             diagram_orientation,
+            song: ctx.song,
+            instrument: ctx.instrument,
             html,
         },
     );
@@ -2441,6 +2287,8 @@ struct HtmlReplay<'a> {
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    song: &'a Song,
+    instrument: &'a str,
     html: &'a mut String,
 }
 
@@ -2472,15 +2320,17 @@ impl ChorusReplay for HtmlReplay<'_> {
         self.section.apply(&directive.kind);
         if directive.kind.is_font_size_color() {
             self.fmt_state.apply(&directive.kind, &directive.value);
-        } else {
-            render_directive_inner(
+        } else if directive.kind == DirectiveKind::Define && self.show_diagrams {
+            render_defined_diagram(
+                self.song,
                 directive,
-                self.show_diagrams,
+                self.instrument,
                 self.diagram_frets,
                 self.diagram_orientation,
-                &self.fmt_state,
                 self.html,
             );
+        } else {
+            render_directive_inner(directive, &self.fmt_state, self.html);
         }
     }
 }
@@ -2524,6 +2374,9 @@ fn render_comment(style: CommentStyle, text: &str, css: &str, html: &mut String)
                 escape(text)
             );
         }
+        _ => {
+            let _ = writeln!(html, "<p class=\"comment\">{}</p>", escape(text));
+        }
     }
 }
 
@@ -2532,7 +2385,14 @@ fn render_comment(style: CommentStyle, text: &str, css: &str, html: &mut String)
 // ===========================================================================
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{
+        render, render_song, render_song_body, render_song_with_transpose,
+        render_song_with_warnings,
+    };
     use super::*;
 
     // `unicode_accidentals_*` tests moved to
@@ -2824,7 +2684,7 @@ mod tests {
         assert!(body.contains("<h1>Sample</h1>"));
         // The `chord-block` flex layout is what positions chords above
         // lyrics; body-only consumers will provide the CSS via
-        // `render_html_css()` but the markup itself must still emit
+        // `css()` but the markup itself must still emit
         // the class names.
         assert!(body.contains("class=\"chord-block\""));
     }
@@ -2865,7 +2725,7 @@ mod tests {
         // surfaces here as a hard test failure rather than a silent
         // visual regression in every host that uses the body-only
         // family.
-        let css = render_html_css();
+        let css = css(&Config::defaults());
         assert!(css.contains(".chord-block"));
         assert!(css.contains(".chord "));
         assert!(css.contains(".lyrics"));
@@ -2885,7 +2745,7 @@ mod tests {
     #[test]
     fn test_wraplines_default_is_wrap() {
         // No setting → default true → wrap.
-        let css = render_html_css_with_config(&Config::defaults());
+        let css = css(&Config::defaults());
         assert!(
             css.contains(".line { display: flex; flex-wrap: wrap;"),
             "default settings.wraplines must emit flex-wrap: wrap; got: {css}"
@@ -2907,7 +2767,7 @@ mod tests {
         let cfg = Config::defaults()
             .with_define("settings.wraplines=false")
             .unwrap();
-        let css = render_html_css_with_config(&cfg);
+        let css = css(&cfg);
         assert!(
             css.contains(".line { display: flex; flex-wrap: nowrap;"),
             "settings.wraplines=false must emit flex-wrap: nowrap; got: {css}"
@@ -2922,7 +2782,7 @@ mod tests {
     #[test]
     fn test_wraplines_full_document_embeds_configured_value() {
         // The full-document renderer must embed the same CSS that
-        // render_html_css_with_config returns for the same config.
+        // css returns for the same config.
         let cfg = Config::defaults()
             .with_define("settings.wraplines=false")
             .unwrap();
@@ -2952,7 +2812,7 @@ mod tests {
             "{title: a}\n{+config.settings.wraplines: false}\n[C]Hi\n{new_song}\n{title: b}\n[D]Yo",
         )
         .unwrap();
-        let full = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
+        let full = render_songs(&songs, &RenderOptions::new()).output;
         assert!(
             full.contains(".line { display: flex; flex-wrap: nowrap;"),
             "the shared CSS follows the first song's effective settings.wraplines, \
@@ -2965,10 +2825,7 @@ mod tests {
         let cfg = Config::defaults()
             .with_define("settings.wraplines=true")
             .unwrap();
-        assert_eq!(
-            render_html_css_with_config(&cfg),
-            render_html_css_with_config(&Config::defaults())
-        );
+        assert_eq!(css(&cfg), css(&Config::defaults()));
     }
 
     #[test]
@@ -2977,14 +2834,14 @@ mod tests {
             chordsketch_chordpro::parse_multi_lenient("{title: A}\n{new_song}\n{title: B}");
         let songs: Vec<_> = parsed.results.into_iter().map(|r| r.song).collect();
         assert_eq!(songs.len(), 2, "expected two songs in the parsed output");
-        let body = render_songs_body(&songs);
+        let body = render_songs_body(&songs, &RenderOptions::new()).output;
         assert!(body.contains("<hr class=\"song-separator\">"));
         assert!(!body.contains("<!DOCTYPE"));
     }
 
     #[test]
     fn test_render_songs_body_empty_input() {
-        let body = render_songs_body(&[]);
+        let body = render_songs_body(&[], &RenderOptions::new()).output;
         assert!(body.is_empty());
     }
 
@@ -3072,15 +2929,17 @@ mod tests {
     }
 
     #[test]
-    fn test_try_render_success() {
-        let result = try_render("{title: Test}");
-        assert!(result.is_ok());
+    fn test_render_success() {
+        let result =
+            crate::render("{title: Test}", &RenderOptions::new()).expect("within the size limit");
+        assert!(!result.has_parse_errors());
     }
 
     #[test]
-    fn test_try_render_error() {
-        let result = try_render("{unclosed");
-        assert!(result.is_err());
+    fn test_render_error() {
+        let result =
+            crate::render("{unclosed", &RenderOptions::new()).expect("within the size limit");
+        assert!(result.has_parse_errors());
     }
 
     #[test]
@@ -3274,7 +3133,7 @@ mod tests {
         // `{diagrams: off}` keeps the define from rendering inline, so the
         // chord is drawn by the end-of-song grid instead.
         let html = render(
-            "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
+            "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display \"Aminor\"}\n\
              {diagrams: guitar}\n[Am]Hi",
         );
         let grid = html
@@ -3290,7 +3149,7 @@ mod tests {
     #[test]
     fn test_define_display_name_in_auto_keyboard_diagram_grid_title() {
         let html = render(
-            "{diagrams: off}\n{define: Am keys 57 60 64 display=\"Aminor\"}\n\
+            "{diagrams: off}\n{define: Am keys 0 3 7 display \"Aminor\"}\n\
              {diagrams: piano}\n[Am]Hi",
         );
         let grid = html
@@ -3305,7 +3164,7 @@ mod tests {
 
     #[test]
     fn test_define_display_name_in_html_output() {
-        let html = render("{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"}");
+        let html = render("{define: Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"}");
         assert!(
             html.contains("A minor"),
             "display name should appear in rendered HTML output"
@@ -3388,7 +3247,11 @@ mod tests {
 
 #[cfg(test)]
 mod transpose_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
+    use chordsketch_chordpro::warning::MAX_WARNINGS;
 
     #[test]
     fn test_transpose_directive_up_2() {
@@ -3833,6 +3696,138 @@ mod transpose_tests {
         let count = html.matches("column-count: 2").count();
         assert_eq!(count, 1);
         assert!(html.contains("One col"));
+    }
+
+    /// The `<section>` and `<div>` tags of `html` in order, checked to nest.
+    fn nested_blocks(html: &str) -> Vec<String> {
+        let mut open: Vec<&str> = Vec::new();
+        let mut tags = Vec::new();
+        for tag in html
+            .split('<')
+            .skip(1)
+            .filter_map(|t| Some(t.split_once('>')?.0))
+        {
+            let name = tag.trim_start_matches('/').split(' ').next().unwrap_or("");
+            if name != "section" && name != "div" {
+                continue;
+            }
+            if tag.starts_with('/') {
+                assert_eq!(
+                    open.pop(),
+                    Some(name),
+                    "</{name}> closes another tag: {html}"
+                );
+            } else {
+                open.push(name);
+            }
+            if name == "section" || tag.contains("column-count") {
+                tags.push(tag.to_string());
+            }
+        }
+        assert!(open.is_empty(), "unclosed {open:?}: {html}");
+        tags
+    }
+
+    #[test]
+    fn columns_that_start_inside_a_section_continue_after_it() {
+        let html = render(
+            "{start_of_verse}\n[C]a\n{columns: 2}\n[D]b\n{end_of_verse}\n\
+             {start_of_bridge}\n[E]c\n{end_of_bridge}",
+        );
+        assert_eq!(
+            nested_blocks(&html),
+            [
+                "section class=\"verse\"",
+                "/section",
+                "div style=\"column-count: 2;column-gap: 2em;\"",
+                "section class=\"verse\"",
+                "/section",
+                "section class=\"bridge\"",
+                "/section",
+            ]
+        );
+        assert_eq!(html.matches(">Verse</h3>").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn columns_that_end_inside_a_section_keep_the_tags_nested() {
+        for (start, end) in [
+            ("start_of_chorus", "end_of_chorus"),
+            ("start_of_verse", "end_of_verse"),
+            ("start_of_bridge", "end_of_bridge"),
+            ("start_of_intro", "end_of_intro"),
+        ] {
+            let html = render(&format!(
+                "{{columns: 2}}\n{{{start}}}\na\n{{columns: 1}}\nb\n{{{end}}}"
+            ));
+            let tags = nested_blocks(&html);
+            let sections = tags.iter().filter(|t| t.starts_with("section")).count();
+            assert_eq!(sections, 2, "{start}: {html}");
+        }
+    }
+
+    #[test]
+    fn columns_that_end_inside_nested_sections_reopen_every_level() {
+        let html = render(
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_bridge}\nc\n{columns: 1}\n\
+             c\n{end_of_bridge}\nb\n{end_of_chorus}",
+        );
+        assert_eq!(
+            nested_blocks(&html),
+            [
+                "div style=\"column-count: 2;column-gap: 2em;\"",
+                "section class=\"chorus\"",
+                "section class=\"bridge\"",
+                "/section",
+                "/section",
+                "section class=\"chorus\"",
+                "section class=\"bridge\"",
+                "/section",
+                "/section",
+            ]
+        );
+    }
+
+    #[test]
+    fn columns_that_end_after_a_nested_section_keep_the_tags_nested() {
+        let html = render(
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_tab}\ne|--|\n{end_of_tab}\n\
+             {columns: 1}\nb\n{end_of_chorus}",
+        );
+        let chorus = "section class=\"chorus\"";
+        let tags = nested_blocks(&html);
+        assert_eq!(tags.iter().filter(|t| *t == chorus).count(), 2, "{html}");
+    }
+
+    #[test]
+    fn a_section_left_open_or_never_opened_keeps_the_tags_nested() {
+        for source in [
+            "{start_of_chorus}\na",
+            "{columns: 2}\n{start_of_chorus}\na\n{start_of_tab}\ne|--|",
+            "a\n{end_of_chorus}\nb",
+            "a\n{end_of_verse}\nb",
+            "a\n{end_of_grid}\nb",
+        ] {
+            nested_blocks(&render(source));
+        }
+    }
+
+    #[test]
+    fn a_section_stays_whole_when_columns_change_nothing() {
+        let html = render("{start_of_verse}\na\n{columns: 1}\nb\n{end_of_verse}");
+        assert_eq!(
+            nested_blocks(&html),
+            ["section class=\"verse\"", "/section"]
+        );
+    }
+
+    #[test]
+    fn a_chorus_split_by_columns_keeps_its_style() {
+        let html =
+            render("{choruscolour: red}\n{start_of_chorus}\na\n{columns: 2}\nb\n{end_of_chorus}");
+        let chorus = "section class=\"chorus\" style=\"color: red;\"";
+        let tags = nested_blocks(&html);
+        assert_eq!(tags.iter().filter(|t| *t == chorus).count(), 2, "{html}");
     }
 
     #[test]
@@ -4461,9 +4456,8 @@ Verse text\n\
     }
 
     #[test]
-    fn test_define_keyboard_absolute_midi_renders_svg() {
-        // Absolute MIDI note numbers (as in the issue spec example).
-        let html = render("{define: Cmaj7 keys 60 64 67 71}");
+    fn test_define_keyboard_seventh_renders_svg() {
+        let html = render("{define: Cmaj7 keys 0 4 7 11}");
         assert!(html.contains("<svg"));
         assert!(html.contains("keyboard-diagram"));
         assert!(html.contains("Cmaj7"));
@@ -4985,7 +4979,29 @@ Verse text\n\
 
 #[cfg(test)]
 mod delegate_tests {
+    use super::test_support::{
+        render, render_song, render_song_with_transpose, render_song_with_warnings,
+    };
     use super::*;
+
+    #[test]
+    fn test_unterminated_block_keeps_the_rest_of_the_song_and_is_reported() {
+        for name in ["abc", "ly", "svg", "musicxml", "textblock", "tab", "grid"] {
+            let input = format!("{{start_of_{name}}}\nX:1\n[D]after");
+            let song = chordsketch_chordpro::parse(&input).unwrap();
+            let result = render_song_with_warnings(&song, 0, &Config::defaults());
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|w| w.kind.as_str() == "unclosed-section"
+                        && w.position.map(|p| p.line) == Some(1)),
+                "{name}: {:?}",
+                result.warnings,
+            );
+            assert!(result.output.contains("after"), "{name}: {}", result.output);
+        }
+    }
 
     #[test]
     fn test_render_abc_section() {
@@ -5377,7 +5393,7 @@ mod delegate_tests {
     #[test]
     fn test_render_songs_single() {
         let songs = chordsketch_chordpro::parse_multi("{title: Only}").unwrap();
-        let html = render_songs(&songs);
+        let html = render_songs(&songs, &RenderOptions::new()).output;
         // Single song: should be identical to render_song
         assert_eq!(html, render_song(&songs[0]));
     }
@@ -5388,7 +5404,7 @@ mod delegate_tests {
             "{title: Song A}\n[Am]Hello\n{new_song}\n{title: Song B}\n[G]World",
         )
         .unwrap();
-        let html = render_songs(&songs);
+        let html = render_songs(&songs, &RenderOptions::new()).output;
         // Document title from first song
         assert!(html.contains("<title>Song A</title>"));
         // Both songs present
@@ -5452,7 +5468,7 @@ mod delegate_tests {
         let songs =
             chordsketch_chordpro::parse_multi("{title: S1}\n[C]Do\n{new_song}\n{title: S2}\n[G]Re")
                 .unwrap();
-        let html = render_songs_with_transpose(&songs, 2, &Config::defaults());
+        let html = render_songs(&songs, &RenderOptions::new().with_transpose(2)).output;
         // C+2=D, G+2=A
         assert!(html.contains(">D<"));
         assert!(html.contains(">A<"));
@@ -5781,6 +5797,7 @@ mod delegate_tests {
 
 #[cfg(test)]
 mod configured_transpose_tests {
+    use super::test_support::render_song_with_transpose;
     use super::*;
 
     #[test]
