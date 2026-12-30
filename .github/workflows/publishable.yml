@@ -22,20 +22,25 @@ name: Publishable
 # keeps its own job so it starts at once.
 #
 # The `Publishable` job at the bottom is the required status check, and
-# every change reaches `main` through the merge queue, where every job runs.
-# On a pull request the `scope` job runs them only when the
-# change touches something they read or adds a large file
-# (`packaging_reasons` in `scripts/_publish_checks.py`); otherwise they are
-# skipped and `Publishable` passes, so the author waits for them once, in
-# the queue, instead of on every push. There is no `paths:` filter: a
-# required check must report on every pull request and every merge group.
+# every change reaches `main` through the merge queue. On a pull request the
+# `scope` job runs the jobs only when the change touches something they read
+# or adds a large file (`packaging_reasons` in `scripts/_publish_checks.py`);
+# otherwise they are skipped and `Publishable` passes, so the author waits
+# for them once, in the queue, instead of on every push. There is no `paths:`
+# filter: a required check must report on every pull request and every merge
+# group.
+#
+# `flathub` and `macports` do not run in the queue: they are among the
+# longest jobs, and MacPorts takes a macOS runner, so the queue waited on
+# them for every change. They run on the pull requests `scope` picks out and
+# nightly. A change that breaks either one without touching a packaging path
+# therefore lands, and the nightly run is what reports it.
 #
 # A push to `main` is the same commit the merge queue just checked, so it
 # runs only the jobs that save a build cache for later runs (the cache is
 # written on `main` alone, and a pull request reads only its own and
 # `main`'s). The four that save none (`flathub`, `npm-packages`, `macports`,
-# `nixpkgs-build`) are the longest and the ones that need a macOS runner;
-# they are skipped there.
+# `nixpkgs-build`) are skipped there.
 on:
   push:
     branches: [main]
@@ -114,7 +119,7 @@ jobs:
   flathub:
     name: Flathub (desktop app)
     needs: [scope]
-    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -636,7 +641,7 @@ jobs:
   macports:
     name: MacPorts
     needs: [scope]
-    if: needs.scope.outputs.run == 'true' && github.event_name != 'push'
+    if: needs.scope.outputs.run == 'true' && github.event_name != 'push' && github.event_name != 'merge_group'
     uses: ./.github/workflows/macports-smoke.yml
     with:
       runner: macos-15-intel
@@ -726,19 +731,21 @@ jobs:
           # said so, and a skip counts only when it did not.
           always = {"scope", "self-test"}
           skipped_is_fine = os.environ["RUN"] == "false" and results["scope"] == "success"
-          # A push to `main` skips the jobs that save no build cache: the
-          # merge queue ran them on this very commit.
-          queue_only = {"flathub", "npm-packages", "macports", "nixpkgs-build"}
-          pushed = os.environ["EVENT"] == "push"
+          # Jobs an event leaves out on purpose: the merge queue the two it
+          # does not run, a push to `main` the four that save no build cache.
+          left_out = {
+              "merge_group": {"flathub", "macports"},
+              "push": {"flathub", "npm-packages", "macports", "nixpkgs-build"},
+          }.get(os.environ["EVENT"], set())
           failed = [
               job for job, result in results.items()
               if result != "success"
               and not (skipped_is_fine and job not in always and result == "skipped")
-              and not (pushed and job in queue_only and result == "skipped")
+              and not (job in left_out and result == "skipped")
           ]
           if failed:
               print(f"::error::not publishable: {', '.join(sorted(failed))}")
               sys.exit(1)
           if skipped_is_fine:
-              print("This pull request changes nothing the publish checks read; the merge queue runs them before it lands.")
+              print("This pull request changes nothing the publish checks read; the merge queue runs them before it lands, except Flathub and MacPorts, which run nightly.")
           EOF
