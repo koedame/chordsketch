@@ -19,15 +19,13 @@ const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF" magic byte
 
 interface StubRenderer {
   default: ReturnType<typeof vi.fn>;
-  render_pdf: ReturnType<typeof vi.fn>;
-  render_pdf_with_options: ReturnType<typeof vi.fn>;
+  renderPdf: ReturnType<typeof vi.fn>;
 }
 
 function makeStubRenderer(): StubRenderer {
   return {
     default: vi.fn(async () => undefined),
-    render_pdf: vi.fn(() => PDF_BYTES),
-    render_pdf_with_options: vi.fn(() => PDF_BYTES),
+    renderPdf: vi.fn(() => PDF_BYTES),
   };
 }
 
@@ -66,8 +64,7 @@ describe('usePdfExport', () => {
     });
 
     expect(stub.default).toHaveBeenCalledTimes(1);
-    expect(stub.render_pdf).toHaveBeenCalledWith('{title: Test}\n[C]Hello');
-    expect(stub.render_pdf_with_options).not.toHaveBeenCalled();
+    expect(stub.renderPdf).toHaveBeenCalledWith('{title: Test}\n[C]Hello', undefined);
     expect(blobStubs.create).toHaveBeenCalledTimes(1);
     expect(blobStubs.revoke).toHaveBeenCalledWith('blob:fake');
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -77,7 +74,7 @@ describe('usePdfExport', () => {
     expect(result.current.error).toBeNull();
   });
 
-  test('options are forwarded to render_pdf_with_options when transpose is set', async () => {
+  test('options are forwarded to renderPdf when transpose is set', async () => {
     const stub = makeStubRenderer();
     const { result } = renderHook(() => usePdfExport(makeLoader(stub)));
 
@@ -85,8 +82,7 @@ describe('usePdfExport', () => {
       await result.current.exportPdf('{title: T}', 'song.pdf', { transpose: 2 });
     });
 
-    expect(stub.render_pdf).not.toHaveBeenCalled();
-    expect(stub.render_pdf_with_options).toHaveBeenCalledWith('{title: T}', { transpose: 2 });
+    expect(stub.renderPdf).toHaveBeenCalledWith('{title: T}', { transpose: 2 });
   });
 
   test('options are forwarded when only config is set (no transpose)', async () => {
@@ -97,8 +93,7 @@ describe('usePdfExport', () => {
       await result.current.exportPdf('{title: T}', 'song.pdf', { config: 'ukulele' });
     });
 
-    expect(stub.render_pdf).not.toHaveBeenCalled();
-    expect(stub.render_pdf_with_options).toHaveBeenCalledWith('{title: T}', { config: 'ukulele' });
+    expect(stub.renderPdf).toHaveBeenCalledWith('{title: T}', { config: 'ukulele' });
   });
 
   test('WASM module is loaded exactly once across repeated calls', async () => {
@@ -114,13 +109,13 @@ describe('usePdfExport', () => {
 
     expect(loader).toHaveBeenCalledTimes(1);
     expect(stub.default).toHaveBeenCalledTimes(1);
-    expect(stub.render_pdf).toHaveBeenCalledTimes(3);
+    expect(stub.renderPdf).toHaveBeenCalledTimes(3);
   });
 
   test('render failure surfaces through error state and promise rejection', async () => {
     const boom = new Error('parse failed');
     const stub = makeStubRenderer();
-    stub.render_pdf.mockImplementation(() => {
+    stub.renderPdf.mockImplementation(() => {
       throw boom;
     });
     const { result } = renderHook(() => usePdfExport(makeLoader(stub)));
@@ -165,7 +160,7 @@ describe('<PdfExport>', () => {
 
     fireEvent.click(button);
 
-    await waitFor(() => expect(stub.render_pdf).toHaveBeenCalled());
+    await waitFor(() => expect(stub.renderPdf).toHaveBeenCalled());
     await waitFor(() => expect(onExported).toHaveBeenCalledWith('hi.pdf'));
     expect(button.hasAttribute('disabled')).toBe(false);
     expect(button.getAttribute('aria-busy')).toBeNull();
@@ -173,11 +168,11 @@ describe('<PdfExport>', () => {
 
   test('disables itself and sets aria-busy while rendering', async () => {
     const stub = makeStubRenderer();
-    // `render_pdf` is synchronous in the real API; we simulate the
+    // `renderPdf` is synchronous in the real API; we simulate the
     // in-flight state by holding `default()` (init) open on a
     // pending promise so the button observes `loading=true` before
     // the render call ever fires.
-    stub.render_pdf.mockImplementation(() => PDF_BYTES);
+    stub.renderPdf.mockImplementation(() => PDF_BYTES);
     let releaseInit!: () => void;
     stub.default.mockImplementation(
       () =>
@@ -214,18 +209,17 @@ describe('<PdfExport>', () => {
     fireEvent.click(screen.getByRole('button', { name: PDF_EXPORT_DEFAULT_LABEL }));
 
     await waitFor(() =>
-      expect(stub.render_pdf_with_options).toHaveBeenCalledWith('{title: Hi}', {
+      expect(stub.renderPdf).toHaveBeenCalledWith('{title: Hi}', {
         transpose: 5,
         config: 'ukulele',
       }),
     );
-    expect(stub.render_pdf).not.toHaveBeenCalled();
   });
 
   test('calls onError when the render rejects', async () => {
     const boom = new Error('render kaboom');
     const stub = makeStubRenderer();
-    stub.render_pdf.mockImplementation(() => {
+    stub.renderPdf.mockImplementation(() => {
       throw boom;
     });
     const onError = vi.fn();

@@ -7,7 +7,7 @@
 #                    (the layout `actions/download-artifact` gives kotlin.yml's
 #                    build artifacts)
 #
-# Run by kotlin.yml's `publish` job and by publishable.yml. Downloading the
+# Run by kotlin.yml's `package` job and by publishable.yml. Downloading the
 # artifacts straight into src/main/resources/ kept the `jni-` prefix, so
 # every published jar up to 0.6.0 carried `jni-linux-x86-64/...`, a path
 # JNA never looks at.

@@ -3,7 +3,7 @@
 The hook surface backing the iReal Pro components. Use these when
 the host builds its own UI on top of the wasm bridge — e.g. a
 search box that matches against `composer`, a setlist filtered by
-`key_signature.mode`, or a key-changer that edits `song.transpose`
+`key_signature.mode`, or a key-changer that edits a song's `transpose`
 and re-serialises.
 
 ## `useIrealParse`
@@ -12,11 +12,13 @@ and re-serialises.
 function useIrealParse(source: string): UseIrealParseResult;
 ```
 
-Parses an `irealb://` URL into a structured `IrealSong` AST.
+Parses an `irealb://` or `irealbook://` URL into an
+[`IrealDocument`](https://github.com/koedame/chordsketch/blob/main/docs/json-format.md):
+one `IrealSong` per chart, and the playlist name.
 
 | Field | Type | Description |
 |---|---|---|
-| `song` | `IrealSong \| null` | Parsed AST; `null` while loading or on error. |
+| `ast` | `IrealDocument \| null` | Parsed document; `null` until the first parse succeeds. A failed parse keeps the previous one. |
 | `loading` | `boolean` | True until the first parse completes. |
 | `error` | `Error \| null` | Non-null when the parse failed. |
 
@@ -27,11 +29,11 @@ keystroke storms.
 ## `useIrealSerialize`
 
 ```ts
-function useIrealSerialize(song: IrealSong | null): UseIrealSerializeResult;
+function useIrealSerialize(ast: IrealDocument | null): UseIrealSerializeResult;
 ```
 
-Round-trip serialises an `IrealSong` AST back to an `irealb://`
-URL.
+Serialises an `IrealDocument` back to a URL: `irealb://` for a
+single unnamed song, `irealbook://` otherwise.
 
 | Field | Type | Description |
 |---|---|---|
@@ -61,7 +63,7 @@ Every type produced by `useIrealParse` is re-exported from the
 package root:
 
 ```
-IrealSong, IrealSection, IrealSectionLabel, IrealBar, IrealBarChord,
+IrealDocument, IrealSong, IrealSection, IrealSectionLabel, IrealBar, IrealBarChord,
 IrealBarChordKind, IrealBarLine, IrealChord, IrealChordRoot,
 IrealChordQuality, IrealChordSize, IrealAccidental, IrealBeatPosition,
 IrealKeySignature, IrealKeyMode, IrealTimeSignature, IrealMusicalSymbol

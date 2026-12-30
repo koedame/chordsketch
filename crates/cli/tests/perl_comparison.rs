@@ -25,8 +25,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chordsketch_chordpro::config::Config;
-
 // ---------------------------------------------------------------------------
 // Normalisation
 // ---------------------------------------------------------------------------
@@ -156,6 +154,7 @@ const RUST_ONLY_METADATA: &[&str] = &[
     "Year",
     "Composer",
     "Lyricist",
+    "Arranger",
     "Copyright",
     "Sorttitle",
     "Subtitle",
@@ -444,7 +443,8 @@ fn render_with_chordsketch(source: &str) -> String {
         .into_iter()
         .map(|r| r.song)
         .collect();
-    chordsketch_render_text::render_songs_with_warnings(&songs, 0, &Config::defaults()).output
+    chordsketch_render_text::render_songs(&songs, &chordsketch_chordpro::RenderOptions::new())
+        .output
 }
 
 /// How each corpus file compares, plus problems found while reading the

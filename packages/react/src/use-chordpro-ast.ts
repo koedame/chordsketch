@@ -2,31 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { initWasm } from './wasm-init';
 
-import type { ChordproSong } from './chordpro-ast';
+import type { ChordproDocument } from './chordpro-ast';
 
 // Narrow subset of `@chordsketch/wasm` this hook touches —
 // declared structurally so the React bundle does not pull the
 // WASM glue into its type graph. The runtime surface is the
-// `parseChordpro` / `parseChordproWithOptions` exports added in
-// #2475 alongside the AST → JSX cut-over.
+// `parseChordproWithWarnings` export.
 interface ChordproParser {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  parseChordproWithWarnings: (input: string) => {
-    ast: string;
-    warnings: string[];
-    transposedKey?: string;
-    transposedKeyDirectives?: Record<string, string>;
-  };
-  parseChordproWithWarningsAndOptions: (
+  parseChordproWithWarnings: (
     input: string,
-    options: { transpose?: number; config?: string },
+    options?: { transpose?: number; config?: string },
   ) => {
     ast: string;
-    warnings: string[];
-    transposedKey?: string;
-    transposedKeyDirectives?: Record<string, string>;
+    warnings: ChordSketchWarning[];
   };
+}
+
+export interface ChordSketchWarning {
+  kind: string;
+  message: string;
+  line?: number;
+  column?: number;
 }
 
 /** Options accepted by the parse call. */
@@ -43,11 +41,9 @@ export interface ChordproParseOptions {
   transpose?: number;
   /**
    * Configuration preset name (e.g. `"guitar"`, `"ukulele"`) or
-   * inline RRJSON configuration string. Forwarded to the parser
-   * even though the AST itself does not embed render-time
-   * configuration — the option is reserved so future hosts can
-   * resolve config-derived AST transforms (define-aliases,
-   * `+config.*` overrides) without a separate hook.
+   * inline RRJSON configuration string. Its `settings.transpose` is
+   * added to {@link transpose}, as the renderers do. A string that is
+   * neither surfaces as a parse error on the hook's `error` state.
    */
   config?: string;
   /**
@@ -69,7 +65,7 @@ export interface ChordproAstResult {
    * derived synchronously from `source`, so it is never a render
    * behind the current input.
    */
-  ast: ChordproSong | null;
+  ast: ChordproDocument | null;
   /** `true` only while the wasm module is loading. Parsing itself is
    * synchronous, so there is no per-parse in-flight window. */
   loading: boolean;
@@ -91,7 +87,7 @@ export interface ChordproAstResult {
    * across re-renders that fail; consumers can render them
    * alongside `error` or in a separate `role="status"` block.
    */
-  warnings: string[];
+  warnings: ChordSketchWarning[];
   /**
    * Re-run the parse against the most recent (`source`,
    * `transpose`, `config`) tuple. Mainly useful when {@link error}
@@ -100,26 +96,6 @@ export interface ChordproAstResult {
    * change.
    */
   retry: () => void;
-  /**
-   * Transposed `{key}` directive value when `transpose !== 0`
-   * AND the source carried a `{key}` directive whose value
-   * parses as a chord. `null` otherwise — the walker falls back
-   * to showing only the AST's original `metadata.key` in that
-   * case. Mirrors the `transposedKey` field on the wasm
-   * `ParseChordproResult` shape.
-   */
-  transposedKey: string | null;
-  /**
-   * Map of `original {key:} directive value → transposed value`
-   * covering every `{key:}` directive in the song (primary +
-   * mid-song). Empty when `transpose === 0` or no `{key:}`
-   * directive parsed as a chord. Mirrors the
-   * `transposedKeyDirectives` field on the wasm
-   * `ParseChordproResult` shape (#2525) — the walker uses it to
-   * render mid-song key chips with the canonical transposed
-   * spelling matching the Rust text / HTML / PDF surfaces.
-   */
-  transposedKeyDirectives: Record<string, string>;
 }
 
 /**
@@ -213,32 +189,23 @@ export function useChordproAst(
   // concurrent render (a transition React discards) can never pollute
   // the cache with an AST that was never committed.
   const lastGoodRef = useRef<{
-    ast: ChordproSong;
-    warnings: string[];
-    transposedKey: string | null;
-    transposedKeyDirectives: Record<string, string>;
+    ast: ChordproDocument;
+    warnings: ChordSketchWarning[];
   } | null>(null);
 
-  const { ast, warnings, transposedKey, transposedKeyDirectives, parseError } = useMemo(() => {
+  const { ast, warnings, parseError } = useMemo(() => {
     if (skip || parser === null) {
       return {
-        ast: null as ChordproSong | null,
-        warnings: [] as string[],
-        transposedKey: null as string | null,
-        transposedKeyDirectives: {} as Record<string, string>,
+        ast: null as ChordproDocument | null,
+        warnings: [] as ChordSketchWarning[],
         parseError: null as Error | null,
       };
     }
     try {
-      const hasOptions = transpose !== undefined || config !== undefined;
-      const result = hasOptions
-        ? parser.parseChordproWithWarningsAndOptions(source, { transpose, config })
-        : parser.parseChordproWithWarnings(source);
+      const result = parser.parseChordproWithWarnings(source, { transpose, config });
       return {
-        ast: JSON.parse(result.ast) as ChordproSong,
+        ast: JSON.parse(result.ast) as ChordproDocument,
         warnings: result.warnings,
-        transposedKey: result.transposedKey ?? null,
-        transposedKeyDirectives: result.transposedKeyDirectives ?? {},
         parseError: null as Error | null,
       };
     } catch (e) {
@@ -248,8 +215,6 @@ export function useChordproAst(
       return {
         ast: prev?.ast ?? null,
         warnings: prev?.warnings ?? [],
-        transposedKey: prev?.transposedKey ?? null,
-        transposedKeyDirectives: prev?.transposedKeyDirectives ?? {},
         parseError: e instanceof Error ? e : new Error(String(e)),
       };
     }
@@ -261,9 +226,9 @@ export function useChordproAst(
   // that never paints.
   useEffect(() => {
     if (parseError === null && ast !== null) {
-      lastGoodRef.current = { ast, warnings, transposedKey, transposedKeyDirectives };
+      lastGoodRef.current = { ast, warnings };
     }
-  }, [ast, warnings, transposedKey, transposedKeyDirectives, parseError]);
+  }, [ast, warnings, parseError]);
 
   const retry = useCallback(() => {
     // Drop the parser so the load effect re-imports the module, and
@@ -285,7 +250,5 @@ export function useChordproAst(
     error,
     warnings,
     retry,
-    transposedKey,
-    transposedKeyDirectives,
   };
 }

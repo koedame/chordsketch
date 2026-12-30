@@ -25,6 +25,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { message } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
 
 const REPORT_URL = 'https://github.com/koedame/chordsketch/issues/new';
 
@@ -68,12 +69,15 @@ export class ErrorBoundary extends Component<
   };
 
   handleReport = (): void => {
-    // Anchor `<a>` opens via the WebView; for Tauri the URL is
-    // already in the `opener:allow-open-url` allowlist for the
-    // project homepage. The issues page lives on the same origin
-    // so the same allowlist entry applies (GitHub.com root match
-    // includes /issues/new paths).
-    window.open(REPORT_URL, '_blank', 'noopener,noreferrer');
+    // `window.open` does nothing in the Tauri WebView, so the page is
+    // opened in the system browser. `REPORT_URL` must be listed in the
+    // `opener:allow-open-url` scope of `capabilities/default.json`.
+    openUrl(REPORT_URL).catch(() =>
+      message(`Open ${REPORT_URL} in your browser to report this error.`, {
+        title: 'Could not open the browser',
+        kind: 'error',
+      }),
+    );
   };
 
   render(): ReactNode {

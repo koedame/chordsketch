@@ -84,6 +84,7 @@ fn format_section_label(label: &SectionLabel) -> String {
         SectionLabel::Verse => "V".to_string(),
         SectionLabel::Intro => "I".to_string(),
         SectionLabel::Custom(s) => s.clone(),
+        _ => "?".to_string(),
     }
 }
 
@@ -196,16 +197,18 @@ mod tests {
     use chordsketch_ireal::{Bar, Ending, IrealSong, Section, SectionLabel};
 
     fn bar_with_ending(n: u8) -> Bar {
-        Bar {
-            ending: Ending::new(n),
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.ending = Ending::new(n);
+            built
         }
     }
 
     fn bar_with_untitled_ending() -> Bar {
-        Bar {
-            ending: Some(Ending::Untitled),
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.ending = Some(Ending::Untitled);
+            built
         }
     }
 
@@ -222,9 +225,10 @@ mod tests {
     #[test]
     fn single_section_emits_one_label_at_first_bar() {
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar(), bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar(), bar()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_section_labels(&song, &layout);
@@ -235,17 +239,16 @@ mod tests {
     #[test]
     fn empty_section_does_not_emit_a_label() {
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar()];
+            built
         });
-        song.sections.push(Section {
-            label: SectionLabel::Letter('B'),
-            bars: Vec::new(),
-        });
-        song.sections.push(Section {
-            label: SectionLabel::Letter('C'),
-            bars: vec![bar()],
+        song.sections.push(Section::new(SectionLabel::Letter('B')));
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('C'));
+            built.bars = vec![bar()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_section_labels(&song, &layout);
@@ -264,9 +267,10 @@ mod tests {
             (SectionLabel::Custom("Pre".into()), "Pre"),
         ] {
             let mut song = IrealSong::new();
-            song.sections.push(Section {
-                label: variant,
-                bars: vec![bar()],
+            song.sections.push({
+                let mut built = Section::new(variant);
+                built.bars = vec![bar()];
+                built
             });
             let layout = compute_layout(&song);
             let out = render_section_labels(&song, &layout);
@@ -278,9 +282,10 @@ mod tests {
     #[test]
     fn ending_bracket_spans_consecutive_bars_with_same_ending_number() {
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar_with_ending(1), bar_with_ending(1), bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar_with_ending(1), bar_with_ending(1), bar()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_endings(&song, &layout);
@@ -293,9 +298,10 @@ mod tests {
     #[test]
     fn two_endings_with_different_numbers_emit_two_brackets() {
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar_with_ending(1), bar_with_ending(2)],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar_with_ending(1), bar_with_ending(2)];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_endings(&song, &layout);
@@ -306,9 +312,10 @@ mod tests {
     #[test]
     fn no_endings_emits_no_bracket() {
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar(), bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar(), bar()];
+            built
         });
         let layout = compute_layout(&song);
         assert!(render_endings(&song, &layout).is_empty());
@@ -320,15 +327,16 @@ mod tests {
         // and bar 5 (when bar 5 starts a new row) must close the
         // bracket and (if bar 5 is also ending 1) open a new one.
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![
                 bar_with_ending(1),
                 bar_with_ending(1),
                 bar_with_ending(1),
                 bar_with_ending(1),
                 bar_with_ending(1),
-            ],
+            ];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_endings(&song, &layout);
@@ -343,9 +351,10 @@ mod tests {
         // Sister-symmetric to
         // `ending_bracket_spans_consecutive_bars_with_same_ending_number`.
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar_with_untitled_ending(), bar_with_untitled_ending()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar_with_untitled_ending(), bar_with_untitled_ending()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_endings(&song, &layout);
@@ -369,9 +378,10 @@ mod tests {
         // through the SVG path, so future digit-replacement
         // changes remain safe by construction.
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar_with_ending(255)],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar_with_ending(255)];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_endings(&song, &layout);
@@ -388,14 +398,16 @@ mod tests {
         use crate::page::MAX_BARS;
         let mut song = IrealSong::new();
         // Section 0 fills the entire `MAX_BARS` budget.
-        song.sections.push(Section {
-            label: SectionLabel::Letter('A'),
-            bars: (0..MAX_BARS).map(|_| bar()).collect(),
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = (0..MAX_BARS).map(|_| bar()).collect();
+            built
         });
         // Section 1's bars will all be truncated.
-        song.sections.push(Section {
-            label: SectionLabel::Letter('B'),
-            bars: vec![bar(), bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Letter('B'));
+            built.bars = vec![bar(), bar()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_section_labels(&song, &layout);
@@ -408,9 +420,10 @@ mod tests {
     fn xml_reserved_chars_in_custom_section_label_are_escaped() {
         // `Custom` carries an arbitrary string — must be escaped.
         let mut song = IrealSong::new();
-        song.sections.push(Section {
-            label: SectionLabel::Custom("<bad>&\"".into()),
-            bars: vec![bar()],
+        song.sections.push({
+            let mut built = Section::new(SectionLabel::Custom("<bad>&\"".into()));
+            built.bars = vec![bar()];
+            built
         });
         let layout = compute_layout(&song);
         let out = render_section_labels(&song, &layout);

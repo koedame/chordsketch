@@ -5,8 +5,8 @@
 //!
 //! # What is extracted
 //!
-//! - Song metadata: `<work-title>`, `<creator type="composer">`, key signature,
-//!   tempo (`<sound tempo="...">`), capo (`<capo>`)
+//! - Song metadata: `<work-title>`, `<creator>`, `<rights>`, key and time
+//!   signature, tempo (`<sound tempo="...">`), capo (`<capo>`)
 //! - Chord symbols: reconstructed from `<harmony>` elements using root step/alter
 //!   and the kind `text` attribute (falling back to kind content mapping)
 //! - Lyrics: from `<note><lyric>` elements; each lyric syllable is matched to
@@ -22,7 +22,13 @@
 //! - Chord diagrams
 
 use super::xml::{Element, parse};
-use chordsketch_chordpro::ast::{Chord, Directive, Line, LyricsLine, LyricsSegment, Song};
+use chordsketch_chordpro::ast::{
+    Chord, Directive, DirectiveKind, Line, LyricsLine, LyricsSegment, Song,
+};
+use chordsketch_chordpro::internal::parser::Parser;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
+
+use crate::ConversionOutput;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -42,16 +48,17 @@ impl std::error::Error for ImportError {}
 
 /// Converts a MusicXML string into a [`Song`] AST.
 ///
-/// Only the first `<part>` is used; additional parts are ignored. Chord
-/// symbols are reconstructed from `<harmony>` elements; lyrics are extracted
-/// from `<note><lyric>` elements and aligned to the preceding chord.
+/// Only the first `<part>` is used. Chord symbols are reconstructed from
+/// `<harmony>` elements; lyrics are extracted from `<note><lyric>` elements
+/// and aligned to the preceding chord. [`ConversionOutput::warnings`] lists
+/// what could not be read, by measure number.
 ///
 /// # Errors
 ///
 /// Returns an [`ImportError`] if the XML cannot be parsed or if the document
 /// is not a `<score-partwise>` MusicXML file.
 #[must_use = "callers must handle import errors"]
-pub fn from_musicxml(xml: &str) -> Result<Song, ImportError> {
+pub fn from_musicxml(xml: &str) -> Result<ConversionOutput<Song>, ImportError> {
     let root = parse(xml).map_err(|e| ImportError(format!("XML parse error: {e}")))?;
     if root.name != "score-partwise" {
         return Err(ImportError(format!(
@@ -66,19 +73,40 @@ pub fn from_musicxml(xml: &str) -> Result<Song, ImportError> {
 // Internal conversion
 // ---------------------------------------------------------------------------
 
-fn convert_score(score: &Element) -> Result<Song, ImportError> {
+/// Song-level values that a measure can set or change.
+#[derive(Default)]
+struct Attributes {
+    key: Option<String>,
+    time: Option<String>,
+    tempo: Option<String>,
+    capo: Option<String>,
+}
+
+impl Attributes {
+    fn entries(&self) -> [(&'static str, &Option<String>); 4] {
+        [
+            ("key", &self.key),
+            ("time", &self.time),
+            ("tempo", &self.tempo),
+            ("capo", &self.capo),
+        ]
+    }
+}
+
+fn convert_score(score: &Element) -> Result<ConversionOutput<Song>, ImportError> {
     let mut song = Song::new();
+    let mut warnings = Vec::new();
+    let mut header: Vec<Line> = Vec::new();
+    let mut body: Vec<Line> = Vec::new();
 
     // --- Metadata -----------------------------------------------------------
 
-    // Title from <work><work-title>
     if let Some(title) = score.text_at(&["work", "work-title"])
         && !title.is_empty()
     {
-        song.metadata.title = Some(title.to_string());
+        emit_directive(&mut header, "title", Some(&one_line(title)));
     }
 
-    // Creators from <identification><creator type="...">
     if let Some(ident) = score.child("identification") {
         for creator in ident.children_named("creator") {
             let kind = creator.attr("type").unwrap_or("");
@@ -87,8 +115,9 @@ fn convert_score(score: &Element) -> Result<Song, ImportError> {
                 continue;
             }
             match kind {
-                "composer" | "arranger" => song.metadata.artists.push(name.to_string()),
-                "lyricist" => song.metadata.lyricists.push(name.to_string()),
+                "composer" | "artist" | "lyricist" | "arranger" => {
+                    emit_directive(&mut header, kind, Some(&one_line(name)));
+                }
                 _ => {
                     // Store unknown creator types as custom metadata
                     song.metadata
@@ -97,145 +126,201 @@ fn convert_score(score: &Element) -> Result<Song, ImportError> {
                 }
             }
         }
+        if let Some(rights) = ident.text_at(&["rights"])
+            && !rights.is_empty()
+        {
+            emit_directive(&mut header, "copyright", Some(&one_line(rights)));
+        }
     }
 
     // --- Body ---------------------------------------------------------------
 
-    // Use the first <part> only
-    let part = score
-        .child("part")
+    let mut parts = score.children_named("part");
+    let part = parts
+        .next()
         .ok_or_else(|| ImportError("no <part> element found".to_string()))?;
+    if parts.next().is_some() {
+        warnings.push(Warning::new(
+            WarningKind::LossyDrop,
+            "only the first part of the score was imported",
+        ));
+    }
 
-    let mut current_key: Option<String> = None;
-    let mut key_emitted = false;
-    let mut tempo_emitted = false;
-    let mut capo_emitted = false;
+    let mut opening = Attributes::default();
+    let mut current = Attributes::default();
+    let mut started = false;
     // Tracks the end-directive name of the currently open section, if any.
     let mut current_section_end: Option<&'static str> = None;
 
-    for measure in part.children_named("measure") {
-        // --- attributes (key, capo) -----------------------------------------
-        if let Some(attrs) = measure.child("attributes") {
-            if let Some(key_elem) = attrs.child("key") {
-                let fifths: i32 = key_elem
-                    .text_at(&["fifths"])
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
-                let mode = key_elem.text_at(&["mode"]).unwrap_or("major");
-                let key_name = fifths_to_key(fifths, mode);
-                current_key = Some(key_name);
+    for (index, measure) in part.children_named("measure").enumerate() {
+        let number = measure
+            .attr("number")
+            .map_or_else(|| (index + 1).to_string(), str::to_string);
+        let found = read_attributes(measure);
+        for (name, value) in found.entries() {
+            let Some(value) = value else { continue };
+            let (opening_value, current_value) = match name {
+                "key" => (&mut opening.key, &mut current.key),
+                "time" => (&mut opening.time, &mut current.time),
+                "tempo" => (&mut opening.tempo, &mut current.tempo),
+                _ => (&mut opening.capo, &mut current.capo),
+            };
+            if !started {
+                *opening_value = Some(value.clone());
+            } else if current_value.as_ref() != Some(value) {
+                emit_directive(&mut body, name, Some(value));
             }
-            if !capo_emitted && let Some(capo_text) = attrs.text_at(&["capo"]) {
-                // Validate: capo must be a non-negative integer in [1, 24].
-                // Values outside this range are silently ignored — a capo
-                // of 0 means "no capo" and > 24 is beyond any real guitar fret.
-                if let Ok(capo_val) = capo_text.trim().parse::<u8>()
-                    && (1..=24).contains(&capo_val)
-                {
-                    emit_directive(&mut song.lines, "capo", Some(capo_text.trim()));
-                    capo_emitted = true;
-                }
-            }
+            *current_value = Some(value.clone());
         }
 
-        // Emit key once (first time we see it)
-        if !key_emitted && let Some(ref key) = current_key {
-            if song.metadata.key.is_none() {
-                song.metadata.key = Some(key.clone());
-            }
-            key_emitted = true;
-        }
-
-        // --- directions (tempo, rehearsal marks) ----------------------------
+        // --- directions (rehearsal marks) ------------------------------------
         for direction in measure.children_named("direction") {
-            // Tempo: `<sound tempo="...">` inside `<direction>`.
-            // Validate the value is a positive finite number before storing.
-            if !tempo_emitted
-                && let Some(sound) = direction.child("sound")
-                && let Some(tempo) = sound.attr("tempo")
-                && let Ok(bpm) = tempo.trim().parse::<f64>()
-                && bpm > 0.0
-                && bpm.is_finite()
-            {
-                song.metadata.tempo = Some(tempo.trim().to_string());
-                tempo_emitted = true;
-            }
-
-            // Rehearsal marks → section start directives
-            if let Some(dt) = direction.child("direction-type") {
-                if let Some(rehearsal) = dt.child("rehearsal") {
-                    let label = rehearsal.text.trim();
-                    if !label.is_empty() {
-                        // Close any open section with its end directive.
-                        if let Some(end_dir) = current_section_end {
-                            emit_directive(&mut song.lines, end_dir, None);
-                            song.lines.push(Line::Empty);
-                        }
-                        let (section_dir, section_end) = map_section_label(label);
-                        emit_directive(&mut song.lines, section_dir, Some(label));
-                        current_section_end = Some(section_end);
-                    }
+            let Some(dt) = direction.child("direction-type") else {
+                continue;
+            };
+            let rehearsal = dt
+                .child("rehearsal")
+                .map(|r| r.text.trim())
+                .filter(|label| !label.is_empty());
+            // Treat "Intro", "Verse", "Chorus", etc. as section markers too.
+            let words = dt
+                .child("words")
+                .map(|w| w.text.trim())
+                .filter(|text| looks_like_section_marker(text));
+            for label in [rehearsal, words].into_iter().flatten() {
+                if let Some(end_dir) = current_section_end {
+                    emit_directive(&mut body, end_dir, None);
+                    body.push(Line::Empty);
+                } else if ends_a_section(body.last()) {
+                    body.push(Line::Empty);
                 }
-                if let Some(words) = dt.child("words") {
-                    let text = words.text.trim();
-                    // Treat "Intro:", "Verse", "Chorus", etc. as section markers
-                    if looks_like_section_marker(text) {
-                        // Close any open section with its end directive.
-                        if let Some(end_dir) = current_section_end {
-                            emit_directive(&mut song.lines, end_dir, None);
-                            song.lines.push(Line::Empty);
-                        }
-                        let (section_dir, section_end) = map_section_label(text);
-                        emit_directive(&mut song.lines, section_dir, Some(text));
-                        current_section_end = Some(section_end);
-                    }
-                }
+                let (section_dir, section_end) = map_section_label(label);
+                emit_directive(&mut body, section_dir, Some(label));
+                current_section_end = Some(section_end);
             }
         }
 
         // --- collect chords and lyrics per measure --------------------------
-        let segments = collect_measure_segments(measure);
-        if segments.is_empty() {
-            continue;
-        }
-
-        // Build LyricsLine(s) from segments
-        // Each segment is (Option<chord_name>, lyric_text)
-        let mut line_segs: Vec<LyricsSegment> = Vec::new();
-        for (chord_name, lyric_text) in segments {
-            let chord = chord_name.map(Chord::new);
-            line_segs.push(LyricsSegment::new(chord, lyric_text));
-        }
-
-        if !line_segs.is_empty() {
+        let segments = collect_measure_segments(measure, &number, &mut warnings);
+        if !segments.is_empty() {
             let mut ll = LyricsLine::new();
-            ll.segments = line_segs;
-            song.lines.push(Line::Lyrics(ll));
+            ll.segments = segments;
+            body.push(Line::Lyrics(ll));
+            started = true;
+        }
+
+        let closes_section = measure.children_named("barline").any(|barline| {
+            barline.attr("location").unwrap_or("right") == "right"
+                && barline.text_at(&["bar-style"]) == Some("light-light")
+        });
+        if closes_section && let Some(end_dir) = current_section_end.take() {
+            emit_directive(&mut body, end_dir, None);
         }
     }
 
     // Close the last open section with its end directive.
     if let Some(end_dir) = current_section_end {
-        emit_directive(&mut song.lines, end_dir, None);
+        emit_directive(&mut body, end_dir, None);
     }
 
-    Ok(song)
+    for (name, value) in opening.entries() {
+        if let Some(value) = value {
+            emit_directive(&mut header, name, Some(value));
+        }
+    }
+    song.lines = header;
+    song.lines.append(&mut body);
+    for line in &song.lines {
+        if let Line::Directive(directive) = line {
+            Parser::populate_metadata(&mut song.metadata, directive);
+        }
+    }
+
+    Ok(ConversionOutput::with_warnings(song, warnings))
 }
 
-/// Collect (chord_name, lyric_text) pairs from a measure.
+fn ends_a_section(line: Option<&Line>) -> bool {
+    matches!(
+        line,
+        Some(Line::Directive(d)) if matches!(
+            d.kind,
+            DirectiveKind::EndOfChorus | DirectiveKind::EndOfVerse | DirectiveKind::EndOfBridge
+        )
+    )
+}
+
+fn one_line(value: &str) -> String {
+    value.split(['\n', '\r']).collect::<Vec<_>>().join(" ")
+}
+
+fn read_attributes(measure: &Element) -> Attributes {
+    let mut found = Attributes::default();
+    for attrs in measure.children_named("attributes") {
+        if let Some(key_elem) = attrs.child("key") {
+            let fifths: i32 = key_elem
+                .text_at(&["fifths"])
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let mode = key_elem.text_at(&["mode"]).unwrap_or("major");
+            found.key = Some(fifths_to_key(fifths, mode));
+        }
+        if let Some(beats) = attrs.text_at(&["time", "beats"])
+            && let Some(unit) = attrs.text_at(&["time", "beat-type"])
+            && let Ok(beats) = beats.parse::<u8>()
+            && let Ok(unit) = unit.parse::<u8>()
+        {
+            found.time = Some(format!("{beats}/{unit}"));
+        }
+        // A capo of 0 means "no capo" and more than 24 is beyond any fret.
+        if let Some(capo) = attrs
+            .text_at(&["staff-details", "capo"])
+            .or_else(|| attrs.text_at(&["capo"]))
+            && capo
+                .parse::<u8>()
+                .is_ok_and(|fret| (1..=24).contains(&fret))
+        {
+            found.capo = Some(capo.to_string());
+        }
+    }
+    for direction in measure.children_named("direction") {
+        if let Some(tempo) = direction.child("sound").and_then(|s| s.attr("tempo"))
+            && tempo
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|bpm| bpm > 0.0 && bpm.is_finite())
+        {
+            found.tempo = Some(tempo.trim().to_string());
+        }
+    }
+    found
+}
+
+/// Collect the chord and lyric segments of a measure.
 ///
-/// Chords are matched to the lyric that immediately follows them. Notes
-/// without a lyric advance the "has chord available" state so the chord
-/// floats to the next lyric-bearing note.
-fn collect_measure_segments(measure: &Element) -> Vec<(Option<String>, String)> {
-    let mut result: Vec<(Option<String>, String)> = Vec::new();
+/// A chord is matched to the lyric that follows it. A chord that no lyric
+/// follows becomes a segment of its own.
+fn collect_measure_segments(
+    measure: &Element,
+    number: &str,
+    warnings: &mut Vec<Warning>,
+) -> Vec<LyricsSegment> {
+    let mut result: Vec<LyricsSegment> = Vec::new();
+    let mut continuing: Vec<usize> = Vec::new();
     let mut pending_chord: Option<String> = None;
 
     for child in &measure.children {
         match child.name.as_str() {
-            "harmony" => {
-                pending_chord = parse_harmony(child);
-            }
+            "harmony" => match parse_harmony(child) {
+                Ok(name) => {
+                    if let Some(previous) = pending_chord.replace(name) {
+                        result.push(LyricsSegment::new(Some(Chord::new(previous)), ""));
+                    }
+                }
+                Err(reason) => warnings.push(Warning::new(
+                    WarningKind::LossyDrop,
+                    format!("measure {number}: chord dropped, {reason}"),
+                )),
+            },
             "note" => {
                 // Skip chord notes (notes that are part of a chord voicing)
                 if child.child("chord").is_some() {
@@ -244,96 +329,146 @@ fn collect_measure_segments(measure: &Element) -> Vec<(Option<String>, String)> 
 
                 let lyric_text = collect_lyric_text(child);
                 if !lyric_text.is_empty() {
-                    result.push((pending_chord.take(), lyric_text));
-                } else {
-                    // Note has no lyric — keep the chord pending for the next lyric
+                    if continues_word(child) {
+                        continuing.push(result.len());
+                    }
+                    let chord = pending_chord.take().map(Chord::new);
+                    result.push(LyricsSegment::new(chord, lyric_text));
                 }
             }
             _ => {}
         }
     }
 
-    // If there's a leftover pending chord with no following lyric, add it
-    // as a chord-only segment so it isn't lost.
     if let Some(chord) = pending_chord {
-        result.push((Some(chord), String::new()));
+        result.push(LyricsSegment::new(Some(Chord::new(chord)), ""));
+    }
+
+    // The hyphen marks a word broken at the end of a line; inside a line the
+    // two halves are written together.
+    for i in continuing {
+        if result[i + 1..].iter().any(|s| !s.text().is_empty())
+            && let Some(stem) = result[i].text().strip_suffix('-')
+        {
+            let stem = stem.to_string();
+            result[i].set_text(stem);
+        }
     }
 
     result
 }
 
-/// Extract the chord name from a `<harmony>` element.
-fn parse_harmony(harmony: &Element) -> Option<String> {
-    let root = harmony.child("root")?;
-    let step = root.text_at(&["root-step"])?;
-    if step.is_empty() {
-        return None;
+fn continues_word(note: &Element) -> bool {
+    let mut verses = note
+        .children_named("lyric")
+        .filter(|l| l.text_at(&["text"]).is_some_and(|t| !t.is_empty()));
+    let first = verses.next();
+    verses.next().is_none()
+        && matches!(
+            first.and_then(|l| l.text_at(&["syllabic"])),
+            Some("begin" | "middle")
+        )
+}
+
+/// Extract the chord name from a `<harmony>` element, or say why it has none.
+fn parse_harmony(harmony: &Element) -> Result<String, String> {
+    let kind = harmony.child("kind");
+    let content = kind.map_or("", |k| k.text.trim());
+    if content == "none" {
+        return Ok("N.C.".to_string());
     }
 
-    let alter = root
-        .text_at(&["root-alter"])
-        .and_then(|s| {
-            let v: f64 = s.trim().parse().ok()?;
-            Some(v)
-        })
-        .unwrap_or(0.0);
+    let root = harmony.child("root").ok_or("it has no <root>")?;
+    let step = root
+        .text_at(&["root-step"])
+        .filter(|s| !s.is_empty())
+        .ok_or("it has no <root-step>")?;
+    let accidental = alter_to_accidental(root.text_at(&["root-alter"]))?;
 
-    let root_str = format!(
-        "{}{}",
-        step,
-        match alter as i32 {
-            1 => "#",
-            -1 => "b",
-            _ => "",
-        }
-    );
-
-    // Try the `text` attribute on <kind> first — it often has the display
-    // chord symbol (e.g., "m7", "maj7", "sus4").
-    let suffix = if let Some(kind_elem) = harmony.child("kind") {
-        if let Some(text_attr) = kind_elem.attr("text") {
-            // text="" means major, text="m" means minor, etc.
-            text_attr.to_string()
-        } else {
-            // Fall back to mapping the kind content
-            let kind_content = kind_elem.text.trim();
-            musicxml_kind_to_suffix(kind_content).to_string()
-        }
-    } else {
-        String::new()
+    // The `text` attribute of <kind> is how the score prints the chord. An
+    // empty one only means "major" when the kind says so too.
+    let text = kind
+        .and_then(|k| k.attr("text"))
+        .filter(|t| !t.is_empty() || matches!(content, "major" | ""));
+    let mut suffix = match text {
+        Some(text) => text.to_string(),
+        None => musicxml_kind_to_suffix(content)
+            .ok_or_else(|| format!("its kind `{content}` has no chord name"))?
+            .to_string(),
     };
+    append_degrees(&mut suffix, harmony);
 
     // Bass note for slash chords
-    let bass_str = if let Some(bass) = harmony.child("bass") {
-        let bass_step = bass.text_at(&["bass-step"]).unwrap_or("");
-        if bass_step.is_empty() {
-            String::new()
-        } else {
-            let bass_alter = bass
-                .text_at(&["bass-alter"])
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .unwrap_or(0.0);
-            format!(
-                "/{}{}",
-                bass_step,
-                match bass_alter as i32 {
-                    1 => "#",
-                    -1 => "b",
-                    _ => "",
-                }
-            )
-        }
-    } else {
-        String::new()
-    };
+    let mut bass = String::new();
+    if let Some(element) = harmony.child("bass")
+        && let Some(bass_step) = element.text_at(&["bass-step"])
+        && !bass_step.is_empty()
+    {
+        let accidental = alter_to_accidental(element.text_at(&["bass-alter"]))?;
+        bass = format!("/{bass_step}{accidental}");
+    }
 
-    Some(format!("{root_str}{suffix}{bass_str}"))
+    Ok(format!("{step}{accidental}{suffix}{bass}"))
+}
+
+fn alter_to_accidental(alter: Option<&str>) -> Result<&'static str, String> {
+    let Some(alter) = alter else { return Ok("") };
+    match alter.parse::<f64>() {
+        Ok(-2.0) => Ok("bb"),
+        Ok(-1.0) => Ok("b"),
+        Ok(0.0) => Ok(""),
+        Ok(1.0) => Ok("#"),
+        Ok(2.0) => Ok("##"),
+        _ => Err(format!("an alteration of `{alter}` has no chord name")),
+    }
+}
+
+/// Adds the `<degree>` alterations that the suffix does not already spell.
+fn append_degrees(suffix: &mut String, harmony: &Element) {
+    for degree in harmony.children_named("degree") {
+        let Some(value) = degree.text_at(&["degree-value"]) else {
+            continue;
+        };
+        let alter = degree
+            .text_at(&["degree-alter"])
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let sign = if alter < 0.0 {
+            "b"
+        } else if alter > 0.0 {
+            "#"
+        } else {
+            ""
+        };
+        let written = suffix.replace('\u{266F}', "#").replace('\u{266D}', "b");
+        let (token, spelled) = match degree.text_at(&["degree-type"]) {
+            Some("subtract") => (
+                format!("no{value}"),
+                written.contains(&format!("no{value}"))
+                    || written.contains(&format!("omit{value}")),
+            ),
+            _ if sign.is_empty() => (format!("add{value}"), written.contains(value)),
+            _ => (
+                format!("{sign}{value}"),
+                written.contains(&format!("{sign}{value}")),
+            ),
+        };
+        if spelled || written.contains("alt") {
+            continue;
+        }
+        // `C` followed by `b5` would read as C flat.
+        if suffix.is_empty() && !sign.is_empty() {
+            suffix.push_str(&format!("({token})"));
+        } else {
+            suffix.push_str(&token);
+        }
+    }
 }
 
 /// Map MusicXML `<kind>` content to a ChordPro chord suffix.
-fn musicxml_kind_to_suffix(kind: &str) -> &str {
-    match kind {
-        "major" | "none" | "" => "",
+fn musicxml_kind_to_suffix(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "major" | "" => "",
         "minor" => "m",
         "dominant" => "7",
         "major-seventh" => "maj7",
@@ -351,14 +486,16 @@ fn musicxml_kind_to_suffix(kind: &str) -> &str {
         "suspended-second" => "sus2",
         "dominant-11th" => "11",
         "major-11th" => "maj11",
+        "minor-11th" => "m11",
         "dominant-13th" => "13",
         "major-13th" => "maj13",
+        "minor-13th" => "m13",
         "power" => "5",
         "major-minor" => "mM7",
         "augmented-seventh" => "aug7",
         "augmented-major-seventh" => "augM7",
-        _ => "",
-    }
+        _ => return None,
+    })
 }
 
 /// Collect the lyric text from a `<note>` element.
@@ -545,12 +682,12 @@ mod tests {
 
     #[test]
     fn musicxml_kind_suffix() {
-        assert_eq!(musicxml_kind_to_suffix("major"), "");
-        assert_eq!(musicxml_kind_to_suffix("minor"), "m");
-        assert_eq!(musicxml_kind_to_suffix("dominant"), "7");
-        assert_eq!(musicxml_kind_to_suffix("major-seventh"), "maj7");
-        assert_eq!(musicxml_kind_to_suffix("diminished"), "dim");
-        assert_eq!(musicxml_kind_to_suffix("suspended-fourth"), "sus4");
+        assert_eq!(musicxml_kind_to_suffix("major"), Some(""));
+        assert_eq!(musicxml_kind_to_suffix("minor"), Some("m"));
+        assert_eq!(musicxml_kind_to_suffix("dominant"), Some("7"));
+        assert_eq!(musicxml_kind_to_suffix("major-seventh"), Some("maj7"));
+        assert_eq!(musicxml_kind_to_suffix("diminished"), Some("dim"));
+        assert_eq!(musicxml_kind_to_suffix("suspended-fourth"), Some("sus4"));
     }
 
     #[test]
@@ -589,10 +726,10 @@ mod tests {
     </measure>
   </part>
 </score-partwise>"#;
-        let song = from_musicxml(xml).unwrap();
+        let song = from_musicxml(xml).unwrap().output;
         assert_eq!(song.metadata.title.as_deref(), Some("Test Song"));
         assert_eq!(
-            song.metadata.artists.first().map(String::as_str),
+            song.metadata.composers.first().map(String::as_str),
             Some("Test Artist")
         );
         assert_eq!(song.metadata.key.as_deref(), Some("C"));
@@ -607,16 +744,10 @@ mod tests {
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
             assert_eq!(ll.segments.len(), 2);
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("C")
-            );
-            assert!(ll.segments[0].text.contains("Hello"));
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("G")
-            );
-            assert!(ll.segments[1].text.contains("world"));
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("C"));
+            assert!(ll.segments[0].text().contains("Hello"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("G"));
+            assert!(ll.segments[1].text().contains("world"));
         }
     }
 
@@ -645,7 +776,7 @@ mod tests {
     </measure>
   </part>
 </score-partwise>"#;
-        let song = from_musicxml(xml).unwrap();
+        let song = from_musicxml(xml).unwrap().output;
         let lyrics: Vec<&Line> = song
             .lines
             .iter()
@@ -653,14 +784,8 @@ mod tests {
             .collect();
         assert_eq!(lyrics.len(), 1);
         if let Line::Lyrics(ll) = lyrics[0] {
-            assert_eq!(
-                ll.segments[0].chord.as_ref().map(|c| c.name.as_str()),
-                Some("F#m")
-            );
-            assert_eq!(
-                ll.segments[1].chord.as_ref().map(|c| c.name.as_str()),
-                Some("Bb")
-            );
+            assert_eq!(ll.segments[0].chord.as_ref().map(|c| c.name()), Some("F#m"));
+            assert_eq!(ll.segments[1].chord.as_ref().map(|c| c.name()), Some("Bb"));
         }
     }
 
@@ -686,7 +811,7 @@ mod tests {
     </measure>
   </part>
 </score-partwise>"#;
-        let song = from_musicxml(xml).unwrap();
+        let song = from_musicxml(xml).unwrap().output;
         let lyrics: Vec<&Line> = song
             .lines
             .iter()
@@ -699,7 +824,7 @@ mod tests {
             // the pre-#1870/#1879 double-space output `"Amazing  / 'Twas "`
             // and silently missed the regression. See the unit-level
             // sibling test `collect_lyric_text_multi_verse_single_single_no_double_space`.
-            assert_eq!(ll.segments[0].text, "Amazing / 'Twas ");
+            assert_eq!(ll.segments[0].text(), "Amazing / 'Twas ");
         }
     }
 

@@ -1,5 +1,7 @@
 import {
+  computed,
   ref,
+  shallowRef,
   toValue,
   watchEffect,
   type MaybeRefOrGetter,
@@ -15,7 +17,7 @@ import { defaultWasmLoader, loadWasm } from './wasm-loader';
 // imported at runtime.
 //
 // The HTML branch uses the BODY-only exports
-// (`render_html_body*`), not `render_html`: the full-document
+// (`renderHtmlBody`), not `renderHtml`: the full-document
 // output carries `<!DOCTYPE>` / `<html>` / `<head>` / `<style>`,
 // which cannot be injected into a live page without leaking the
 // renderer's document-level rules onto the host. `<ChordSheet>`
@@ -27,33 +29,16 @@ export interface ChordRenderer {
    * has none — see `wasm-loader.ts`, which owns the call.
    */
   default?: unknown;
-  render_html_body: (input: string) => string;
-  render_text: (input: string) => string;
-  render_html_body_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
-  render_text_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => string;
+  renderHtmlBody: (input: string, options?: { transpose?: number; config?: string }) => string;
+  renderText: (input: string, options?: { transpose?: number; config?: string }) => string;
   /**
    * Canonical chord-over-lyrics stylesheet the body fragment is
-   * meant to be painted with. Optional on this interface because
+   * meant to be painted with; `options.config` selects the
+   * `settings.wraplines` variant. Optional on this interface because
    * only `<ChordSheet format="html">` consults it (via
-   * `ensureRendererCss`), and because bundles predating the export
-   * simply have no stylesheet to offer — the fragment then renders
-   * with whatever the host supplies.
+   * `ensureRendererCss`).
    */
-  render_html_css?: () => string;
-  /**
-   * Variant of `render_html_css` honouring `settings.wraplines`
-   * from the supplied options. Same optionality rationale.
-   */
-  render_html_css_with_options?: (options: {
-    transpose?: number;
-    config?: string;
-  }) => string;
+  renderHtmlCss?: (options?: { config?: string }) => string;
 }
 
 /** Options accepted by the render call. */
@@ -83,6 +68,15 @@ export interface ChordRenderResult {
    * first render is in flight.
    */
   output: Ref<string | null>;
+  /**
+   * The format `output` was rendered in, or `null` while `output` is
+   * `null`. After the `format` option changes, `output` keeps the
+   * previous render until the new one lands (or for good, if the new
+   * one fails), so decide how to insert `output` from this value and
+   * not from the option: only an `"html"` result is markup, and
+   * `"text"` output is not escaped.
+   */
+  outputFormat: Ref<ChordRenderFormat | null>;
   /** `true` while the WASM module is loading or the render is in flight. */
   loading: Ref<boolean>;
   /**
@@ -101,8 +95,6 @@ export interface ChordRenderResult {
  * @internal
  */
 export type ChordWasmLoader = () => Promise<ChordRenderer>;
-
-
 
 /**
  * Render a ChordPro source to an HTML fragment or plain text via
@@ -125,7 +117,9 @@ export function useChordRender(
   options: MaybeRefOrGetter<UseChordRenderOptions> = {},
   loader: ChordWasmLoader = defaultWasmLoader,
 ): ChordRenderResult {
-  const output = ref<string | null>(null);
+  const rendered = shallowRef<{ format: ChordRenderFormat; output: string } | null>(null);
+  const output = computed(() => rendered.value?.output ?? null);
+  const outputFormat = computed(() => rendered.value?.format ?? null);
   const loading = ref(true);
   const error = ref<Error | null>(null);
 
@@ -153,19 +147,12 @@ export function useChordRender(
         // input change mid-init does not start a second one.
         const renderer = await loadWasm(loader);
         if (cancelled) return;
-        const hasOptions = transpose !== undefined || config !== undefined;
-        let rendered: string;
-        if (format === 'html') {
-          rendered = hasOptions
-            ? renderer.render_html_body_with_options(input, { transpose, config })
-            : renderer.render_html_body(input);
-        } else {
-          rendered = hasOptions
-            ? renderer.render_text_with_options(input, { transpose, config })
-            : renderer.render_text(input);
-        }
+        const result =
+          format === 'html'
+            ? renderer.renderHtmlBody(input, { transpose, config })
+            : renderer.renderText(input, { transpose, config });
         if (cancelled) return;
-        output.value = rendered;
+        rendered.value = { format, output: result };
         error.value = null;
       } catch (e) {
         if (cancelled) return;
@@ -184,5 +171,5 @@ export function useChordRender(
     void run();
   });
 
-  return { output, loading, error };
+  return { output, outputFormat, loading, error };
 }

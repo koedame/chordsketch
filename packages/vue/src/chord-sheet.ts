@@ -18,7 +18,7 @@ import {
  *
  * Render path:
  * - `format="html"` injects the renderer's body-only fragment
- *   (`render_html_body`) into a `.chordsketch-sheet__content`
+ *   (`renderHtmlBody`) into a `.chordsketch-sheet__content`
  *   wrapper, and injects the renderer's own stylesheet once —
  *   rewritten so every rule only matches inside that wrapper (see
  *   `renderer-css.ts`). The fragment is produced by our own Rust
@@ -26,6 +26,11 @@ import {
  *   safe.
  * - `format="text"` renders the column-aligned plain output inside
  *   a `<pre>` with no HTML parsing.
+ *
+ * The branch follows the format the visible output was rendered in,
+ * not the `format` prop: right after the prop changes, and for as
+ * long as the new render fails, the previous output is still shown
+ * the way it was rendered.
  *
  * Error handling: parse or render errors render through the `error`
  * slot (default: an inline `role="alert"`); the component does not
@@ -69,7 +74,7 @@ export const ChordSheet = defineComponent({
       transpose: props.transpose,
       config: props.config,
     }));
-    const { output, loading, error } = useChordRender(
+    const { output, outputFormat, loading, error } = useChordRender(
       () => props.source,
       renderOptions,
       props.wasmLoader,
@@ -106,12 +111,12 @@ export const ChordSheet = defineComponent({
 
       if (output.value === null) {
         if (loading.value && slots.loading) children.push(...slots.loading());
-      } else if (props.format === 'text') {
-        children.push(h('pre', { class: 'chordsketch-sheet__text' }, output.value));
-      } else {
+      } else if (outputFormat.value === 'html') {
         children.push(
           h('div', { class: SHEET_CONTENT_CLASS, innerHTML: output.value }),
         );
+      } else {
+        children.push(h('pre', { class: 'chordsketch-sheet__text' }, output.value));
       }
 
       return h(

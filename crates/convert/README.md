@@ -46,9 +46,8 @@ match chordpro_to_ireal(&song) {
 | Item | Signature | Notes |
 |---|---|---|
 | `chordpro_to_ireal`, `ireal_to_chordpro` | `fn(&Song) / fn(&IrealSong) -> Result<ConversionOutput<_>, ConversionError>` | The two conversion directions. |
-| `ConversionOutput<T>` | struct with `output: T` and `warnings: Vec<ConversionWarning>` | Successful (possibly lossy) result. `lossless(t)` and `with_warnings(t, ws)` constructors. |
+| `ConversionOutput<T>` | struct with `output: T` and `warnings: Vec<chordsketch_chordpro::warning::Warning>` | Successful (possibly lossy) result. `lossless(t)` and `with_warnings(t, ws)` constructors. |
 | `ConversionError` | enum (`InvalidSource`, `UnrepresentableTarget`) | Failure modes; new variants are appended only. |
-| `ConversionWarning`, `WarningKind` | struct + 3-variant enum (`LossyDrop`, `Approximated`, `Unsupported`) | Non-fatal information loss surfaced to the caller. |
 
 The lossy and approximated cases are listed in
 [`known-deviations.md`](https://github.com/koedame/chordsketch/blob/main/crates/convert/known-deviations.md).
@@ -68,23 +67,27 @@ ll.segments = vec![
 ];
 song.lines.push(Line::Lyrics(ll));
 
-let xml = to_musicxml(&song);
-let reimported = from_musicxml(&xml).unwrap();
+let xml = to_musicxml(&song).output;
+let reimported = from_musicxml(&xml).unwrap().output;
 assert_eq!(reimported.metadata.title.as_deref(), Some("My Song"));
 ```
 
 | Function | Input | Output |
 |----------|-------|--------|
-| `musicxml::from_musicxml(xml)` | MusicXML 4.0 string | `Result<Song, musicxml::ImportError>` |
-| `musicxml::to_musicxml(song)` | `&Song` | MusicXML string |
+| `musicxml::from_musicxml(xml)` | MusicXML 4.0 string | `Result<ConversionOutput<Song>, musicxml::ImportError>` |
+| `musicxml::to_musicxml(song)` | `&Song` | `ConversionOutput<String>` |
 
-A round trip preserves the song title and composer/artist metadata, key
-signature and tempo, chord symbols (root, accidental, quality, extension, bass
-note), lyrics text and section structure (verse/chorus/bridge).
+A round trip preserves the title, composer, artist, lyricist, arranger and
+copyright, the key and time signature, tempo and capo, chord symbols (root,
+accidental, quality, extension, bass note), lyrics text and section structure
+(verse/chorus/bridge). What a direction drops or approximates is listed in the
+`warnings` of its result.
 
 Limitations:
 
 - Only the first `<part>` of a multi-part MusicXML file is imported
+- A MusicXML document holds one song; `chordsketch convert --to musicxml`
+  rejects a file with several
 - Rhythmic values are not preserved: all exported notes are whole notes
 - Staff notation (pitches, durations, articulations) is discarded on import
 - Chord diagrams, PDF layout settings, and inline markup are not exported

@@ -21,7 +21,7 @@
 // musical symbol). Structural section / bar edits arrive in #2365,
 // keyboard navigation + ARIA in #2368.
 
-import type { Bar, IrealSong, Section, SectionLabel } from './ast.js';
+import type { Bar, IrealDocument, IrealSong, Section, SectionLabel } from './ast.js';
 import { clearChildren, el } from './dom.js';
 import { openBarPopover, type BarPopoverHandle } from './popover.js';
 import {
@@ -32,7 +32,7 @@ import {
 } from './render.js';
 import { IrealbEditorState, type IrealbWasm, makeStateFromUrl } from './state.js';
 
-export type { IrealSong, MusicalSymbol, SectionLabel } from './ast.js';
+export type { IrealDocument, IrealSong, MusicalSymbol, SectionLabel } from './ast.js';
 export { canonicalSymbolText } from './ast.js';
 export type { IrealbWasm } from './state.js';
 export { SAMPLE_IREALB } from './sample.js';
@@ -128,7 +128,7 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
 
   const state = initialValue.length > 0
     ? makeStateFromUrl(wasm, initialValue)
-    : new IrealbEditorState(wasm, makeEmptySong());
+    : new IrealbEditorState(wasm, makeEmptyDocument());
 
   const changeHandlers = new Set<(value: string) => void>();
   let renderHandle: RenderHandle | null = null;
@@ -599,7 +599,7 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
         popoverHandle = null;
       }
       if (value.length === 0) {
-        state.song = makeEmptySong();
+        state.load(makeEmptyDocument());
       } else {
         state.loadFromUrl(value);
       }
@@ -626,6 +626,10 @@ export function createIrealbEditor(options: CreateIrealbEditorOptions): EditorAd
       clearChildren(element);
     },
   };
+}
+
+function makeEmptyDocument(): IrealDocument {
+  return { formatVersion: 1, name: null, songs: [makeEmptySong()] };
 }
 
 /** Empty-chart factory used for the `initialValue === ''` path and
@@ -678,8 +682,8 @@ function sectionLabelEquals(a: SectionLabel | null, b: SectionLabel | null): boo
   if (a.kind !== b.kind) return false;
   if (a.kind === 'letter' && b.kind === 'letter') return a.value === b.value;
   if (a.kind === 'custom' && b.kind === 'custom') return a.value === b.value;
-  // The remaining kinds (`verse` / `chorus` / `intro` / `outro` /
-  // `bridge`) carry no payload, so kind equality is sufficient.
+  // The remaining kinds (`verse` / `intro`) carry no payload, so kind
+  // equality is sufficient.
   return true;
 }
 
@@ -691,7 +695,7 @@ function sectionLabelEquals(a: SectionLabel | null, b: SectionLabel | null): boo
 function defaultPromptSectionLabel(current: SectionLabel | null): SectionLabel | null {
   const seed = current !== null ? formatSectionLabelForPrompt(current) : 'A';
   const reply = window.prompt(
-    'Section label (A–Z, Verse, Chorus, Intro, Outro, Bridge, or any text):',
+    'Section label (A–Z, Verse, Intro, or one other character):',
     seed,
   );
   if (reply === null) return null;
@@ -711,45 +715,24 @@ function formatSectionLabelForPrompt(label: SectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
     case 'custom':
       return label.value;
   }
 }
 
-/** Parse a free-text section label into the closest `SectionLabel`
- * variant. Empty input is treated as cancellation (returns `null`).
- * Single A–Z letter (case-insensitive, normalised to uppercase) ->
- * `Letter`; named variants (`verse`/`chorus`/`intro`/`outro`/`bridge`,
- * case-insensitive) map to their dedicated variant; anything else
- * falls into `Custom` so unusual labels survive the round trip. */
+/** Parse a free-text section label into the `SectionLabel` that an
+ * `irealb://` URL gives back. A URL stores one character per label, so
+ * only the first one counts (`V` is a verse and `I` an intro), and the
+ * editor shows what is saved. Empty input is treated as cancellation
+ * (returns `null`). */
 export function parseSectionLabel(s: string): SectionLabel | null {
-  const trimmed = s.trim();
-  if (trimmed === '') return null;
-  if (trimmed.length === 1) {
-    const upper = trimmed.toUpperCase();
-    if (upper >= 'A' && upper <= 'Z') {
-      return { kind: 'letter', value: upper };
-    }
-  }
-  switch (trimmed.toLowerCase()) {
-    case 'verse':
-      return { kind: 'verse' };
-    case 'chorus':
-      return { kind: 'chorus' };
-    case 'intro':
-      return { kind: 'intro' };
-    case 'outro':
-      return { kind: 'outro' };
-    case 'bridge':
-      return { kind: 'bridge' };
-  }
-  return { kind: 'custom', value: trimmed };
+  const [first] = s.trim();
+  if (first === undefined) return null;
+  if (!/^[a-z]$/i.test(first)) return { kind: 'custom', value: first };
+  const letter = first.toUpperCase();
+  if (letter === 'V') return { kind: 'verse' };
+  if (letter === 'I') return { kind: 'intro' };
+  return { kind: 'letter', value: letter };
 }

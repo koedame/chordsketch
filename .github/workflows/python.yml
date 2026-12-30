@@ -168,6 +168,12 @@ jobs:
         # during compilation, adding significant overhead on I/O-heavy Rust builds.
         # Excluding the workspace and Cargo home from scanning is a standard
         # mitigation for GitHub-hosted Windows runners. See #1464.
+        #
+        # The exclusion only buys build time. A runner can come up with the
+        # Defender service stopped, where `Add-MpPreference` fails with
+        # 0x800106ba; the wheel builds the same without it, so that must not
+        # fail the job.
+        continue-on-error: true
         shell: powershell
         run: |
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
@@ -418,7 +424,7 @@ jobs:
             echo "::error::${TAG} is not a tag of this repository"
             exit 1
           }
-          git merge-base --is-ancestor "$commit" origin/main || {
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::${TAG} is not on main: only commits on main are released"
             exit 1
           }

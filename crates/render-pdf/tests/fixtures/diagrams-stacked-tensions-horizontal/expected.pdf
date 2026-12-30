@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 6234 >>
+<< /Length 6312 >>
 stream
 BT
 /F2 18 Tf
@@ -481,7 +481,17 @@ ET
 BT
 /F1 11 Tf
 56 516.91 Td
-(Long chord names) Tj
+(Long ) Tj
+ET
+BT
+/F1 11 Tf
+121.03 516.91 Td
+(chord ) Tj
+ET
+BT
+/F1 11 Tf
+173.54 516.91 Td
+(names) Tj
 ET
 endstream
 endobj
@@ -500,9 +510,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000007097 00000 n 
+0000007175 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-7281
+7359
 %%EOF

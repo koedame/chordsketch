@@ -2,6 +2,7 @@ import { computed, defineComponent, h, type PropType, type VNode } from 'vue';
 
 import {
   useChordDiagram,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramWasmLoader,
@@ -43,14 +44,14 @@ export const ChordDiagram = defineComponent({
     /**
      * Optional list of song-level `{define: <name> <raw>}` voicings
      * to consult before falling back to the built-in voicing
-     * database. Each entry is a `[chord_name, raw]` tuple — the raw
+     * database. Each entry is a `{ name, raw }` object — the raw
      * string carries the directive body (e.g. `"base-fret 1 frets
      * 3 3 0 0 1 3"`). Mirrors the Rust
      * `voicings::lookup_diagram`'s "song-level defines take
      * priority" rule.
      */
     defines: {
-      type: Array as PropType<ReadonlyArray<readonly [string, string]>>,
+      type: Array as PropType<ReadonlyArray<ChordDefine>>,
       default: undefined,
     },
     /**
@@ -67,8 +68,6 @@ export const ChordDiagram = defineComponent({
      * Render the compact above-a-lyric layout (the chordsketch
      * extension used by the `{diagrams: inline}` / `{diagrams:
      * hover}` modes). Defaults to `false` (the full-size diagram).
-     * Falls back to the regular size on `@chordsketch/wasm` bundles
-     * that predate the compact export.
      */
     compact: { type: Boolean, default: false },
     /**

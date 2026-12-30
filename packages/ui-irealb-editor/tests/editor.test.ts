@@ -17,6 +17,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createIrealbEditor, type IrealbWasm } from '../src/index';
 import type { IrealSong } from '../src/ast';
+import { chartJson, documentJson } from './document.js';
 
 const SAMPLE_SONG: IrealSong = {
   title: 'Stub Sample',
@@ -77,9 +78,9 @@ function makeStubWasm(): IrealbWasm & {
   serializeIrealb: ReturnType<typeof vi.fn>;
 } {
   const parseIrealb = vi.fn((input: string): string => {
-    if (input === SAMPLE_URL) return SAMPLE_SONG_JSON;
+    if (input === SAMPLE_URL) return documentJson(SAMPLE_SONG_JSON);
     if (input.startsWith('irealb://json:')) {
-      return decodeURIComponent(input.slice('irealb://json:'.length));
+      return documentJson(decodeURIComponent(input.slice('irealb://json:'.length)));
     }
     throw new Error(`stub parseIrealb: unknown URL: ${input}`);
   });
@@ -87,12 +88,34 @@ function makeStubWasm(): IrealbWasm & {
     // Round-trip envelope: serialize back to a URL that parseIrealb
     // can later decode. The envelope keeps the JSON byte-equal so
     // string-equality assertions still mean what they appear to.
-    return `irealb://json:${encodeURIComponent(input)}`;
+    return `irealb://json:${encodeURIComponent(chartJson(input))}`;
   });
   return { parseIrealb, serializeIrealb };
 }
 
 describe('createIrealbEditor', () => {
+  test('keeps the other songs and the name of a playlist across an edit', () => {
+    const playlist = {
+      formatVersion: 1,
+      name: 'Set',
+      songs: [SAMPLE_SONG, { ...SAMPLE_SONG, title: 'Second' }],
+    };
+    const wasm = makeStubWasm();
+    wasm.parseIrealb.mockReturnValue(JSON.stringify(playlist));
+    const editor = createIrealbEditor({ initialValue: SAMPLE_URL, wasm });
+
+    const titleInput = editor.element.querySelector<HTMLInputElement>('input[type="text"]');
+    titleInput!.value = 'Mutated Title';
+    titleInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.getValue();
+
+    const [json] = wasm.serializeIrealb.mock.lastCall!;
+    expect(JSON.parse(json)).toEqual({
+      ...playlist,
+      songs: [{ ...SAMPLE_SONG, title: 'Mutated Title' }, playlist.songs[1]],
+    });
+  });
+
   test('parse -> mutate header -> serialize round-trip', () => {
     const wasm = makeStubWasm();
     const editor = createIrealbEditor({ initialValue: SAMPLE_URL, wasm });

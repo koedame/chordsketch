@@ -74,9 +74,11 @@ def _build_repo(
     winget_version: str = "0.2.0",
     winget_url_version: str = "0.2.0",
     flatpak_release_version: str = "0.2.0",
-    path_dependency_version: str = "0.2.0",
+    path_dependency_version: str = "=0.2.0",
     cargo_lock_version: str = "0.2.0",
     readme_pin: str | None = None,
+    action_default: str = "v0",
+    action_example_version: str = "0.2.0",
 ) -> None:
     """Build a minimal repo layout under `root` that satisfies every extractor.
 
@@ -410,6 +412,24 @@ def _build_repo(
             """
         ).strip()
         + "\n",
+        encoding="utf-8",
+    )
+
+    action_dir = root / "packages" / "github-action"
+    action_dir.mkdir(parents=True, exist_ok=True)
+    (action_dir / "action.yml").write_text(
+        "inputs:\n  version:\n    description: |\n      Which release.\n\n      More.\n"
+        f"    required: false\n    default: '{action_default}'\n",
+        encoding="utf-8",
+    )
+    (root / "README.md").write_text(
+        f"- uses: koedame/chordsketch/packages/github-action@v{action_example_version}\n",
+        encoding="utf-8",
+    )
+    (root / "docs").mkdir(parents=True, exist_ok=True)
+    (root / "docs" / "github-action.md").write_text(
+        f"- uses: koedame/chordsketch/packages/github-action@v{action_example_version}\n"
+        f"  with:\n    version: v{action_example_version}\n",
         encoding="utf-8",
     )
 
@@ -774,7 +794,38 @@ class CheckRunTests(unittest.TestCase):
         # published, so a stale one names a release that is not the one built.
         with TemporaryDirectory() as td:
             root = Path(td)
-            _build_repo(root, path_dependency_version="0.1.0")
+            _build_repo(root, path_dependency_version="=0.1.0")
+            self.assertEqual(check_version_consistency.run(root, root / "nonexistent.toml"), 1)
+
+    def test_when_a_path_dependency_requires_exactly_the_workspace_version_the_check_passes(self) -> None:
+        # The crates require each other at exactly their own version, so the
+        # `=` in front of the version is not part of the value.
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root, path_dependency_version="=0.2.0")
+            self.assertEqual(check_version_consistency.run(root, root / "nonexistent.toml"), 0)
+
+    def test_when_a_path_dependency_on_the_current_version_is_not_exact_the_check_fails(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root, path_dependency_version="0.2.0")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = check_version_consistency.run(root, root / "nonexistent.toml")
+            self.assertEqual(status, 1)
+            self.assertIn('crates/cli/Cargo.toml: chordsketch-core requires "0.2.0"', output.getvalue())
+
+    def test_when_a_target_specific_table_dependency_is_not_exact_the_check_fails(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root)
+            manifest = root / "crates/cli/Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + "\n[target.'cfg(unix)'.dependencies.chordsketch-extra]\n"
+                + 'version = "0.2.0"\npath = "../extra"\n',
+                encoding="utf-8",
+            )
             self.assertEqual(check_version_consistency.run(root, root / "nonexistent.toml"), 1)
 
     def test_when_cargo_lock_records_another_version_of_a_workspace_crate_the_check_fails(self) -> None:
@@ -845,6 +896,35 @@ class CheckRunTests(unittest.TestCase):
             self.assertIn("PackageVersion", str(ctx.exception))
 
 
+class ActionDefaultTests(unittest.TestCase):
+    """The GitHub Action's default CLI version and its usage examples."""
+
+    def _run(self, **repo: str) -> tuple[int | str, str]:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root, **repo)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                try:
+                    return check_version_consistency.run(root, root / "nonexistent.toml"), buf.getvalue()
+                except SystemExit as exc:
+                    return str(exc), buf.getvalue()
+
+    def test_when_the_action_default_names_another_major_the_check_fails(self) -> None:
+        rc, out = self._run(action_default="v1")
+        self.assertEqual(rc, 1)
+        self.assertIn("packages/github-action/action.yml", out)
+
+    def test_when_the_action_default_is_latest_the_check_refuses_it(self) -> None:
+        rc, _ = self._run(action_default="latest")
+        self.assertIn("not `'v<major>'`", str(rc))
+
+    def test_when_a_usage_example_pins_an_older_release_the_check_fails(self) -> None:
+        rc, out = self._run(action_example_version="0.1.0")
+        self.assertEqual(rc, 1)
+        self.assertIn("docs/github-action.md", out)
+
+
 class SetVersionTests(unittest.TestCase):
     """`--set X.Y.Z`: the release bump."""
 
@@ -866,7 +946,8 @@ class SetVersionTests(unittest.TestCase):
             self.assertIn("canonical version (from crates/*/Cargo.toml): 0.3.0", buf.getvalue())
             for (file, field), value in self._values(root).items():
                 with self.subTest(file=file, field=field):
-                    self.assertEqual(value, "0.3" if field.endswith("(^major.minor)") else "0.3.0")
+                    expected = {"(^major.minor)": "0.3", "(major)": "0"}
+                    self.assertEqual(value, next((v for k, v in expected.items() if field.endswith(k)), "0.3.0"))
 
     def test_when_a_repo_is_bumped_to_a_minor_release_the_wasm_pins_become_caret_major_minor_zero(self) -> None:
         with TemporaryDirectory() as td:
@@ -881,6 +962,20 @@ class SetVersionTests(unittest.TestCase):
             self.assertIn("""CORE_DEP='chordsketch-chordpro = "^0.3"'""", smoke)
             self.assertIn("""RENDER_DEP='chordsketch-render-text = "^0.3"'""", smoke)
 
+    def test_when_a_repo_is_bumped_an_exact_path_dependency_stays_exact(self) -> None:
+        # The bump rewrites the version inside the quotes and leaves the `=`
+        # in front of it.
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root, path_dependency_version="=0.2.0")
+            self._set(root, "0.3.0")
+            self.assertIn(
+                'chordsketch-core = { version = "=0.3.0", path = "../core" }\n',
+                (root / "crates/cli/Cargo.toml").read_text(encoding="utf-8"),
+            )
+            self.assertEqual(check_version_consistency.run(root, root / "nonexistent.toml"), 0)
+            self.assertEqual(self._set(root, "0.3.0"), [])
+
     def test_when_a_repo_is_bumped_to_a_patch_release_the_wasm_pins_name_the_patch(self) -> None:
         # The packages built on the wasm are tested against the one released
         # with them, so they require it.
@@ -893,6 +988,17 @@ class SetVersionTests(unittest.TestCase):
             self.assertEqual(react["dependencies"]["@chordsketch/wasm"], "^0.2.1")
             self.assertEqual(react["peerDependencies"]["@chordsketch/wasm-export"], "^0.2.1")
             self.assertEqual(check_version_consistency.run(root, root / "nonexistent.toml"), 0)
+
+    def test_when_a_repo_is_bumped_to_a_new_major_the_action_installs_that_major_by_default(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            _build_repo(root)
+            self._set(root, "1.0.0")
+            action = (root / "packages/github-action/action.yml").read_text(encoding="utf-8")
+            self.assertIn("default: 'v1'", action)
+            docs = (root / "docs/github-action.md").read_text(encoding="utf-8")
+            self.assertIn("packages/github-action@v1.0.0", docs)
+            self.assertIn("version: v1.0.0", docs)
 
     def test_when_a_source_is_allowlisted_the_bump_leaves_it_at_its_declared_value(self) -> None:
         with TemporaryDirectory() as td:

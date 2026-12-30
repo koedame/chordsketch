@@ -2,7 +2,7 @@
 //!
 //! This integration test discovers all subdirectories under `tests/fixtures/`,
 //! parses each `input.cho` file through [`chordsketch_chordpro::parse`], renders it
-//! to plain text via [`chordsketch_render_text::render_song`], and compares the
+//! to plain text via [`chordsketch_render_text::render_songs`], and compares the
 //! output against the corresponding `expected.txt` file.
 //!
 //! # Adding a new golden test
@@ -127,7 +127,11 @@ fn run_golden_test(fixture_dir: &Path) {
     let song =
         chordsketch_chordpro::parse(&input).unwrap_or_else(|e| panic!("[{name}] parse error: {e}"));
 
-    let actual = chordsketch_render_text::render_song(&song);
+    let actual = chordsketch_render_text::render_songs(
+        std::slice::from_ref(&song),
+        &chordsketch_chordpro::RenderOptions::new(),
+    )
+    .output;
 
     if std::env::var("UPDATE_GOLDEN").is_ok() {
         fs::write(&expected_path, &actual)

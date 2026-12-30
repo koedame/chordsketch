@@ -27,6 +27,7 @@ use std::borrow::Cow;
 
 use crate::inline_markup::TextSpan;
 use crate::notation::NotationKind;
+use crate::token::Position;
 
 // ---------------------------------------------------------------------------
 // Song (root node)
@@ -48,6 +49,7 @@ use crate::notation::NotationKind;
 /// assert_eq!(song.metadata.title, None);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Song {
     /// Metadata extracted from directives (title, subtitle, artist, etc.).
     pub metadata: Metadata,
@@ -96,22 +98,23 @@ impl Song {
     /// - `format` is expanded using the chord's parsed components.
     ///
     /// Later definitions override earlier ones for the same chord name.
+    ///
+    /// Definitions with a selector are left to
+    /// [`SelectorContext::filter_song`](crate::selector::SelectorContext::filter_song),
+    /// which knows whether they apply.
     pub fn apply_define_displays(&mut self) {
         // First pass: collect chord name -> (display, format) mappings.
         let mut define_map: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && directive.kind == DirectiveKind::Define
-                && let Some(ref value) = directive.value
+        for (directive, def) in self.definitions() {
+            if directive.kind == DirectiveKind::Define
+                && directive.selector.is_none()
+                && (def.display.is_some() || def.format.is_some())
             {
-                let def = ChordDefinition::parse_value(value);
-                if def.display.is_some() || def.format.is_some() {
-                    if let Some(entry) = define_map.iter_mut().find(|(n, _, _)| *n == def.name) {
-                        entry.1 = def.display;
-                        entry.2 = def.format;
-                    } else {
-                        define_map.push((def.name, def.display, def.format));
-                    }
+                if let Some(entry) = define_map.iter_mut().find(|(n, _, _)| *n == def.name) {
+                    entry.1 = def.display;
+                    entry.2 = def.format;
+                } else {
+                    define_map.push((def.name, def.display, def.format));
                 }
             }
         }
@@ -130,7 +133,7 @@ impl Song {
                             define_map.iter().find(|(n, _, _)| *n == chord.name)
                     {
                         if let Some(d) = display {
-                            // display= takes precedence over format=
+                            // `display` takes precedence over `format`
                             chord.display = Some(d.clone());
                         } else if let Some(f) = format {
                             // Expand format pattern using chord components
@@ -144,33 +147,78 @@ impl Song {
         }
     }
 
+    /// The `{define}` or `{chord}` carrying `value`, with what it copies from
+    /// the definitions before it.
+    pub(crate) fn definition(&self, value: &str) -> ChordDefinition {
+        let mut definitions = ChordDefinitions::default();
+        for line in &self.lines {
+            if let Line::Directive(directive) = line
+                && matches!(
+                    directive.kind,
+                    DirectiveKind::Define | DirectiveKind::ChordDirective
+                )
+                && let Some(earlier) = directive.value.as_deref()
+            {
+                let resolved = definitions.resolve(earlier);
+                if earlier == value {
+                    return resolved;
+                }
+            }
+        }
+        definitions.resolve(value)
+    }
+
+    fn definitions(&self) -> impl Iterator<Item = (&Directive, ChordDefinition)> + '_ {
+        let mut definitions = ChordDefinitions::default();
+        self.lines.iter().filter_map(move |line| match line {
+            Line::Directive(directive)
+                if matches!(
+                    directive.kind,
+                    DirectiveKind::Define | DirectiveKind::ChordDirective
+                ) =>
+            {
+                let value = directive.value.as_deref()?;
+                Some((directive, definitions.resolve(value)))
+            }
+            _ => None,
+        })
+    }
+
     /// Returns `(name, raw)` pairs for all fretted `{define}` and `{chord}` directives
     /// in the song.
     ///
     /// `{chord}` is a ChordPro alias for `{define}` and is treated identically here.
-    /// Only returns definitions that contain fret data (i.e., `base-fret … frets …`).
-    /// Keyboard (`keys`), copy, and display-only definitions are excluded.
+    /// Only returns definitions that contain fret data (i.e., `base-fret … frets …`)
+    /// or copy it; keyboard (`keys`) and display-only definitions are excluded.
+    /// A copy of an earlier definition carries its properties, and a copy of
+    /// anything else starts with `copy <source>`.
     /// Later definitions override earlier ones for the same chord name.
     #[must_use]
     pub fn fretted_defines(&self) -> Vec<(String, String)> {
-        let mut result: Vec<(String, String)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(raw) = def.raw {
-                    if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
-                        result[pos].1 = raw;
-                    } else {
-                        result.push((def.name, raw));
+        self.define_tables().fretted
+    }
+
+    fn define_tables(&self) -> DefineTables {
+        DefineTables::collect(self.definitions().map(|(_, def)| def))
+    }
+
+    /// Resolves the display names again for the chords that have a
+    /// definition, after the definitions that apply have changed.
+    pub(crate) fn reapply_define_displays(&mut self) {
+        let defined: std::collections::HashSet<String> =
+            self.definitions().map(|(_, def)| def.name).collect();
+        for line in &mut self.lines {
+            if let Line::Lyrics(lyrics) = line {
+                for segment in &mut lyrics.segments {
+                    if let Some(chord) = &mut segment.chord
+                        && defined.contains(&chord.name)
+                    {
+                        chord.display = None;
                     }
                 }
             }
         }
-        result
+        self.apply_define_displays();
     }
 
     /// Returns the `display` names set by `{define}` / `{chord}` directives,
@@ -184,54 +232,33 @@ impl Song {
     /// `apply_define_displays` does.
     #[must_use]
     pub fn define_displays(&self) -> std::collections::HashMap<String, String> {
-        let mut result = std::collections::HashMap::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(display) = def.display {
-                    result.insert(def.name, display);
-                }
-            }
-        }
-        result
+        self.define_tables().displays
+    }
+
+    /// Returns the chords whose definition says `diagram off`, as
+    /// [canonical names](crate::chord_diagram::canonical_chord_name). The
+    /// last definition of a chord decides.
+    #[must_use]
+    pub fn diagrams_off(&self) -> std::collections::HashSet<String> {
+        self.define_tables().diagrams_off
     }
 
     /// Returns keyboard chord definitions as `(name, keys)` pairs.
     ///
     /// Scans `{define}` / `{chord}` directives for entries that use the `keys`
-    /// attribute (e.g., `{define: Am keys 0 3 7}`). Fretted, copy, and
-    /// display-only definitions are excluded.  Later definitions override
-    /// earlier ones for the same chord name.
+    /// attribute (e.g., `{define: Am keys 0 3 7}`) or copy a keyboard shape.
+    /// Later definitions override earlier ones for the same chord name.
     ///
-    /// The `keys` values are the raw integers from the directive — typically
-    /// MIDI note numbers (0–127) or semitone offsets.
+    /// The returned keys are MIDI note numbers: each `keys` value counts
+    /// semitones above the root of the defined chord, with the root in octave
+    /// 4. A name that is not a chord counts from C.
     #[must_use]
     pub fn keyboard_defines(&self) -> Vec<(String, Vec<i32>)> {
-        let mut result: Vec<(String, Vec<i32>)> = Vec::new();
-        for line in &self.lines {
-            if let Line::Directive(directive) = line
-                && (directive.kind == DirectiveKind::Define
-                    || directive.kind == DirectiveKind::ChordDirective)
-                && let Some(ref value) = directive.value
-            {
-                let def = ChordDefinition::parse_value(value);
-                if let Some(keys) = def.keys {
-                    if let Some(pos) = result.iter().position(|(n, _)| *n == def.name) {
-                        result[pos].1 = keys;
-                    } else {
-                        result.push((def.name, keys));
-                    }
-                }
-            }
-        }
-        result
+        self.define_tables().keyboard
     }
 
     /// Returns the unique chord names used in the song, in order of first appearance.
+    /// Annotations (`[*Coda]`) are not chords and are left out.
     ///
     /// Scans every [`LyricsSegment`] in every [`LyricsLine`] in the song. The
     /// returned names are the raw chord strings as they appear in the source
@@ -245,6 +272,7 @@ impl Song {
             if let Line::Lyrics(lyrics) = line {
                 for seg in &lyrics.segments {
                     if let Some(ref chord) = seg.chord
+                        && !chord.is_annotation()
                         && seen.insert(chord.name.clone())
                     {
                         result.push(chord.name.clone());
@@ -279,6 +307,7 @@ impl Default for Song {
 /// Any meta-directive not covered by these fields can be stored in the
 /// `custom` vector as key-value pairs.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Metadata {
     /// The song title, from `{title}` / `{t}`.
     pub title: Option<String>,
@@ -392,6 +421,7 @@ impl Metadata {
 /// Result of validating a `{capo}` metadata value via
 /// [`Metadata::capo_validated`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CapoValidation {
     /// `{capo}` was not specified.
     Unset,
@@ -415,6 +445,7 @@ pub enum CapoValidation {
 /// ChordPro documents are processed line-by-line. Each line is classified
 /// into one of these variants by the parser.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Line {
     /// A lyrics line, possibly containing chord annotations interspersed
     /// with text. An empty lyrics line (no text, no chords) is represented
@@ -425,9 +456,15 @@ pub enum Line {
     Directive(Directive),
 
     /// A comment line from a comment directive (`{comment}`, `{comment_italic}`,
-    /// `{comment_box}`) or a file-level `#` comment. The [`CommentStyle`]
-    /// distinguishes the rendering intent.
+    /// `{comment_box}`, `{highlight}`). The [`CommentStyle`] distinguishes the
+    /// rendering intent.
     Comment(CommentStyle, String),
+
+    /// A `#` comment: a note to the author that is never part of the output.
+    /// Holds the text after `#`. A line joined to the previous one by a
+    /// trailing `\` leaves an empty one behind, so that line numbers still
+    /// match the source.
+    SourceComment(String),
 
     /// An empty line, typically used to separate paragraphs or sections.
     Empty,
@@ -450,8 +487,8 @@ pub enum Line {
 ///   typically emphasise more strongly than `Normal` (yellow background,
 ///   bold weight, etc.).
 ///
-/// File-level `#` comments use [`CommentStyle::Normal`] as a default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CommentStyle {
     /// A normal comment, from `{comment}` / `{c}` or file-level `#`.
     Normal,
@@ -488,14 +525,14 @@ pub enum CommentStyle {
 /// ```
 /// use chordsketch_chordpro::ast::{LyricsLine, LyricsSegment, Chord};
 ///
-/// let line = LyricsLine {
-///     segments: vec![
-///         LyricsSegment::new(Some(Chord::new("Am")), "Hello "),
-///         LyricsSegment::new(Some(Chord::new("G")), "world"),
-///     ],
-/// };
+/// let mut line = LyricsLine::new();
+/// line.segments = vec![
+///     LyricsSegment::new(Some(Chord::new("Am")), "Hello "),
+///     LyricsSegment::new(Some(Chord::new("G")), "world"),
+/// ];
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct LyricsLine {
     /// The ordered sequence of segments that make up this lyrics line.
     pub segments: Vec<LyricsSegment>,
@@ -556,19 +593,8 @@ impl Default for LyricsLine {
 pub struct LyricsSegment {
     /// The chord annotation, if any, placed above the start of `text`.
     pub chord: Option<Chord>,
-    /// The lyric text following the chord (may be empty).
-    ///
-    /// When inline markup is present, this field contains the plain text
-    /// content with all markup tags stripped. Renderers that do not support
-    /// markup can always use this field directly.
-    pub text: String,
-    /// Inline markup spans parsed from the text.
-    ///
-    /// When the text contains inline markup tags (e.g., `<b>`, `<i>`,
-    /// `<highlight>`, `<comment>`), this field holds the parsed span tree.
-    /// When no markup is present, this vector is empty and renderers should
-    /// use the `text` field instead.
-    pub spans: Vec<TextSpan>,
+    pub(crate) text: String,
+    pub(crate) spans: Vec<TextSpan>,
     /// 0-based UTF-16 code-unit column of this segment's chord `[` bracket
     /// within its source line, when known.
     ///
@@ -580,6 +606,7 @@ pub struct LyricsSegment {
     /// without re-deriving the column from the post-lex (escape-stripped)
     /// text, which drifts after an escaped special such as `\[` (#2634).
     pub source_column: Option<usize>,
+    pub position: Option<Position>,
 }
 
 impl PartialEq for LyricsSegment {
@@ -599,6 +626,7 @@ impl LyricsSegment {
             text: text.into(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
@@ -610,6 +638,7 @@ impl LyricsSegment {
             text: text.into(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
@@ -621,18 +650,46 @@ impl LyricsSegment {
             text: String::new(),
             spans: Vec::new(),
             source_column: None,
+            position: None,
         }
     }
 
-    /// Creates a new segment with chord, text, and inline markup spans.
+    /// Creates a segment from a chord and inline markup spans. The
+    /// [`text`](Self::text) is the plain text of the spans.
     #[must_use]
-    pub fn with_spans(chord: Option<Chord>, text: impl Into<String>, spans: Vec<TextSpan>) -> Self {
+    pub fn with_spans(chord: Option<Chord>, spans: Vec<TextSpan>) -> Self {
         Self {
             chord,
-            text: text.into(),
+            text: crate::inline_markup::spans_to_plain_text(&spans),
             spans,
             source_column: None,
+            position: None,
         }
+    }
+
+    /// The lyric text following the chord (may be empty).
+    ///
+    /// When inline markup is present, this is the plain text with all markup
+    /// tags stripped, so renderers that do not support markup can use it
+    /// directly.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The inline markup tree of [`text`](Self::text) (`<b>`, `<i>`,
+    /// `<highlight>`, `<comment>`, `<span>`). Empty when the text has no
+    /// markup.
+    #[must_use]
+    pub fn spans(&self) -> &[TextSpan] {
+        &self.spans
+    }
+
+    /// Replaces the text with `text` and drops any inline markup, which
+    /// described the old text.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.spans.clear();
     }
 
     /// Attaches a 0-based UTF-16 source column for the segment's chord `[`,
@@ -668,11 +725,10 @@ impl LyricsSegment {
 /// [`ChordDetail`]: crate::chord::ChordDetail
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Chord {
-    /// The raw chord string as written in the source (e.g., `"Am"`, `"G7"`).
-    pub name: String,
-    /// The parsed chord components, if the chord notation was recognized.
-    pub detail: Option<crate::chord::ChordDetail>,
-    /// An alternative display name set by `{define}` with `display` attribute.
+    pub(crate) name: String,
+    pub(crate) detail: Option<crate::chord::ChordDetail>,
+    /// The text to show instead of `name`: the `display` attribute of a
+    /// `{define}`, or the text of an annotation (`[*Coda]` shows `Coda`).
     ///
     /// When present, renderers should show this instead of `name`.
     pub display: Option<String>,
@@ -688,11 +744,44 @@ impl Chord {
     pub fn new(name: impl Into<String>) -> Self {
         let name = name.into();
         let detail = crate::chord::parse_chord(&name);
+        let display = annotation_text(&name).map(str::to_string);
         Self {
             name,
             detail,
-            display: None,
+            display,
         }
+    }
+
+    /// Whether this is an annotation (`[*Coda]`): free text placed where a
+    /// chord goes. It is not a chord, so it is never transposed, typeset or
+    /// given a diagram.
+    #[must_use]
+    pub fn is_annotation(&self) -> bool {
+        annotation_text(&self.name).is_some()
+    }
+
+    /// The display name as renderers print it: chord names get `♭` / `♯`,
+    /// annotation text is left as written.
+    #[must_use]
+    pub fn typeset_name(&self) -> String {
+        if self.is_annotation() {
+            self.display_name().to_string()
+        } else {
+            crate::typography::unicode_accidentals(self.display_name())
+        }
+    }
+
+    /// The raw chord string as written in the source (e.g., `"Am"`, `"G7"`).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The parsed components of [`name`](Self::name), or `None` if the
+    /// chord notation was not recognized.
+    #[must_use]
+    pub fn detail(&self) -> Option<&crate::chord::ChordDetail> {
+        self.detail.as_ref()
     }
 
     /// Returns the display name for this chord.
@@ -747,6 +836,10 @@ impl Chord {
     }
 }
 
+fn annotation_text(name: &str) -> Option<&str> {
+    name.strip_prefix('*').filter(|text| !text.is_empty())
+}
+
 impl core::fmt::Display for Chord {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.display_name())
@@ -776,6 +869,7 @@ impl core::fmt::Display for Chord {
 /// assert!(attrs.width.is_none());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct ImageAttributes {
     /// The image file path (required).
     pub src: String,
@@ -816,70 +910,61 @@ impl ImageAttributes {
 // ChordDefinition
 // ---------------------------------------------------------------------------
 
-/// Extract a `key=value` attribute from a string, removing it in-place.
-///
-/// Matches `key=` at word boundaries (preceded by whitespace or at start of
-/// string). Handles both quoted values (`key="value with spaces"`) and
-/// unquoted values (`key=value`).
-///
-/// Unquoted values may not contain `=`. If the next token after `key=`
-/// contains `=`, it is treated as a separate attribute and the current
-/// attribute is returned as empty-valued. Use quoted values for values
-/// containing `=`.
-///
-/// Returns `Some(value)` if found (and mutates `s` to remove the attribute),
-/// or `None` if not found.
 fn extract_attribute(s: &mut String, key: &str) -> Option<String> {
-    let needle = format!("{key}=");
-    let match_pos = s
-        .match_indices(&needle)
-        .find(|&(pos, _)| pos == 0 || s.as_bytes()[pos - 1].is_ascii_whitespace());
-
-    let (pos, _) = match_pos?;
-    let after = &s[pos + needle.len()..];
-
-    let (val, token_end) = if let Some(stripped) = after.strip_prefix('"') {
-        // Find the closing quote, if present.
-        let close = stripped.find('"').unwrap_or(stripped.len());
-        let v = stripped[..close].to_string();
-        // Only count the closing quote in token_end when it actually exists.
-        let has_close = close < stripped.len();
-        (
-            Some(v),
-            pos + needle.len() + 1 + close + usize::from(has_close),
-        )
-    } else {
-        let lead = after.len() - after.trim_start().len();
-        match after.split_whitespace().next() {
-            Some(t) if !t.contains('=') => {
-                (Some(t.to_string()), pos + needle.len() + lead + t.len())
-            }
-            // Token contains '=' — likely the next attribute (e.g., "format=...").
-            // Treat current attribute as empty-valued rather than consuming the
-            // next attribute's token.
-            Some(_) | None => (Some(String::new()), pos + needle.len()),
+    let mut words = word_spans(s).into_iter();
+    let (start, key_end) = words.find(|&(start, end)| &s[start..end] == key)?;
+    let (value, end) = match words.next() {
+        Some((from, to)) => {
+            let word = &s[from..to];
+            let value = word
+                .strip_prefix('"')
+                .map_or(word, |quoted| quoted.strip_suffix('"').unwrap_or(quoted));
+            (value.to_string(), to)
         }
+        None => (String::new(), key_end),
     };
-
-    // Remove the attribute token from the string.
-    let before = s[..pos].trim_end();
-    let after_token = s[token_end..].trim_start();
+    let before = s[..start].trim_end();
+    let after = s[end..].trim_start();
     *s = if before.is_empty() {
-        after_token.to_string()
-    } else if after_token.is_empty() {
+        after.to_string()
+    } else if after.is_empty() {
         before.to_string()
     } else {
-        format!("{before} {after_token}")
+        format!("{before} {after}")
     };
+    Some(value)
+}
 
-    val
+fn word_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut chars = s.char_indices().peekable();
+    while let Some(&(start, first)) = chars.peek() {
+        chars.next();
+        if first.is_whitespace() {
+            continue;
+        }
+        let quoted = first == '"';
+        let mut end = start + first.len_utf8();
+        while let Some(&(at, c)) = chars.peek() {
+            if !quoted && c.is_whitespace() {
+                break;
+            }
+            chars.next();
+            end = at + c.len_utf8();
+            if quoted && c == '"' {
+                break;
+            }
+        }
+        spans.push((start, end));
+    }
+    spans
 }
 
 /// A parsed chord definition from `{define}` directives.
 ///
 /// Supports three types:
 /// - **Fretted**: `{define: Am base-fret 1 frets x 0 2 2 1 0}` (stored as raw value)
-/// - **Keyboard**: `{define: Am keys 0 3 7}` (MIDI key offsets)
+/// - **Keyboard**: `{define: Am keys 0 3 7}` (semitones above the root)
 /// - **Copy**: `{define: Am copy Amin}` or `{define: Am copyall Amin}`
 ///
 /// # Examples
@@ -892,10 +977,12 @@ fn extract_attribute(s: &mut String, key: &str) -> Option<String> {
 /// assert!(def.keys.is_some());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChordDefinition {
     /// The chord name being defined.
     pub name: String,
-    /// Keyboard keys (MIDI note numbers, 0-127) for keyboard instrument definitions.
+    /// Keyboard keys of a `keys` definition, in semitones above the root of
+    /// the chord (`0` is the root, `7` the fifth).
     ///
     /// Values outside 0-127 and non-numeric tokens are silently dropped during parsing.
     /// `None` when no valid key values are provided.
@@ -912,7 +999,13 @@ pub struct ChordDefinition {
     /// components. Supported placeholders: `%{root}`, `%{quality}`,
     /// `%{ext}`, `%{bass}`.
     pub format: Option<String>,
-    /// The raw definition value (for fretted definitions not yet parsed).
+    /// The value of `diagram`: `off` hides the chord diagram of this chord,
+    /// `on` or a colour name shows it.
+    pub diagram: Option<String>,
+    /// The raw definition value (for fretted definitions not yet parsed),
+    /// without any `copy` / `copyall` clause. After
+    /// [`ChordDefinitions::resolve`] it starts with `copy <source>` when the
+    /// source is not an earlier definition of the song.
     pub raw: Option<String>,
     /// True when the directive used the `[name]` bracket form introduced
     /// by ChordPro upstream R6.100.0.
@@ -930,9 +1023,17 @@ pub struct ChordDefinition {
 }
 
 impl ChordDefinition {
+    /// True when the definition says `diagram off`.
+    #[must_use]
+    pub fn diagram_is_off(&self) -> bool {
+        self.diagram
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case("off"))
+    }
+
     /// Parse a define directive value string.
     ///
-    /// Recognizes `keys`, `copy`, `copyall`, and `display` tokens.
+    /// Recognizes `keys`, `copy`, `copyall`, `display`, `format` and `diagram`.
     /// Everything else is stored in `raw` for fretted chord definitions.
     ///
     /// The `[name]` bracket form (R6.100.0) is detected on the first
@@ -981,6 +1082,7 @@ impl ChordDefinition {
                 copyall: None,
                 display: None,
                 format: None,
+                diagram: None,
                 raw: None,
                 transposable: true,
             };
@@ -993,6 +1095,7 @@ impl ChordDefinition {
             copyall: None,
             display: None,
             format: None,
+            diagram: None,
             raw: None,
             transposable: false,
         };
@@ -1001,20 +1104,37 @@ impl ChordDefinition {
             return def;
         }
 
-        // Extract known attributes (display=, format=) from the value first,
-        // so they work with all definition variants (fretted, keys, copy, copyall).
         let mut remaining = rest.to_string();
         def.display = extract_attribute(&mut remaining, "display");
-        def.format = extract_attribute(&mut remaining, "format");
-        let remaining = remaining.trim();
+        def.format = extract_attribute(&mut remaining, "format").map(|f| f.replace("\\%{", "%{"));
+        def.diagram = extract_attribute(&mut remaining, "diagram");
+        let mut tokens: Vec<&str> = remaining.split_whitespace().collect();
+        let mut copies = false;
+        while let Some(at) = tokens.iter().position(|t| matches!(*t, "copy" | "copyall")) {
+            let keyword = tokens.remove(at);
+            copies = true;
+            if at < tokens.len() {
+                let source = Some(tokens.remove(at).to_string());
+                if keyword == "copyall" {
+                    def.copyall = source;
+                } else {
+                    def.copy = source;
+                }
+            }
+        }
+        let without_copy = tokens.join(" ");
+        let remaining = if copies {
+            without_copy.as_str()
+        } else {
+            remaining.trim()
+        };
 
         if remaining.is_empty() {
             return def;
         }
 
         // Check for "keys <n1> <n2> ..."
-        // Key values are MIDI note numbers (0-127). Non-numeric and
-        // out-of-range values are silently dropped.
+        // Non-numeric and out-of-range values are silently dropped.
         // Handles arbitrary whitespace after "keys" (space, tab, multiple).
         if let Some(keys_str) = remaining
             .strip_prefix("keys")
@@ -1030,38 +1150,174 @@ impl ChordDefinition {
             return def;
         }
 
-        // Check for "copy <source>" or "copyall <source>"
-        // Only the first token after the prefix is used as the source name.
-        // Handles arbitrary whitespace (spaces, tabs, multiple) after keyword.
-        if let Some(rest) = remaining
-            .strip_prefix("copyall")
-            .filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_whitespace()))
-        {
-            let name = rest.split_whitespace().next().unwrap_or("").trim();
-            if !name.is_empty() {
-                def.copyall = Some(name.to_string());
-            }
-            return def;
-        }
-        if let Some(rest) = remaining
-            .strip_prefix("copy")
-            .filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_whitespace()))
-        {
-            let name = rest.split_whitespace().next().unwrap_or("").trim();
-            if !name.is_empty() {
-                def.copy = Some(name.to_string());
-            }
-            return def;
-        }
-
-        def.raw = if remaining.is_empty() {
-            None
-        } else {
-            Some(remaining.to_string())
-        };
+        def.raw = Some(remaining.to_string());
 
         def
     }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct DefineTables {
+    pub(crate) fretted: Vec<(String, String)>,
+    pub(crate) keyboard: Vec<(String, Vec<i32>)>,
+    pub(crate) displays: std::collections::HashMap<String, String>,
+    pub(crate) diagrams_off: std::collections::HashSet<String>,
+}
+
+impl DefineTables {
+    pub(crate) fn from_pairs(pairs: &[(String, String)]) -> Self {
+        let mut definitions = ChordDefinitions::default();
+        Self::collect(pairs.iter().map(|(name, body)| {
+            let mut def = ChordDefinition::parse_value(&format!("_ {body}"));
+            def.name.clone_from(name);
+            definitions.apply(def)
+        }))
+    }
+
+    fn collect(definitions: impl Iterator<Item = ChordDefinition>) -> Self {
+        fn set<T>(list: &mut Vec<(String, T)>, name: &str, value: T) {
+            match list.iter_mut().find(|(n, _)| n == name) {
+                Some(entry) => entry.1 = value,
+                None => list.push((name.to_string(), value)),
+            }
+        }
+        let mut tables = Self::default();
+        for def in definitions {
+            let canonical = crate::chord_diagram_impl::canonical_chord_name(&def.name);
+            if def.diagram_is_off() {
+                tables.diagrams_off.insert(canonical);
+            } else {
+                tables.diagrams_off.remove(&canonical);
+            }
+            let copied = || {
+                let source = def.copyall.as_ref().or(def.copy.as_ref())?;
+                let voicing = crate::voicings::lookup_keyboard_voicing(source, &[])?;
+                let root = voicing.root_key;
+                Some(
+                    voicing
+                        .keys
+                        .into_iter()
+                        .map(|k| i32::from(k) - i32::from(root))
+                        .collect(),
+                )
+            };
+            if let Some(offsets) = def.keys.clone().or_else(copied) {
+                let notes = crate::voicings::keyboard_notes(&def.name, &offsets);
+                if !notes.is_empty() {
+                    set(&mut tables.keyboard, &def.name, notes);
+                }
+            }
+            if let Some(raw) = def.raw {
+                set(&mut tables.fretted, &def.name, raw);
+            }
+            if let Some(display) = def.display {
+                tables.displays.insert(def.name, display);
+            }
+        }
+        tables
+    }
+}
+
+/// The `{define}` / `{chord}` directives of a song, read in source order so
+/// that `copy` / `copyall` see the definitions written before them.
+///
+/// # Examples
+///
+/// ```
+/// use chordsketch_chordpro::ast::ChordDefinitions;
+///
+/// let mut definitions = ChordDefinitions::default();
+/// definitions.resolve("One base-fret 3 frets x 1 3 3 2 1");
+/// let two = definitions.resolve("Two copy One");
+/// assert_eq!(two.raw.as_deref(), Some("base-fret 3 frets x 1 3 3 2 1"));
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct ChordDefinitions {
+    resolved: Vec<ChordDefinition>,
+}
+
+impl ChordDefinitions {
+    /// Parses the next directive value and applies what it copies.
+    pub fn resolve(&mut self, value: &str) -> ChordDefinition {
+        let def = ChordDefinition::parse_value(value);
+        self.apply(def)
+    }
+
+    fn apply(&mut self, mut def: ChordDefinition) -> ChordDefinition {
+        if let Some(source) = def.copyall.clone().or_else(|| def.copy.clone()) {
+            let wanted = canonical_name(&source);
+            let found = self
+                .resolved
+                .iter()
+                .rev()
+                .find(|d| canonical_name(&d.name) == wanted);
+            if def.copyall.is_some()
+                && let Some(found) = found
+            {
+                def.display = def.display.or_else(|| found.display.clone());
+                def.format = def.format.or_else(|| found.format.clone());
+            }
+            match found.filter(|d| d.raw.is_some() || d.keys.is_some()) {
+                Some(found) => {
+                    if def.keys.is_none() {
+                        def.keys.clone_from(&found.keys);
+                    }
+                    if let Some(inherited) = &found.raw {
+                        def.raw = Some(merge_properties(inherited, def.raw.as_deref()));
+                    }
+                }
+                None if def.keys.is_none() => {
+                    let overrides = def.raw.as_deref().unwrap_or("");
+                    let merged = merge_properties(overrides, None);
+                    def.raw = Some(format!("copy {source} {merged}").trim_end().to_string());
+                }
+                None => {}
+            }
+        }
+        self.resolved.push(def.clone());
+        def
+    }
+}
+
+fn canonical_name(name: &str) -> String {
+    crate::voicings::flat_to_sharp(name).unwrap_or_else(|| name.to_string())
+}
+
+/// Joins two property strings, keeping the last value of each property so a
+/// chain of copies does not grow.
+pub(crate) fn merge_properties(inherited: &str, overrides: Option<&str>) -> String {
+    const KEYWORDS: [&str; 4] = ["base-fret", "base_fret", "frets", "fingers"];
+    const LONGEST: usize = crate::chord_diagram_impl::MAX_STRINGS + 2;
+
+    let mut source = None;
+    let mut sections: Vec<Vec<&str>> = Vec::new();
+    for text in [Some(inherited), overrides].into_iter().flatten() {
+        let mut tokens = text.split_whitespace().peekable();
+        if tokens.next_if_eq(&"copy").is_some() {
+            source = tokens.next();
+        }
+        let mut current: Vec<&str> = Vec::new();
+        for token in tokens.map(Some).chain([None]) {
+            let starts_section =
+                token.is_none_or(|t| KEYWORDS.iter().any(|k| t.eq_ignore_ascii_case(k)));
+            if starts_section && !current.is_empty() {
+                sections.retain(|s| !s[0].eq_ignore_ascii_case(current[0]));
+                sections.push(std::mem::take(&mut current));
+            }
+            if let Some(token) = token
+                && current.len() < LONGEST
+            {
+                current.push(token);
+            }
+        }
+    }
+    source
+        .map(|s| vec!["copy", s])
+        .into_iter()
+        .chain(sections)
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ---------------------------------------------------------------------------
@@ -1087,6 +1343,7 @@ impl ChordDefinition {
 ///   `end_of_chorus`, `start_of_verse`, etc.).
 /// - **Unknown** — any directive not recognized as a standard directive.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DirectiveKind {
     // -- Metadata directives ------------------------------------------------
     /// `{title}` / `{t}` — the song title.
@@ -1322,7 +1579,7 @@ pub enum DirectiveKind {
 
     // -- Image directive ----------------------------------------------------
     /// `{image: src=filename}` — embeds an image with optional attributes.
-    Image(ImageAttributes),
+    Image(Box<ImageAttributes>),
 
     // -- Config override directives -----------------------------------------
     /// `{+config.KEY: VALUE}` — overrides a configuration value for this song.
@@ -1463,7 +1720,7 @@ impl DirectiveKind {
 
             // Image — recognized but requires attribute parsing by the parser.
             // from_name returns a placeholder; the parser replaces it.
-            "image" => Self::Image(ImageAttributes::default()),
+            "image" => Self::Image(Box::default()),
 
             // Custom sections (start_of_X / end_of_X)
             other => {
@@ -1873,7 +2130,8 @@ impl DirectiveKind {
 /// assert_eq!(d.kind, DirectiveKind::StartOfChorus);
 /// assert_eq!(d.selector, None);
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Directive {
     /// The canonical directive name (e.g., `"title"`, `"start_of_chorus"`).
     pub name: String,
@@ -1886,11 +2144,55 @@ pub struct Directive {
     /// For example, `{textfont-piano: Courier}` has `selector` = `Some("piano")`.
     /// When no selector suffix is present, this is `None`.
     pub selector: Option<String>,
+    pub position: Option<Position>,
+}
+
+impl PartialEq for Directive {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.value == other.value
+            && self.kind == other.kind
+            && self.selector == other.selector
+    }
+}
+
+fn attribute_list(value: &str) -> Option<Vec<(&str, &str)>> {
+    let mut rest = value.trim();
+    let mut attributes = Vec::new();
+    let mut all_quoted = true;
+    while !rest.is_empty() {
+        let name_len = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or(rest.len());
+        let (name, after) = rest.split_at(name_len);
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let (attribute, tail) = match after.chars().next()? {
+            quote @ ('"' | '\'') => after[1..].split_once(quote)?,
+            _ => {
+                all_quoted = false;
+                let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                after.split_at(end)
+            }
+        };
+        if !(tail.is_empty() || tail.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        attributes.push((name, attribute));
+        rest = tail.trim_start();
+    }
+    let labelled = attributes
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("label"));
+    (!attributes.is_empty() && (all_quoted || labelled)).then_some(attributes)
 }
 
 /// The heading of a section: the word from [`DirectiveKind::section_label`]
 /// plus the optional text that follows it (`Chorus: Last time`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionHeading {
     /// The heading word.
     pub label: Cow<'static, str>,
@@ -1902,18 +2204,36 @@ impl Directive {
     /// The heading to show for this directive when it starts a section, or
     /// `None` when it is not a section start.
     ///
-    /// For `{start_of_grid}` the value is resolved through
-    /// [`crate::grid::heading_value`] so an attribute payload
-    /// (`shape="1+4x4+1" label="Intro"`) never leaks into the heading.
+    /// The value is resolved through [`label_value`](Self::label_value) so an
+    /// attribute payload (`label="Intro"`) never leaks into the heading.
     #[must_use]
     pub fn section_heading(&self) -> Option<SectionHeading> {
         let label = self.kind.section_label()?;
-        let value = if self.kind == DirectiveKind::StartOfGrid {
-            crate::grid::heading_value(self.value.as_deref())
-        } else {
-            self.value.clone()
-        };
-        Some(SectionHeading { label, value })
+        Some(SectionHeading {
+            label,
+            value: self.label_value(),
+        })
+    }
+
+    /// The label text this directive's value carries, for a section start or
+    /// a `{chorus}` recall.
+    ///
+    /// `label="Verse 2"` yields `Verse 2`, an attribute list without a label
+    /// yields `None`, and any other value is the label itself (the colon form
+    /// `{start_of_verse: Verse 2}`).
+    #[must_use]
+    pub fn label_value(&self) -> Option<String> {
+        if self.kind == DirectiveKind::StartOfGrid {
+            return crate::grid::heading_value(self.value.as_deref());
+        }
+        let value = self.value.as_deref()?;
+        match attribute_list(value) {
+            Some(attributes) => attributes
+                .into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("label"))
+                .map(|(_, label)| label.to_string()),
+            None => Some(value.to_string()),
+        }
     }
 
     /// Creates a directive with both a name and a value.
@@ -1930,6 +2250,7 @@ impl Directive {
             value: Some(value.into()),
             kind,
             selector: None,
+            position: None,
         }
     }
 
@@ -1947,6 +2268,7 @@ impl Directive {
             value: None,
             kind,
             selector: None,
+            position: None,
         }
     }
 
@@ -1968,6 +2290,7 @@ impl Directive {
             value,
             kind,
             selector: Some(selector.into().to_ascii_lowercase()),
+            position: None,
         }
     }
 
@@ -2036,8 +2359,8 @@ mod tests {
 
     #[test]
     fn define_displays_returns_display_names_by_chord_name() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"}\n\
-                     {chord: G keys 7 11 14 display=\"G major\"}\n\
+        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"}\n\
+                     {chord: G keys 7 11 14 display \"G major\"}\n\
                      {define: C base-fret 1 frets x 3 2 0 1 0}";
         let displays = crate::parse(input).unwrap().define_displays();
         assert_eq!(displays.len(), 2);
@@ -2047,8 +2370,8 @@ mod tests {
 
     #[test]
     fn define_displays_later_display_overrides_earlier_and_plain_redefine_keeps_it() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"one\"}\n\
-                     {define: Am base-fret 1 frets x 0 2 2 1 0 display=\"two\"}\n\
+        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display \"one\"}\n\
+                     {define: Am base-fret 1 frets x 0 2 2 1 0 display \"two\"}\n\
                      {define: Am base-fret 1 frets x 0 2 2 1 0}";
         let displays = crate::parse(input).unwrap().define_displays();
         assert_eq!(displays.get("Am").map(String::as_str), Some("two"));
@@ -3486,37 +3809,37 @@ mod chord_definition_tests {
 
     #[test]
     fn test_parse_copy_with_display() {
-        // display= should be extracted even on copy definitions (#601).
-        let def = ChordDefinition::parse_value("Am copy Bm display=\"Alt\"");
+        // `display` should be extracted even on copy definitions (#601).
+        let def = ChordDefinition::parse_value("Am copy Bm display \"Alt\"");
         assert_eq!(def.copy, Some("Bm".to_string()));
         assert_eq!(def.display, Some("Alt".to_string()));
     }
 
     #[test]
     fn test_parse_copyall_with_display() {
-        let def = ChordDefinition::parse_value("Am copyall Bm display=\"Alt\"");
+        let def = ChordDefinition::parse_value("Am copyall Bm display \"Alt\"");
         assert_eq!(def.copyall, Some("Bm".to_string()));
         assert_eq!(def.display, Some("Alt".to_string()));
     }
 
     #[test]
     fn test_parse_copy_with_format() {
-        let def = ChordDefinition::parse_value("Am copy Bm format=\"%{root}m\"");
+        let def = ChordDefinition::parse_value("Am copy Bm format \"%{root}m\"");
         assert_eq!(def.copy, Some("Bm".to_string()));
         assert_eq!(def.format, Some("%{root}m".to_string()));
     }
 
     #[test]
     fn test_parse_keys_with_display() {
-        // display= should be extracted even on keys definitions (#601).
-        let def = ChordDefinition::parse_value("Am keys 0 3 7 display=\"A minor\"");
+        // `display` should be extracted even on keys definitions (#601).
+        let def = ChordDefinition::parse_value("Am keys 0 3 7 display \"A minor\"");
         assert_eq!(def.keys, Some(vec![0, 3, 7]));
         assert_eq!(def.display, Some("A minor".to_string()));
     }
 
     #[test]
     fn test_parse_keys_with_format() {
-        let def = ChordDefinition::parse_value("Am keys 0 3 7 format=\"%{root}m\"");
+        let def = ChordDefinition::parse_value("Am keys 0 3 7 format \"%{root}m\"");
         assert_eq!(def.keys, Some(vec![0, 3, 7]));
         assert_eq!(def.format, Some("%{root}m".to_string()));
     }
@@ -3541,13 +3864,13 @@ mod chord_definition_tests {
     #[test]
     fn test_parse_display_attribute() {
         let def =
-            ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"");
+            ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"");
         assert_eq!(def.name, "Am");
         assert_eq!(def.display, Some("A minor".to_string()));
-        // display= should be stripped from raw
+        // `display` should be stripped from raw
         let raw = def.raw.unwrap();
         assert!(
-            !raw.contains("display="),
+            !raw.contains("display "),
             "display= should be stripped from raw, got: {raw}"
         );
         assert!(raw.contains("base-fret"));
@@ -3556,35 +3879,35 @@ mod chord_definition_tests {
     #[test]
     fn test_parse_display_attribute_at_start() {
         let def =
-            ChordDefinition::parse_value("Am display=\"A minor\" base-fret 1 frets x 0 2 2 1 0");
+            ChordDefinition::parse_value("Am display \"A minor\" base-fret 1 frets x 0 2 2 1 0");
         assert_eq!(def.display, Some("A minor".to_string()));
         let raw = def.raw.unwrap();
-        assert!(!raw.contains("display="));
+        assert!(!raw.contains("display "));
         assert!(raw.contains("base-fret"));
     }
 
     #[test]
     fn test_parse_display_attribute_middle() {
         let def =
-            ChordDefinition::parse_value("Am base-fret 1 display=\"A minor\" frets x 0 2 2 1 0");
+            ChordDefinition::parse_value("Am base-fret 1 display \"A minor\" frets x 0 2 2 1 0");
         assert_eq!(def.display, Some("A minor".to_string()));
         let raw = def.raw.unwrap();
-        assert!(!raw.contains("display="));
+        assert!(!raw.contains("display "));
         assert!(raw.contains("base-fret"));
         assert!(raw.contains("frets"));
     }
 
     #[test]
     fn test_parse_display_unquoted() {
-        let def = ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display=Aminor");
+        let def = ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display Aminor");
         assert_eq!(def.display, Some("Aminor".to_string()));
         let raw = def.raw.unwrap();
-        assert!(!raw.contains("display="));
+        assert!(!raw.contains("display "));
     }
 
     #[test]
     fn test_parse_display_no_false_match() {
-        // "undisplay=" should not match as "display="
+        // "undisplay=" should not match as "display "
         let def = ChordDefinition::parse_value("Am undisplay=foo base-fret 1 frets x 0 2 2 1 0");
         assert_eq!(def.display, None);
         let raw = def.raw.unwrap();
@@ -3594,7 +3917,7 @@ mod chord_definition_tests {
     #[test]
     fn test_parse_display_only() {
         // display-only definition (no fret data)
-        let def = ChordDefinition::parse_value("Am display=\"A minor\"");
+        let def = ChordDefinition::parse_value("Am display \"A minor\"");
         assert_eq!(def.display, Some("A minor".to_string()));
         assert!(def.raw.is_none());
     }
@@ -3602,29 +3925,29 @@ mod chord_definition_tests {
     #[test]
     fn test_parse_format_attribute() {
         let def = ChordDefinition::parse_value(
-            "Am base-fret 1 frets x 0 2 2 1 0 format=\"%{root}%{quality}\"",
+            "Am base-fret 1 frets x 0 2 2 1 0 format \"%{root}%{quality}\"",
         );
         assert_eq!(def.format, Some("%{root}%{quality}".to_string()));
         let raw = def.raw.unwrap();
-        assert!(!raw.contains("format="));
+        assert!(!raw.contains("format "));
         assert!(raw.contains("base-fret"));
     }
 
     #[test]
     fn test_parse_both_display_and_format() {
         let def = ChordDefinition::parse_value(
-            "Am display=\"A minor\" format=\"%{root}%{quality}\" base-fret 1 frets x 0 2 2 1 0",
+            "Am display \"A minor\" format \"%{root}%{quality}\" base-fret 1 frets x 0 2 2 1 0",
         );
         assert_eq!(def.display, Some("A minor".to_string()));
         assert_eq!(def.format, Some("%{root}%{quality}".to_string()));
         let raw = def.raw.unwrap();
-        assert!(!raw.contains("display="));
-        assert!(!raw.contains("format="));
+        assert!(!raw.contains("display "));
+        assert!(!raw.contains("format "));
     }
 
     #[test]
     fn test_parse_format_only() {
-        let def = ChordDefinition::parse_value("Am format=\"%{root}-%{quality}\"");
+        let def = ChordDefinition::parse_value("Am format \"%{root}-%{quality}\"");
         assert_eq!(def.format, Some("%{root}-%{quality}".to_string()));
         assert!(def.raw.is_none());
     }
@@ -3632,14 +3955,14 @@ mod chord_definition_tests {
     #[test]
     fn test_parse_format_unclosed_quote_no_panic() {
         // Malformed input: missing closing quote must not panic.
-        let def = ChordDefinition::parse_value("Am display=\"unclosed");
+        let def = ChordDefinition::parse_value("Am display \"unclosed");
         assert_eq!(def.display, Some("unclosed".to_string()));
         assert!(def.raw.is_none());
     }
 
     #[test]
     fn test_parse_format_unclosed_quote_format_attr() {
-        let def = ChordDefinition::parse_value("Am format=\"%{root}%{quality}");
+        let def = ChordDefinition::parse_value("Am format \"%{root}%{quality}");
         assert_eq!(def.format, Some("%{root}%{quality}".to_string()));
     }
 
@@ -3691,65 +4014,46 @@ mod chord_definition_tests {
     // --- extract_attribute empty value (#650) ---
 
     #[test]
-    fn test_parse_trailing_display_equals_no_value() {
-        // "display=" with no value should return Some("") and remove the
-        // token from the string so it does not leak into raw fret data.
-        let def = ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display=");
+    fn test_parse_trailing_display_no_value() {
+        // "display" with no value should return Some("") and remove the
+        // keyword from the string so it does not leak into raw fret data.
+        let def = ChordDefinition::parse_value("Am base-fret 1 frets x 0 2 2 1 0 display");
         assert_eq!(def.display, Some(String::new()));
-        // display= must not appear in raw — only the fret portion remains.
         assert_eq!(def.raw, Some("base-fret 1 frets x 0 2 2 1 0".to_string()));
     }
 
-    // --- extract_attribute does not consume next attribute (#682) ---
-
     #[test]
-    fn test_unquoted_empty_display_with_format() {
-        // "display=" (unquoted, empty) followed by format= should NOT
-        // consume "format=..." as the display value.
-        let def = ChordDefinition::parse_value("Am display= format=\"test\"");
+    fn test_empty_quoted_display_with_format() {
+        let def = ChordDefinition::parse_value("Am display \"\" format \"test\"");
         assert_eq!(def.display, Some(String::new()));
         assert_eq!(def.format, Some("test".to_string()));
     }
 
     #[test]
-    fn test_unquoted_empty_format_with_display() {
-        // "format=" (unquoted, empty) followed by display= should NOT
-        // consume "display=..." as the format value.
-        let def = ChordDefinition::parse_value("Am format= display=\"A minor\"");
+    fn test_empty_quoted_format_with_display() {
+        let def = ChordDefinition::parse_value("Am format \"\" display \"A minor\"");
         assert_eq!(def.format, Some(String::new()));
         assert_eq!(def.display, Some("A minor".to_string()));
     }
 
     #[test]
-    fn test_unquoted_value_after_whitespace_with_multibyte_chars_does_not_panic() {
-        // The value starts after whitespace that follows "display="; the token
-        // end must account for that whitespace, or it can land inside a
-        // multi-byte character.
-        let def = ChordDefinition::parse_value("Am display= ab\u{59c} frets x 0 2 2 1 0");
+    fn test_unquoted_value_with_multibyte_chars_does_not_panic() {
+        let def = ChordDefinition::parse_value("Am display  ab\u{59c} frets x 0 2 2 1 0");
         assert_eq!(def.display, Some("ab\u{59c}".to_string()));
         assert_eq!(def.raw, Some("frets x 0 2 2 1 0".to_string()));
     }
 
-    // --- Unquoted value with embedded '=' (#688) ---
-
     #[test]
-    fn test_unquoted_value_with_equals_treated_as_empty() {
-        // An unquoted value containing '=' is treated as a separate attribute,
-        // so the current attribute becomes empty-valued. Users should quote
-        // values that contain '='.
-        let def = ChordDefinition::parse_value("Am display=val=ue");
-        assert_eq!(
-            def.display,
-            Some(String::new()),
-            "unquoted value with '=' should be treated as empty"
-        );
+    fn test_value_with_equals_is_kept() {
+        let def = ChordDefinition::parse_value("Am display val=ue");
+        assert_eq!(def.display, Some("val=ue".to_string()));
     }
 
     #[test]
-    fn test_quoted_value_with_equals_preserved() {
-        // Quoted values may contain '=' without issue.
-        let def = ChordDefinition::parse_value("Am display=\"val=ue\"");
-        assert_eq!(def.display, Some("val=ue".to_string()));
+    fn test_quoted_keyword_is_not_an_attribute() {
+        let def = ChordDefinition::parse_value("Am display \"format x\"");
+        assert_eq!(def.display, Some("format x".to_string()));
+        assert_eq!(def.format, None);
     }
 
     // --- Forward-reference {define} (#657) ---
@@ -3767,7 +4071,7 @@ mod chord_definition_tests {
         song.lines.push(Line::Lyrics(lyrics));
         song.lines.push(Line::Directive(Directive::with_value(
             "define",
-            "Am display=\"A minor\"",
+            "Am display \"A minor\"",
         )));
         song.apply_define_displays();
 
@@ -3850,7 +4154,7 @@ mod chord_definition_tests {
 
     #[test]
     fn parse_value_bracket_form_drops_display_and_format() {
-        let def = ChordDefinition::parse_value("[Am] display=\"X\" format=\"%{root}%{quality}\"");
+        let def = ChordDefinition::parse_value("[Am] display \"X\" format \"%{root}%{quality}\"");
         assert_eq!(def.name, "Am");
         assert!(def.transposable);
         assert!(def.display.is_none());
@@ -3926,7 +4230,7 @@ mod apply_define_displays_tests {
     #[test]
     fn applies_display_to_matching_chords() {
         let mut song = make_song_with_define_and_chords(
-            "Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"",
+            "Am base-fret 1 frets x 0 2 2 1 0 display \"A minor\"",
             &["Am", "G", "Am"],
         );
         song.apply_define_displays();
@@ -3967,11 +4271,11 @@ mod apply_define_displays_tests {
         let mut song = Song::new();
         song.lines.push(Line::Directive(Directive::with_value(
             "define",
-            "Am display=\"first\"",
+            "Am display \"first\"",
         )));
         song.lines.push(Line::Directive(Directive::with_value(
             "define",
-            "Am display=\"second\"",
+            "Am display \"second\"",
         )));
         let mut lyrics = LyricsLine::new();
         lyrics
@@ -3996,7 +4300,7 @@ mod apply_define_displays_tests {
         let mut song = Song::new();
         song.lines.push(Line::Directive(Directive::with_value(
             "define",
-            "Am display=\"from define\"",
+            "Am display \"from define\"",
         )));
         let mut lyrics = LyricsLine::new();
         let mut chord = Chord::new("Am");
@@ -4021,7 +4325,7 @@ mod apply_define_displays_tests {
     #[test]
     fn format_expands_chord_components() {
         let mut song =
-            make_song_with_define_and_chords("Am format=\"%{root} %{quality}\"", &["Am"]);
+            make_song_with_define_and_chords("Am format \"%{root} %{quality}\"", &["Am"]);
         song.apply_define_displays();
 
         if let Line::Lyrics(ref lyrics) = song.lines[1] {
@@ -4037,7 +4341,7 @@ mod apply_define_displays_tests {
     #[test]
     fn format_with_extension() {
         let mut song =
-            make_song_with_define_and_chords("Am7 format=\"%{root}%{quality}%{ext}\"", &["Am7"]);
+            make_song_with_define_and_chords("Am7 format \"%{root}%{quality}%{ext}\"", &["Am7"]);
         song.apply_define_displays();
 
         if let Line::Lyrics(ref lyrics) = song.lines[1] {
@@ -4052,7 +4356,7 @@ mod apply_define_displays_tests {
 
     #[test]
     fn format_with_bass_note() {
-        let mut song = make_song_with_define_and_chords("G/B format=\"%{root}/%{bass}\"", &["G/B"]);
+        let mut song = make_song_with_define_and_chords("G/B format \"%{root}/%{bass}\"", &["G/B"]);
         song.apply_define_displays();
 
         if let Line::Lyrics(ref lyrics) = song.lines[1] {
@@ -4068,7 +4372,7 @@ mod apply_define_displays_tests {
     #[test]
     fn display_takes_precedence_over_format() {
         let mut song = make_song_with_define_and_chords(
-            "Am display=\"A minor\" format=\"%{root}%{quality}\"",
+            "Am display \"A minor\" format \"%{root}%{quality}\"",
             &["Am"],
         );
         song.apply_define_displays();

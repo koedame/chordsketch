@@ -25,7 +25,7 @@ function makeLoader(stub: RenderStub): IrealRenderLoader {
 describe('<IrealPreview>', () => {
   test('renders SVG returned by renderIrealSvg', async () => {
     const stub = makeStub();
-    render(<IrealPreview source="irealb://demo" loader={makeLoader(stub)} />);
+    render(<IrealPreview source="irealb://demo" wasmLoader={makeLoader(stub)} />);
     await waitFor(() =>
       expect(stub.renderIrealSvg).toHaveBeenCalledWith('irealb://demo'),
     );
@@ -37,7 +37,7 @@ describe('<IrealPreview>', () => {
   test('empty source skips wasm call and renders nothing', async () => {
     const stub = makeStub();
     const { container } = render(
-      <IrealPreview source="" loader={makeLoader(stub)} />,
+      <IrealPreview source="" wasmLoader={makeLoader(stub)} />,
     );
     // Wait for the loader to settle so we know the effect has run.
     await waitFor(() => expect(stub.default).toHaveBeenCalled());
@@ -50,7 +50,7 @@ describe('<IrealPreview>', () => {
     stub.renderIrealSvg.mockImplementation(() => {
       throw new Error('render boom');
     });
-    render(<IrealPreview source="irealb://x" loader={makeLoader(stub)} />);
+    render(<IrealPreview source="irealb://x" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toBe('render boom');
     });
@@ -62,7 +62,7 @@ describe('<IrealPreview>', () => {
       throw new Error('hidden');
     });
     const { container } = render(
-      <IrealPreview source="irealb://x" loader={makeLoader(stub)} errorFallback={null} />,
+      <IrealPreview source="irealb://x" wasmLoader={makeLoader(stub)} errorFallback={null} />,
     );
     await waitFor(() => expect(stub.renderIrealSvg).toHaveBeenCalled());
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -76,7 +76,7 @@ describe('<IrealPreview>', () => {
     render(
       <IrealPreview
         source="irealb://x"
-        loader={makeLoader(stub)}
+        wasmLoader={makeLoader(stub)}
         errorFallback={(err) => <p data-testid="custom">Got: {err.message}</p>}
       />,
     );

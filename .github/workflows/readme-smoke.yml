@@ -779,7 +779,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Homebrew
-        uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2 # master
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # master
 
       - name: Install
         run: |
@@ -1193,10 +1193,29 @@ jobs:
               echo "$IREAL_RENDER_DEP"
             fi
           } > "$SCRATCH/Cargo.toml"
+          # The published 0.11 text renderer has `render_song`; the workspace
+          # has `render`. Remove the first branch once the pins move past 0.11.
+          if [[ "$RENDER_DEP" == *'"^0.11"'* ]]; then
+            cat > "$SCRATCH/src/chordpro.rs" << 'EOF'
+          pub fn render_text(input: &str) -> String {
+              let song = chordsketch_chordpro::parse(input).unwrap();
+              chordsketch_render_text::render_song(&song)
+          }
+          EOF
+          else
+            cat > "$SCRATCH/src/chordpro.rs" << 'EOF'
+          use chordsketch_chordpro::RenderOptions;
+          use chordsketch_render_text::render;
+
+          pub fn render_text(input: &str) -> String {
+              let result = render(input, &RenderOptions::new()).expect("input within the size limit");
+              result.output
+          }
+          EOF
+          fi
           if [ "$INCLUDE_IREAL" = "1" ]; then
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parse;
-          use chordsketch_render_text::render_song;
+          mod chordpro;
 
           use chordsketch_ireal::parse as parse_ireal;
           use chordsketch_render_ireal::{render_svg, RenderOptions};
@@ -1204,8 +1223,7 @@ jobs:
           fn main() {
               // --- ChordPro snippet (mirrors README ## Library Usage) ---
               let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-              let song = parse(input).unwrap();
-              let text = render_song(&song);
+              let text = chordpro::render_text(input);
               println!("{text}");
 
               assert!(text.contains("Amazing Grace"), "missing title in output: {text}");
@@ -1227,13 +1245,11 @@ jobs:
           EOF
           else
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parse;
-          use chordsketch_render_text::render_song;
+          mod chordpro;
 
           fn main() {
               let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-              let song = parse(input).unwrap();
-              let text = render_song(&song);
+              let text = chordpro::render_text(input);
               println!("{text}");
 
               // Assertions: the rendered output must contain the title,

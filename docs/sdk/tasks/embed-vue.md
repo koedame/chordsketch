@@ -90,7 +90,7 @@ const source = `{title: Amazing Grace}
 ```
 
 `format="html"` (the default) injects the engine's own chord-over-
-lyrics fragment (`render_html_body`) together with the engine's
+lyrics fragment (`renderHtmlBody`) together with the engine's
 stylesheet, rewritten so every rule applies only inside
 `.chordsketch-sheet__content` — the component styles itself and
 nothing leaks onto the surrounding page. Override the reading column
@@ -215,7 +215,7 @@ Then drop in `<PdfExport>`:
 
 ```vue
 <script setup lang="ts">
-import { PdfExport } from '@chordsketch/vue';
+import { PdfExport } from '@chordsketch/vue/pdf';
 
 const source = `{title: Amazing Grace}
 {key: G}
@@ -251,7 +251,8 @@ page load does not pay for it. The default slot is the button label
 `onError(err)` callbacks. A failed render also renders through the
 `error` slot.
 
-`usePdfExport()` returns the same `exportPdf` pipeline as state
+`usePdfExport()`, from the same `@chordsketch/vue/pdf` entry point,
+returns the same `exportPdf` pipeline as state
 (`{ exportPdf, loading, error }`) for custom UIs — dropdown items,
 command palettes, and so on.
 
@@ -320,6 +321,11 @@ plain text — not to an AST. For AST-level custom rendering (React's
 `@chordsketch/wasm` directly and walk the JSON yourself; the Vue
 package has no composable around it.
 
+If your `format` can change, decide how to insert `output` from
+`outputFormat`, the format it was rendered in. `output` keeps the
+previous render until the new one lands, and only an `"html"` result
+is markup.
+
 ## Recipe 8 — Server-side rendering / Nuxt
 
 The components are safe to render on the server, but the sheet
@@ -356,7 +362,7 @@ cannot do.
 
 For pure server rendering (generating an OG image, emailing a PDF),
 drive `@chordsketch/wasm` directly from a Nitro server route and
-call `render_html_with_options` / `render_pdf` — the Vue components
+call `renderHtml` / `renderPdf` — the Vue components
 are the wrong layer for non-Vue server rendering.
 
 ## What the Vue package does not cover

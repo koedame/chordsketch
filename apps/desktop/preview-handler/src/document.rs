@@ -11,8 +11,8 @@
 
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::internal::escape::escape_xml;
-use chordsketch_chordpro::parse_multi_lenient;
-use chordsketch_render_html::{render_html_css, render_songs_body_with_transpose};
+use chordsketch_chordpro::{RenderOptions, parse_multi_lenient};
+use chordsketch_render_html::{css, render_songs_body};
 
 /// Largest ChordPro source the preview pane will render: the limit the
 /// parser, the CLI and the desktop app's open / export commands share, so a
@@ -113,7 +113,7 @@ fn preview_config() -> Config {
 /// preview pane loads via `NavigateToString`.
 ///
 /// Built from `chordsketch-render-html`'s fragment API
-/// (`render_songs_body_with_transpose` + `render_html_css`) rather than
+/// (`render_songs_body` + `css`) rather than
 /// its full-document API so the envelope can carry
 /// [`CONTENT_SECURITY_POLICY`]. The body markup and the stylesheet are
 /// byte-identical to what `chordsketch --format html`, the desktop
@@ -135,7 +135,8 @@ pub fn render_document(source: &str) -> String {
         .and_then(|song| song.metadata.title.as_deref())
         .filter(|t| !t.trim().is_empty())
         .unwrap_or(FALLBACK_TITLE);
-    let body = render_songs_body_with_transpose(&songs, 0, &config);
+    let body = render_songs_body(&songs, &RenderOptions::new().with_config(config))
+        .forward_warnings(|w| eprintln!("warning: {w}"));
     envelope(title, &body)
 }
 
@@ -181,7 +182,7 @@ fn envelope(title: &str, body: &str) -> String {
          </head>\n<body>\n{body}</body>\n</html>\n",
         csp = CONTENT_SECURITY_POLICY,
         title = escape_xml(title),
-        css = render_html_css(),
+        css = css(&Config::defaults()),
     )
 }
 
@@ -192,7 +193,7 @@ mod tests {
     #[test]
     fn test_preview_never_enables_an_external_notation_tool() {
         let config = preview_config();
-        for delegate in chordsketch_chordpro::config::Delegate::ALL {
+        for &delegate in chordsketch_chordpro::config::Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",
@@ -299,7 +300,7 @@ mod tests {
     #[test]
     fn test_render_document_embeds_the_shared_stylesheet() {
         let html = render_document("[C]Hello\n");
-        assert!(html.contains(&render_html_css()));
+        assert!(html.contains(&css(&Config::defaults())));
     }
 
     #[test]

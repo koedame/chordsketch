@@ -1,26 +1,10 @@
-//! PNG rasteriser tests.
-//!
-//! Uses **structural** assertions rather than byte- or pixel-hash
-//! equality. Font rasterisation is non-deterministic across
-//! `fontdb` populations (CI Linux fonts vs developer macOS fonts vs
-//! Windows fonts), so a strict pixel-hash snapshot would either be
-//! permanently flaky on non-Linux runners or force the test to skip
-//! on every platform that does not match the snapshot author's box.
-//! Structural checks let every supported platform exercise the full
-//! rasterisation pipeline (`render_svg` → `usvg::Tree::from_str` →
-//! `resvg::render` → `tiny_skia::Pixmap::encode_png`) and catch the
-//! defect classes the PNG output is meant to guard against:
-//!
-//! - SVG produced by `render_svg` becomes invalid (parse failure).
-//! - The image dimensions drift from the documented DPI scaling.
-//! - The encoder stops emitting a valid PNG header / IEND marker.
-
 #![cfg(feature = "png")]
 
+mod text;
+
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
+    IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel, TimeSignature,
 };
 use chordsketch_render_ireal::{
     internal::{PAGE_HEIGHT, PAGE_WIDTH},
@@ -54,43 +38,37 @@ fn assert_png_iend(bytes: &[u8]) {
 }
 
 fn build_basic_song() -> IrealSong {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
-    let bar_chord = BarChord {
-        chord,
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
+    let bar_chord = BarChord::played(chord, BeatPosition::on_beat(1).unwrap(), ChordSize::Default);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::OpenRepeat;
+        built.end = BarLine::CloseRepeat;
+        built.chords = vec![bar_chord];
+        built.symbol = Some(MusicalSymbol::Segno);
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
-    let bar = Bar {
-        start: BarLine::OpenRepeat,
-        end: BarLine::CloseRepeat,
-        chords: vec![bar_chord],
-        ending: None,
-        symbol: Some(MusicalSymbol::Segno),
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
-    };
-    IrealSong {
-        title: "Sample Chart".into(),
-        composer: Some("Sample Composer".into()),
-        style: Some("Medium Swing".into()),
-        key_signature: KeySignature {
-            root: ChordRoot {
-                note: 'E',
-                accidental: Accidental::Natural,
-            },
+    {
+        let mut built = IrealSong::new();
+        built.title = "Sample Chart".into();
+        built.composer = Some("Sample Composer".into());
+        built.style = Some("Medium Swing".into());
+        built.key_signature = KeySignature {
+            root: ChordRoot::new('E', Accidental::Natural).unwrap(),
             mode: KeyMode::Minor,
-        },
-        time_signature: TimeSignature::default(),
-        tempo: Some(120),
-        transpose: 0,
-        sections: vec![Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar],
-        }],
+        };
+        built.time_signature = TimeSignature::default();
+        built.tempo = Some(120);
+        built.transpose = 0;
+        built.sections = vec![{
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar];
+            built
+        }];
+        built
     }
 }
 
@@ -216,4 +194,18 @@ fn png_error_display_covers_remaining_variants() {
     let encode = format!("{}", PngError::PngEncode("io error".into()));
     assert!(encode.contains("PNG encode failed"));
     assert!(encode.contains("io error"));
+}
+
+#[test]
+fn text_that_differs_between_two_charts_changes_the_pixels() {
+    let options = PngOptions::with_dpi(96);
+    let unchanged: Vec<&str> = text::pairs_differing_only_in_text()
+        .into_iter()
+        .filter(|(_, a, b)| {
+            render_png(a, &options).expect("render_png")
+                == render_png(b, &options).expect("render_png")
+        })
+        .map(|(name, _, _)| name)
+        .collect();
+    assert!(unchanged.is_empty(), "not drawn: {unchanged:?}");
 }

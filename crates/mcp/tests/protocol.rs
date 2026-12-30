@@ -333,7 +333,9 @@ async fn calling_validate_over_the_wire_returns_the_two_diagnostic_layers_as_jso
     assert!(
         report["warnings"].as_array().is_some_and(|w| w
             .iter()
-            .any(|w| w.as_str().is_some_and(|w| w.contains("G13")))),
+            .any(|w| w["kind"] == "ambiguous-chord"
+                && w["line"] == 3
+                && w["message"].as_str().is_some_and(|m| m.contains("G13")))),
         "got {report}"
     );
 
@@ -406,6 +408,37 @@ async fn the_server_tells_a_new_client_what_chordpro_is_and_that_it_takes_source
         instructions.contains("filesystem"),
         "the caller is told to pass source text, got {instructions}"
     );
+
+    client.cancel().await.expect("the client shuts down");
+    server.waiting().await.expect("the server shuts down");
+}
+
+#[tokio::test]
+async fn a_tool_given_a_misspelt_argument_names_it_instead_of_dropping_it() {
+    let (client, server) = connect().await;
+
+    for (tool, arguments) in [
+        (
+            "render_chordpro",
+            serde_json::json!({ "source": SONG, "tranpose": 2 }),
+        ),
+        (
+            "validate_chordpro",
+            serde_json::json!({ "source": SONG, "tranpose": 2 }),
+        ),
+        (
+            "chord_diagram_svg",
+            serde_json::json!({ "chord": "Am", "tranpose": 2 }),
+        ),
+    ] {
+        let result = call(&client, tool, arguments).await;
+        assert_eq!(result.is_error, Some(true), "{tool}");
+        assert!(
+            body(&result).contains("tranpose"),
+            "{tool} names the unknown argument, got {}",
+            body(&result)
+        );
+    }
 
     client.cancel().await.expect("the client shuts down");
     server.waiting().await.expect("the server shuts down");

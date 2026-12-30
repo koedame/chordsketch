@@ -8,8 +8,8 @@
 //! contains one.
 
 use chordsketch_chordpro::ast::{DirectiveKind, Line};
-use chordsketch_chordpro::parse;
-use chordsketch_render_text::render_song;
+use chordsketch_chordpro::{RenderOptions, parse};
+use chordsketch_render_text::render_songs;
 
 const BEFORE: &str = "[G]Line before";
 const AFTER: &str = "[C]Line after";
@@ -21,10 +21,10 @@ fn assert_lyrics(line: &Line, chord: &str, text: &str) {
     };
     assert_eq!(lyrics.segments.len(), 1, "segments of {lyrics:?}");
     assert_eq!(
-        lyrics.segments[0].chord.as_ref().map(|c| c.name.as_str()),
+        lyrics.segments[0].chord.as_ref().map(|c| c.name()),
         Some(chord)
     );
-    assert_eq!(lyrics.segments[0].text, text);
+    assert_eq!(lyrics.segments[0].text(), text);
 }
 
 /// Parses and renders a song with `directive` between two lyrics lines and
@@ -48,8 +48,9 @@ fn assert_accepted_and_ignored(directive: &str) {
     assert_lyrics(&song.lines[2], "C", "Line after");
 
     let without = parse(&format!("{BEFORE}\n{AFTER}\n")).expect("parse failed");
-    let output = render_song(&song);
-    assert_eq!(output, render_song(&without));
+    let render = |song| render_songs(std::slice::from_ref(song), &RenderOptions::new()).output;
+    let output = render(&song);
+    assert_eq!(output, render(&without));
     assert_eq!(output, "G\nLine before\nC\nLine after\n");
 }
 

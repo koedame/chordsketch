@@ -90,5 +90,5 @@ jobs:
           node -e "
             const m = require('./dist/index.cjs');
             if (m.detectFormat('[Cmaj7/E]x') !== 'chordpro') throw new Error('CJS: inline chord not detected');
-            if (typeof m.version !== 'string') throw new Error('CJS: version export');
+            if (typeof m.version() !== 'string') throw new Error('CJS: version export');
           "

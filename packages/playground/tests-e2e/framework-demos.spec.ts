@@ -66,7 +66,7 @@ for (const demo of DEMOS) {
       await expect(editor).toHaveValue(/\{title: Amazing Grace\}/);
 
       // The rendered sheet only appears once the wasm module has
-      // booted and `render_html_body` has returned — an assertion on
+      // booted and `renderHtmlBody` has returned — an assertion on
       // the editor alone would pass against a dead preview pane.
       const preview = page.locator('.chordsketch-sheet__content');
       await expect(

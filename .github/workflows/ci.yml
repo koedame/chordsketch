@@ -410,6 +410,7 @@ jobs:
             scripts/test_check_pr_metadata.py \
             scripts/test_check_renderer_parity.py \
             scripts/test_pr_automation_same_repo.py \
+            scripts/test_conflict_resolution.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \
             scripts/test_macports_regen_cargo_crates.py \
@@ -423,6 +424,7 @@ jobs:
             scripts/test_desktop_bundle_licenses.py \
             scripts/test_tap_push_retry.py \
             scripts/test_release_asset_order.py \
+            scripts/test_github_action_version.py \
             2>&1 | tee "$RUNNER_TEMP/guard-unit-tests.log"
           if grep -F -- '... skipped ' "$RUNNER_TEMP/guard-unit-tests.log"; then
             echo "::error::a guard unit test was skipped (listed above); install what it needs in this job"
@@ -582,7 +584,7 @@ jobs:
         run: npm run build
         working-directory: packages/npm
 
-      # The desktop app uses `render_pdf` synchronously in
+      # The desktop app uses `renderPdf` synchronously in
       # apps/desktop/src/main.ts, so its Vite alias points
       # `@chordsketch/wasm` at the HEAVY bundle (#2466). Build it
       # here so the alias resolves at desktop-build time.

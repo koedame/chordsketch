@@ -13,8 +13,8 @@ That [G]saved a [Em]wretch like [D]me.
 {end_of_verse}
 ";
 
-    let song = chordsketch_chordpro::parse(input).expect("parse failed");
-    let text = chordsketch_render_text::render_song(&song);
+    let options = chordsketch_chordpro::RenderOptions::new();
+    let result = chordsketch_render_text::render(input, &options).expect("input too large");
 
-    println!("{text}");
+    println!("{}", result.output);
 }

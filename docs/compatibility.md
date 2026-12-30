@@ -49,8 +49,7 @@ The Rust API of the published crates.
 `chordsketch-chordpro` (parser and AST), `chordsketch-ireal`,
 `chordsketch-render-text`, `chordsketch-render-html`, `chordsketch-render-pdf`,
 `chordsketch-render-ireal`, `chordsketch-convert`, `chordsketch-mcp` and the CLI crate
-`chordsketch`. [CONTRIBUTING](../CONTRIBUTING.md) requires a doc comment on
-every public item. Some public types are marked `#[non_exhaustive]`; a variant
+`chordsketch`. Some public types are marked `#[non_exhaustive]`; a variant
 or field added to one of those does not break code outside the crate, because
 that code cannot match the type exhaustively. Many public enums and structs are
 not marked. CI compares the public API of the eight library crates with their last
@@ -159,6 +158,12 @@ They carry the workspace version. The Rust side is `chordsketch-wasm`,
 Ruby, Swift and Kotlin bindings. The package `@chordsketch/ui-irealb-editor` is
 private and not published; its README says it stays private so that its design
 is not fixed by SemVer.
+
+The WebAssembly, Node.js and UniFFI bindings report a rejected call with the
+same codes: `InvalidArgument`, `InvalidConfig`, `UnknownInstrument` and
+`ConversionFailed`. One table of inputs,
+`crates/chordpro/tests/binding-error-cases.json`, is run against all three. The
+wording of an error message is not part of any promise.
 
 **Covered.** Which packages the promise covers is **Undecided**, and so is what
 it covers about them: the function and type signatures, the shape of the data

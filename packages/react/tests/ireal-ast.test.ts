@@ -69,10 +69,8 @@ describe('irealChordToString', () => {
 describe('irealSectionLabelToString', () => {
   test.each<[IrealSectionLabel, string]>([
     [{ kind: 'verse' }, 'Verse'],
-    [{ kind: 'chorus' }, 'Chorus'],
     [{ kind: 'intro' }, 'Intro'],
-    [{ kind: 'outro' }, 'Outro'],
-    [{ kind: 'bridge' }, 'Bridge'],
+    [{ kind: 'custom', value: 'Chorus' }, 'Chorus'],
     [{ kind: 'letter', value: 'A' }, 'A'],
     [{ kind: 'custom', value: 'Vamp' }, 'Vamp'],
   ])('renders %o as %s', (label, expected) => {

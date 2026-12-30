@@ -125,11 +125,17 @@ jobs:
             echo "::error::${TAG} is not a tag of this repository"
             exit 1
           }
-          git merge-base --is-ancestor "$commit" origin/main || {
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::${TAG} is not on main: only commits on main are released"
             exit 1
           }
 
+      # This job compiles with the signing secrets on the runner and is not
+      # split into a build job and a signing job: Tauri signs while it
+      # bundles, in the same `cargo tauri build` that compiles. What limits
+      # it instead: the secrets reach only the `env` of the two steps that
+      # use them, and the npm installs take the lockfiles' versions with
+      # install scripts off.
       - name: Desktop bundle build steps
         # Shared composite with `desktop-build.yml` (#2223). Tag-triggered
         # workflows run too infrequently for rust-cache to help;
@@ -401,7 +407,7 @@ jobs:
             echo "::error::${TAG} is not a tag of this repository"
             exit 1
           }
-          git merge-base --is-ancestor "$commit" origin/main || {
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::${TAG} is not on main: only commits on main are released"
             exit 1
           }
@@ -541,7 +547,7 @@ jobs:
             echo "::error::${TAG} is not a tag of this repository"
             exit 1
           }
-          git merge-base --is-ancestor "$commit" origin/main || {
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::${TAG} is not on main: only commits on main are released"
             exit 1
           }
@@ -630,43 +636,21 @@ jobs:
             git pull --rebase
           done
 
-  update-flathub:
-    name: Update Flathub
-    # Opens a pull request on `flathub/io.github.koedame.chordsketch` with the
-    # manifest and source lists `packaging/flatpak/prepare.py` writes for
-    # this tag. Flathub builds the pull request and posts a test
-    # build; a maintainer installs it and merges. The repository exists only
-    # once the first submission is accepted, so until then the job generates
-    # the files and stops, as it does for prerelease tags. `publishable.yml`
-    # runs the `Generate Flathub files` step nightly and on pull requests
-    # that touch packaging.
+  # Installs the source list generators from PyPI, so it has no environment:
+  # `update-flathub` opens the pull request with the files it wrote.
+  # `publishable.yml` runs the `Generate Flathub files` step nightly and on
+  # pull requests that touch packaging.
+  flathub-files:
+    name: Generate Flathub files
     needs: [release]
     runs-on: ubuntu-24.04
-    environment: flathub
+    outputs:
+      digests: ${{ steps.record.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
-
-      # Only a commit that is on main is released. A deployment branch policy
-      # looks at the ref the run started from, not at the commit this job
-      # checks out, and a tag can be pushed on any commit. This runs before any
-      # step that executes the checked-out code.
-      - name: Require a release commit on main
-        shell: bash
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          commit=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}") || {
-            echo "::error::${TAG} is not a tag of this repository"
-            exit 1
-          }
-          git merge-base --is-ancestor "$commit" origin/main || {
-            echo "::error::${TAG} is not on main: only commits on main are released"
-            exit 1
-          }
 
       - name: Determine version
         id: version
@@ -712,6 +696,103 @@ jobs:
           COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           python3 packaging/flatpak/prepare.py --out flathub --git-tag "$TAG" --git-commit "$COMMIT"
+
+      - name: Record the digests
+        id: record
+        working-directory: flathub
+        env:
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          digests=$(sha256sum -- *)
+          printf 'digests<<END_OF_DIGESTS\n%s\nEND_OF_DIGESTS\n' "$digests" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flathub-files
+          path: flathub
+          if-no-files-found: error
+
+  update-flathub:
+    name: Update Flathub
+    # Opens a pull request on `flathub/io.github.koedame.chordsketch` with the
+    # manifest and source lists `packaging/flatpak/prepare.py` writes for
+    # this tag (`flathub-files`). Flathub builds the pull request and posts a
+    # test build; a maintainer installs it and merges. The repository exists
+    # only once the first submission is accepted, so until then the job stops
+    # without a pull request, as it does for prerelease tags.
+    needs: [release, flathub-files]
+    runs-on: ubuntu-24.04
+    environment: flathub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
+
+      # Only a commit that is on main is released. A deployment branch policy
+      # looks at the ref the run started from, not at the commit this job
+      # checks out, and a tag can be pushed on any commit. This runs before any
+      # step that executes the checked-out code.
+      - name: Require a release commit on main
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}") || {
+            echo "::error::${TAG} is not a tag of this repository"
+            exit 1
+          }
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
+            echo "::error::${TAG} is not on main: only commits on main are released"
+            exit 1
+          }
+
+      - name: Determine version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          # Flathub's stable repository takes stable releases only.
+          case "$TAG" in
+            *-*) PRERELEASE=true ;;
+            *) PRERELEASE=false ;;
+          esac
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#desktop-v}"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Re-validate tag format
+        uses: ./.github/actions/validate-release-tag
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          prefix: desktop-
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flathub-files
+          path: flathub
+
+      - name: Require the generated files
+        working-directory: flathub
+        env:
+          DIGESTS: ${{ needs.flathub-files.outputs.digests }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          diff <(printf '%s\n' "$DIGESTS") <(sha256sum -- *)
 
       - name: Open the Flathub pull request
         if: steps.version.outputs.prerelease == 'false'

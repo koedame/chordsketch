@@ -2,7 +2,7 @@
 //!
 //! Discovers every subdirectory under `tests/fixtures/` that contains an
 //! `input.cho`, parses it through [`chordsketch_chordpro::parse`], renders via
-//! [`chordsketch_render_pdf::render_song`], and compares the result against
+//! [`chordsketch_render_pdf::render_songs`], and compares the result against
 //! a snapshot.
 //!
 //! # Snapshot modes
@@ -37,6 +37,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+fn render_one(song: &chordsketch_chordpro::ast::Song) -> Vec<u8> {
+    let options = chordsketch_chordpro::RenderOptions::new();
+    chordsketch_render_pdf::render_songs(std::slice::from_ref(song), &options).output
+}
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -182,7 +187,7 @@ fn run_golden_test(fixture_dir: &Path) {
 
     let song =
         chordsketch_chordpro::parse(&input).unwrap_or_else(|e| panic!("[{name}] parse error: {e}"));
-    let actual_pdf = chordsketch_render_pdf::render_song(&song);
+    let actual_pdf = render_one(&song);
 
     assert!(
         !actual_pdf.is_empty(),
@@ -315,7 +320,7 @@ fn golden_tests() {
 fn pdf_output_is_deterministic() {
     let input = "{title: Determinism Check}\n\n[C]Hello [G]world\n";
     let song = chordsketch_chordpro::parse(input).expect("parse");
-    let a = chordsketch_render_pdf::render_song(&song);
-    let b = chordsketch_render_pdf::render_song(&song);
+    let a = render_one(&song);
+    let b = render_one(&song);
     assert_eq!(a, b, "PDF renderer is not deterministic");
 }

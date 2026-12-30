@@ -15,9 +15,10 @@
 
 use std::fmt;
 
-use chordsketch_chordpro::ParseOptions;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::json::ToJson;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
+use chordsketch_chordpro::{ParseOptions, Position, RenderOptions};
 
 /// Maximum accepted size of a `source` argument, in bytes.
 ///
@@ -114,7 +115,7 @@ pub struct Rendered {
     /// The rendered chart.
     pub output: String,
     /// Parse diagnostics first, then the renderer's semantic warnings.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// A parse error, positioned in the source.
@@ -147,7 +148,28 @@ pub struct Validation {
     /// Semantic warnings raised while rendering — an unparseable
     /// `{transpose}` value, an out-of-range `{capo}`, an ambiguous chord
     /// spelling. The source still renders.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ReportedWarning>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ReportedWarning {
+    pub kind: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+}
+
+impl From<Warning> for ReportedWarning {
+    fn from(warning: Warning) -> Self {
+        Self {
+            kind: warning.kind.as_str(),
+            line: warning.position.map(|p| p.line),
+            column: warning.position.map(|p| p.column),
+            message: warning.message,
+        }
+    }
 }
 
 /// A parsed source: one syntax tree per song, plus any parse errors.
@@ -190,19 +212,17 @@ pub struct DirectiveInfo {
 /// that shows the chart without them shows a silently shortened song.
 #[must_use]
 pub fn render(source: &str, format: RenderFormat, transpose: i8) -> Rendered {
-    let config = render_config();
+    let options = render_options().with_transpose(transpose);
     let songs = parse_songs(source);
     let result = match format {
-        RenderFormat::Text => {
-            chordsketch_render_text::render_songs_with_warnings(&songs, transpose, &config)
-        }
-        RenderFormat::Html => {
-            chordsketch_render_html::render_songs_with_warnings(&songs, transpose, &config)
-        }
+        RenderFormat::Text => chordsketch_render_text::render_songs(&songs, &options),
+        RenderFormat::Html => chordsketch_render_html::render_songs(&songs, &options),
     };
-    let mut warnings: Vec<String> = diagnostics(source)
+    let mut warnings: Vec<Warning> = diagnostics(source)
         .iter()
-        .map(ToString::to_string)
+        .map(|d| {
+            Warning::new(WarningKind::ParseError, d.to_string()).at(Position::new(d.line, d.column))
+        })
         .collect();
     warnings.extend(result.warnings);
     Rendered {
@@ -211,13 +231,13 @@ pub fn render(source: &str, format: RenderFormat, transpose: i8) -> Rendered {
     }
 }
 
-/// The configuration every render uses.
+/// The options every render starts from.
 ///
 /// External notation tools are always off here: the source comes from a
 /// client that may have fetched it from anywhere, and those tools run code
 /// embedded in the notation.
-fn render_config() -> Config {
-    Config::defaults().without_delegates()
+fn render_options() -> RenderOptions {
+    RenderOptions::new().with_config(Config::defaults().without_delegates())
 }
 
 /// Parses ChordPro source into one syntax tree per song.
@@ -258,14 +278,10 @@ pub fn validate(source: &str) -> Validation {
     // The renderer is what raises semantic warnings, so validation runs
     // one: the text renderer, because it is the cheapest of the three
     // and every warning is raised before any format-specific work.
-    let rendered = chordsketch_render_text::render_songs_with_warnings(
-        &parse_songs(source),
-        0,
-        &render_config(),
-    );
+    let rendered = chordsketch_render_text::render_songs(&parse_songs(source), &render_options());
     Validation {
         errors: diagnostics(source),
-        warnings: rendered.warnings,
+        warnings: rendered.warnings.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -315,24 +331,14 @@ pub fn chord_diagram_svg(chord: &str, instrument: &str) -> Result<Option<String>
 /// directive exists — and what it accepts — before emitting it.
 #[must_use]
 pub fn directives() -> Vec<DirectiveInfo> {
-    use chordsketch_chordpro::directive_catalog::{self, DirectiveValueKind};
-    directive_catalog::directives()
+    chordsketch_chordpro::directive_catalog::directives()
         .iter()
-        .map(|d| {
-            let (value_kind, values) = match d.value {
-                DirectiveValueKind::None => ("none", Vec::new()),
-                DirectiveValueKind::FreeForm => ("freeform", Vec::new()),
-                DirectiveValueKind::Enum(vs) => {
-                    ("enum", vs.iter().map(|v| (*v).to_string()).collect())
-                }
-            };
-            DirectiveInfo {
-                name: d.name.to_string(),
-                aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
-                value_kind: value_kind.to_string(),
-                values,
-                summary: d.summary.to_string(),
-            }
+        .map(|d| DirectiveInfo {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
         })
         .collect()
 }
@@ -383,8 +389,8 @@ mod tests {
 
     #[test]
     fn rendering_never_enables_an_external_notation_tool() {
-        let config = render_config();
-        for delegate in chordsketch_chordpro::config::Delegate::ALL {
+        let config = render_options().config;
+        for &delegate in chordsketch_chordpro::config::Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",
@@ -444,7 +450,7 @@ mod tests {
     fn rendering_a_song_whose_transpose_directive_is_not_a_number_reports_a_warning() {
         let rendered = render("{transpose: up2}\n[C]Hello\n", RenderFormat::Text, 0);
         assert!(
-            rendered.warnings.iter().any(|w| w.contains("up2")),
+            rendered.warnings.iter().any(|w| w.message.contains("up2")),
             "the unparseable value is named in a warning, got {:?}",
             rendered.warnings
         );
@@ -475,7 +481,7 @@ mod tests {
             rendered
                 .warnings
                 .iter()
-                .any(|w| w.contains("line 2") && w.contains("parse error")),
+                .any(|w| w.message.contains("line 2") && w.message.contains("parse error")),
             "the missing line is reported with its position, got {:?}",
             rendered.warnings
         );
@@ -488,12 +494,12 @@ mod tests {
         let rendered = render("{bad\n{transpose: up2}\n[C]Hello\n", RenderFormat::Text, 0);
         assert!(rendered.warnings.len() >= 2, "got {:?}", rendered.warnings);
         assert!(
-            rendered.warnings[0].contains("parse error"),
+            rendered.warnings[0].message.contains("parse error"),
             "got {:?}",
             rendered.warnings
         );
         assert!(
-            rendered.warnings.iter().any(|w| w.contains("up2")),
+            rendered.warnings.iter().any(|w| w.message.contains("up2")),
             "the renderer's warning survives too, got {:?}",
             rendered.warnings
         );
@@ -578,7 +584,7 @@ mod tests {
             result.errors
         );
         assert!(
-            result.warnings.iter().any(|w| w.contains("G13")),
+            result.warnings.iter().any(|w| w.message.contains("G13")),
             "it is flagged as a warning, got {:?}",
             result.warnings
         );

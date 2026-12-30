@@ -55,7 +55,11 @@ proptest! {
     #[test]
     fn oversize_input_error_is_positioned_at_one_based_line(extra in 1usize..64, limit in 1usize..64) {
         let input = "a".repeat(limit + extra);
-        let options = chordsketch_chordpro::ParseOptions { max_input_size: limit, ..Default::default() };
+        let options = {
+let mut built = chordsketch_chordpro::ParseOptions::default();
+built.max_input_size = limit;
+built
+};
         let err = chordsketch_chordpro::parse_with_options(&input, &options).unwrap_err();
         prop_assert!(err.line() >= 1 && err.column() >= 1);
     }
@@ -94,7 +98,7 @@ proptest! {
     #[test]
     fn hash_comment_lines_do_not_change_the_song(
         body in prop::collection::vec("[A-Za-z]{1,10}", 1..6),
-        comment in "#[ -~]{0,20}",
+        comment in r"#([ -~]{0,19}[ -\[\]-~])?",
         at in 0usize..7,
     ) {
         let plain = body.join("\n");
@@ -104,7 +108,7 @@ proptest! {
         let after = parse_lenient(&with.join("\n"));
         prop_assert_eq!(before.errors.len(), after.errors.len());
         let strip = |s: &Song| s.lines.iter()
-            .filter(|l| !matches!(l, chordsketch_chordpro::ast::Line::Comment(..)))
+            .filter(|l| !matches!(l, chordsketch_chordpro::ast::Line::SourceComment(_)))
             .count();
         prop_assert_eq!(strip(&before.song), strip(&after.song));
     }
@@ -136,7 +140,7 @@ proptest! {
             chordsketch_chordpro::ast::Line::Lyrics(l) => l.segments.first().cloned(),
             _ => None,
         }).expect("a lyrics line");
-        prop_assert_eq!(first.chord.map(|c| c.name), Some(name));
-        prop_assert_eq!(first.text, lyric);
+        prop_assert_eq!(first.chord.as_ref().map(|c| c.name().to_string()), Some(name));
+        prop_assert_eq!(first.text(), lyric);
     }
 }

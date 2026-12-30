@@ -67,7 +67,7 @@ jobs:
 
       # The React package's tsconfig paths map for the wasm bundle
       # points at the in-tree build under `packages/npm/web/` so
-      # tsc can see the new parseChordpro / parseChordproWithOptions
+      # tsc can see the new parseChordpro / parseChordproWithWarnings
       # exports the AST -> JSX walker depends on (#2475).
       # The published @chordsketch/wasm@0.3.x on npm
       # does not yet ship those exports, so the in-tree build

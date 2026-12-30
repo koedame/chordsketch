@@ -1,4 +1,4 @@
-// Mutable editor state wrapping an `IrealSong` AST. Constructed once
+// Mutable editor state wrapping an `IrealDocument`. Constructed once
 // per editor mount, mutated in place by the form-event handlers in
 // `render.ts`, and serialised back to an `irealb://` URL via the
 // injected wasm bridge whenever a user-initiated edit completes.
@@ -10,7 +10,7 @@
 // direct field mutation — no setters, no proxies, plain DOM and
 // plain TS throughout.
 
-import type { IrealSong } from './ast.js';
+import type { IrealDocument, IrealSong } from './ast.js';
 
 /** Narrow surface of `@chordsketch/wasm` this package consumes. The
  * factory caller injects an object satisfying this shape (the
@@ -27,20 +27,29 @@ export interface IrealbWasm {
   serializeIrealb(input: string): string;
 }
 
-/** Mutable editor state. Owns the parsed `IrealSong` and the wasm
+/** Mutable editor state. Owns the parsed document and the wasm
  * bridge so callers do not have to thread either through event
- * handlers. */
+ * handlers. The form edits the first song of the document; the other
+ * songs of a playlist and its name are written back unchanged. */
 export class IrealbEditorState {
-  /** Parsed AST. Direct field mutation (`state.song.title = '...'`)
-   * is the supported way to apply edits — `serialize()` reads the
-   * current value at call time. */
-  song: IrealSong;
+  /** The song being edited. Direct field mutation
+   * (`state.song.title = '...'`) is the supported way to apply edits —
+   * `toUrl()` reads the current value at call time. */
+  song!: IrealSong;
+
+  private document!: IrealDocument;
 
   private readonly wasm: IrealbWasm;
 
-  constructor(wasm: IrealbWasm, initial: IrealSong) {
+  constructor(wasm: IrealbWasm, initial: IrealDocument) {
     this.wasm = wasm;
-    this.song = initial;
+    this.load(initial);
+  }
+
+  /** Replace the whole document. */
+  load(document: IrealDocument): void {
+    this.document = document;
+    this.song = document.songs[0]!;
   }
 
   /** Replace the in-memory AST by parsing a new `irealb://` URL.
@@ -50,12 +59,15 @@ export class IrealbEditorState {
    * pre-load values. */
   loadFromUrl(url: string): void {
     const json = this.wasm.parseIrealb(url);
-    this.song = JSON.parse(json) as IrealSong;
+    this.load(JSON.parse(json) as IrealDocument);
   }
 
   /** Serialise the current AST back to an `irealb://` URL. */
   toUrl(): string {
-    const json = JSON.stringify(this.song);
+    const json = JSON.stringify({
+      ...this.document,
+      songs: [this.song, ...this.document.songs.slice(1)],
+    });
     return this.wasm.serializeIrealb(json);
   }
 }
@@ -65,6 +77,5 @@ export class IrealbEditorState {
  * Throws on parse failure. */
 export function makeStateFromUrl(wasm: IrealbWasm, url: string): IrealbEditorState {
   const json = wasm.parseIrealb(url);
-  const song = JSON.parse(json) as IrealSong;
-  return new IrealbEditorState(wasm, song);
+  return new IrealbEditorState(wasm, JSON.parse(json) as IrealDocument);
 }

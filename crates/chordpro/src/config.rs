@@ -22,6 +22,7 @@
 
 use crate::render_result::push_warning;
 use crate::rrjson_impl::{self as rrjson, NULL, Value};
+use crate::warning::{Warning, WarningKind};
 
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,8 +38,10 @@ use std::path::{Path, PathBuf};
 
 /// An error encountered when loading or resolving a configuration file.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// An I/O error occurred while reading a config file.
+    #[non_exhaustive]
     Io {
         /// The path that failed to read.
         path: String,
@@ -46,9 +49,17 @@ pub enum ConfigError {
         source: std::io::Error,
     },
     /// A parse error occurred in the config file content.
+    #[non_exhaustive]
     Parse {
         /// The path of the file that failed to parse.
         path: String,
+        /// The underlying parse error.
+        source: rrjson::ParseError,
+    },
+    /// A configuration passed as a string is neither the name of a built-in
+    /// preset nor valid RRJSON.
+    #[non_exhaustive]
+    Inline {
         /// The underlying parse error.
         source: rrjson::ParseError,
     },
@@ -59,6 +70,9 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Io { path, source } => write!(f, "{path}: {source}"),
             Self::Parse { path, source } => write!(f, "{path}: {source}"),
+            Self::Inline { source } => {
+                write!(f, "not a known preset and not valid RRJSON: {source}")
+            }
         }
     }
 }
@@ -67,13 +81,14 @@ impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Parse { source, .. } => Some(source),
+            Self::Parse { source, .. } | Self::Inline { source } => Some(source),
         }
     }
 }
 
 /// An error from applying a `--define key=value` override.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DefineError {
     /// The input does not contain an `=` separator.
     MissingEquals,
@@ -133,21 +148,23 @@ pub(crate) fn deep_merge(base: Value, overlay: Value) -> Value {
 /// Result of resolving a configuration name (preset or file path),
 /// including any non-fatal warnings from RRJSON parsing.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigResolveResult {
     /// The resolved configuration.
     pub config: Config,
     /// Non-fatal warnings (e.g., unsupported RRJSON include directives).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Result of loading configuration, including any non-fatal warnings.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigLoadResult {
     /// The loaded configuration.
     pub config: Config,
     /// Non-fatal warnings encountered during loading (parse errors in
     /// optional config files, unsupported RRJSON directives, I/O issues).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// An external notation tool that the HTML renderer can hand a section to.
@@ -157,6 +174,7 @@ pub struct ConfigLoadResult {
 /// embedded in the notation they receive, so enable them only for song
 /// files you trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Delegate {
     /// `abc2svg`, for `{start_of_abc}` sections.
     Abc2svg,
@@ -168,7 +186,7 @@ pub enum Delegate {
 
 impl Delegate {
     /// Every delegate, in a fixed order.
-    pub const ALL: [Self; 3] = [Self::Abc2svg, Self::Lilypond, Self::Musescore];
+    pub const ALL: &[Self] = &[Self::Abc2svg, Self::Lilypond, Self::Musescore];
 
     /// The dot-separated configuration key that enables this delegate.
     #[must_use]
@@ -233,7 +251,7 @@ impl Config {
         self.root.get(key)
     }
 
-    /// Look up a dot-separated key path (e.g., `"pdf.chorus.indent"`).
+    /// Look up a dot-separated key path (e.g., `"pdf.margins.top"`).
     ///
     /// Returns `Value::Null` if any segment is missing.
     #[must_use]
@@ -265,7 +283,7 @@ impl Config {
     /// start an external tool.
     #[must_use]
     pub fn without_delegates(self) -> Self {
-        Delegate::ALL.into_iter().fold(self, |config, delegate| {
+        Delegate::ALL.iter().fold(self, |config, delegate| {
             config
                 .with_define(&format!("{}=false", delegate.config_key()))
                 .expect("hardcoded define is valid")
@@ -289,17 +307,16 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// A caller-facing message when `spec` is neither a preset name nor valid
+    /// [`ConfigError::Inline`] when `spec` is neither a preset name nor valid
     /// RRJSON.
     #[must_use = "an invalid configuration must be reported to the caller"]
-    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, String> {
+    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, ConfigError> {
         let Some(name) = spec else {
             return Ok(Self::defaults());
         };
         match Self::preset(name) {
             Some(preset) => Ok(preset),
-            None => Self::parse(name)
-                .map_err(|e| format!("not a known preset and not valid RRJSON: {e}")),
+            None => Self::parse(name).map_err(|source| ConfigError::Inline { source }),
         }
     }
 
@@ -372,8 +389,8 @@ impl Config {
 
     /// Apply a single `key=value` define override, consuming `self`.
     ///
-    /// The key may be dot-separated (e.g., `pdf.chorus.indent=20`).
-    /// The value is parsed as RRJSON (so `20` becomes a number, `"hello"`
+    /// The key may be dot-separated (e.g., `pdf.margins.top=36`).
+    /// The value is parsed as RRJSON (so `36` becomes a number, `"hello"`
     /// becomes a string, etc.). If the value cannot be parsed, it is
     /// treated as a plain string.
     ///
@@ -441,7 +458,7 @@ impl Config {
     pub fn with_song_overrides(
         self,
         overrides: &[(&str, &str)],
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Self {
         /// Top-level config key prefixes that are safe for song-level
         /// overrides. These control rendering and display only — no
@@ -457,10 +474,13 @@ impl Config {
         if overrides.len() > MAX_SONG_OVERRIDES {
             push_warning(
                 warnings,
-                format!(
-                    "too many song-level config overrides ({}, max {}); excess ignored",
-                    overrides.len(),
-                    MAX_SONG_OVERRIDES
+                Warning::new(
+                    WarningKind::IgnoredOverride,
+                    format!(
+                        "too many song-level config overrides ({}, max {}); excess ignored",
+                        overrides.len(),
+                        MAX_SONG_OVERRIDES
+                    ),
                 ),
             );
         }
@@ -471,14 +491,20 @@ impl Config {
             if !allowed {
                 push_warning(
                     warnings,
-                    format!("{key} cannot be overridden from a song-level config directive"),
+                    Warning::new(
+                        WarningKind::IgnoredOverride,
+                        format!("{key} cannot be overridden from a song-level config directive"),
+                    ),
                 );
                 continue;
             }
             if let Err(e) = config.apply_define(&format!("{key}={value}")) {
                 push_warning(
                     warnings,
-                    format!("failed to apply song override {key}={value}: {e}"),
+                    Warning::new(
+                        WarningKind::IgnoredOverride,
+                        format!("failed to apply song override {key}={value}: {e}"),
+                    ),
                 );
             }
         }
@@ -526,9 +552,9 @@ impl Config {
         if let Some(text) = read_file_if_exists(&system_path, MAX_CONFIG_FILE_SIZE, &mut warnings) {
             match Self::parse_collecting_warnings(&text, &mut warnings) {
                 Ok(sys) => config = config.merge(sys),
-                Err(e) => warnings.push(format!(
-                    "failed to parse config file {}: {e}",
-                    system_path.display()
+                Err(e) => warnings.push(Warning::new(
+                    WarningKind::ConfigInvalid,
+                    format!("failed to parse config file {}: {e}", system_path.display()),
                 )),
             }
         }
@@ -541,9 +567,9 @@ impl Config {
             {
                 match Self::parse_collecting_warnings(&text, &mut warnings) {
                     Ok(user) => config = config.merge(user),
-                    Err(e) => warnings.push(format!(
-                        "failed to parse config file {}: {e}",
-                        user_path.display()
+                    Err(e) => warnings.push(Warning::new(
+                        WarningKind::ConfigInvalid,
+                        format!("failed to parse config file {}: {e}", user_path.display()),
                     )),
                 }
             }
@@ -553,7 +579,10 @@ impl Config {
         // user config) enabled. Project-level and song-specific configs must
         // not enable delegate execution — only command-line defines, the
         // user or system config, or a library caller may.
-        let trusted_enabled = Delegate::ALL.map(|d| config.delegate_enabled(d));
+        let trusted_enabled: Vec<bool> = Delegate::ALL
+            .iter()
+            .map(|&d| config.delegate_enabled(d))
+            .collect();
 
         // Project config (untrusted — reduced size limit)
         if let Some(dir) = project_dir {
@@ -563,9 +592,12 @@ impl Config {
             {
                 match Self::parse_collecting_warnings(&text, &mut warnings) {
                     Ok(proj) => config = config.merge(proj),
-                    Err(e) => warnings.push(format!(
-                        "failed to parse config file {}: {e}",
-                        project_path.display()
+                    Err(e) => warnings.push(Warning::new(
+                        WarningKind::ConfigInvalid,
+                        format!(
+                            "failed to parse config file {}: {e}",
+                            project_path.display()
+                        ),
                     )),
                 }
             }
@@ -581,20 +613,26 @@ impl Config {
         {
             match Self::parse_collecting_warnings(&text, &mut warnings) {
                 Ok(song) => config = config.merge(song),
-                Err(e) => warnings.push(format!("failed to parse config file {path}: {e}")),
+                Err(e) => warnings.push(Warning::new(
+                    WarningKind::ConfigInvalid,
+                    format!("failed to parse config file {path}: {e}"),
+                )),
             }
         }
 
         // An untrusted config may turn a delegate off but never on.
-        for (delegate, trusted) in Delegate::ALL.into_iter().zip(trusted_enabled) {
+        for (delegate, trusted) in Delegate::ALL.iter().copied().zip(trusted_enabled) {
             if config.delegate_enabled(delegate) && !trusted {
                 let key = delegate.config_key();
                 config = config
                     .with_define(&format!("{key}=false"))
                     .expect("hardcoded define is valid");
-                warnings.push(format!(
-                    "{key} was enabled by an untrusted config and has been reset to false \
-                     (disabled) for security; use --define {key}=true to enable"
+                warnings.push(Warning::new(
+                    WarningKind::UntrustedSetting,
+                    format!(
+                        "{key} was enabled by an untrusted config and has been reset to false \
+                         (disabled) for security; use --define {key}=true to enable"
+                    ),
                 ));
             }
         }
@@ -607,7 +645,7 @@ impl Config {
     #[cfg(not(target_arch = "wasm32"))]
     fn parse_collecting_warnings(
         input: &str,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Result<Self, rrjson::ParseError> {
         let result = rrjson::parse_rrjson_with_warnings(input)?;
         warnings.extend(result.warnings);
@@ -775,12 +813,15 @@ fn read_config_file(path: &Path, max_size: u64) -> Result<String, std::io::Error
 ///
 /// Rejects files that are symlinks or exceed `max_size`, emitting a warning
 /// in either case.
-fn read_file_if_exists(path: &Path, max_size: u64, warnings: &mut Vec<String>) -> Option<String> {
+fn read_file_if_exists(path: &Path, max_size: u64, warnings: &mut Vec<Warning>) -> Option<String> {
     match read_config_file(path, max_size) {
         Ok(contents) => Some(contents),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            warnings.push(format!("skipping config file {}: {e}", path.display()));
+            warnings.push(Warning::new(
+                WarningKind::ConfigUnreadable,
+                format!("skipping config file {}: {e}", path.display()),
+            ));
             None
         }
     }
@@ -1331,13 +1372,13 @@ mod tests {
         .unwrap();
 
         let result = Config::load(Some(dir.path().to_str().unwrap()), None);
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             // Reset to the trusted value (false), not merely left alone.
             assert_eq!(result.config.get_path(key), &Value::Bool(false), "{key}");
             assert!(!result.config.delegate_enabled(delegate), "{key}");
             assert!(
-                result.warnings.iter().any(|w| w.contains(key)),
+                result.warnings.iter().any(|w| w.message.contains(key)),
                 "expected a warning for {key}, got: {:?}",
                 result.warnings
             );
@@ -1355,7 +1396,7 @@ mod tests {
         .unwrap();
 
         let result = Config::load(None, Some(song_config.to_str().unwrap()));
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !result.config.delegate_enabled(delegate),
                 "{}",
@@ -1381,7 +1422,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("delegates.abc2svg")),
+                .any(|w| w.message.contains("delegates.abc2svg")),
             "a value that does not enable the delegate needs no warning: {:?}",
             result.warnings
         );
@@ -1407,7 +1448,8 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("delegates.abc2svg") && w.contains("cannot be overridden")),
+                .any(|w| w.message.contains("delegates.abc2svg")
+                    && w.message.contains("cannot be overridden")),
             "should warn about blocked delegate override: {warnings:?}"
         );
     }
@@ -1415,7 +1457,7 @@ mod tests {
     #[test]
     fn test_every_delegate_is_disabled_in_the_defaults() {
         let config = Config::defaults();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             assert_eq!(config.get_path(key), &Value::Bool(false), "{key}");
             assert!(!config.delegate_enabled(delegate), "{key}");
@@ -1448,7 +1490,7 @@ mod tests {
         assert!(Delegate::ALL.iter().all(|&d| config.delegate_enabled(d)));
 
         let config = config.without_delegates();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",
@@ -1470,7 +1512,7 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("failed to parse")),
+                .any(|w| w.message.contains("failed to parse")),
             "expected parse warning, got: {:?}",
             result.warnings
         );
@@ -1610,7 +1652,7 @@ mod tests {
         assert!(result.is_none(), "oversized file should be rejected");
         assert!(!warnings.is_empty(), "should produce a warning");
         assert!(
-            warnings[0].contains("byte limit"),
+            warnings[0].message.contains("byte limit"),
             "warning should mention byte limit"
         );
     }
@@ -1703,8 +1745,8 @@ mod tests {
         assert_eq!(config.get_path("delegates.abc2svg"), &Value::Bool(false));
         assert_eq!(config.get_path("delegates.lilypond"), &Value::Bool(false));
         assert_eq!(warnings.len(), 2);
-        assert!(warnings[0].contains("delegates.abc2svg"));
-        assert!(warnings[1].contains("delegates.lilypond"));
+        assert!(warnings[0].message.contains("delegates.abc2svg"));
+        assert!(warnings[1].message.contains("delegates.lilypond"));
     }
 
     #[test]
@@ -1715,7 +1757,7 @@ mod tests {
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(config.get_path("some_new_key.dangerous"), &Value::Null);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("some_new_key.dangerous"));
+        assert!(warnings[0].message.contains("some_new_key.dangerous"));
     }
 
     #[test]
@@ -1765,8 +1807,9 @@ mod tests {
 
     #[test]
     fn test_song_overrides_when_warning_cap_reached_stops_adding_warnings() {
-        use crate::render_result::MAX_WARNINGS;
-        let mut warnings = vec!["earlier warning".to_string(); MAX_WARNINGS];
+        use crate::warning::MAX_WARNINGS;
+        let earlier = Warning::new(WarningKind::Unsupported, "earlier warning");
+        let mut warnings = vec![earlier; MAX_WARNINGS];
         let overrides = [("not.allowed.a", "1"), ("not.allowed.b", "2")];
         let _ = Config::defaults().with_song_overrides(&overrides, &mut warnings);
         assert_eq!(
@@ -1813,7 +1856,11 @@ mod tests {
         let overrides = vec![(deep_key.as_str(), "1")];
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("failed to apply song override"));
+        assert!(
+            warnings[0]
+                .message
+                .contains("failed to apply song override")
+        );
         // Config should remain unchanged
         assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(56.0));
     }
@@ -1826,7 +1873,11 @@ mod tests {
         let overrides: Vec<(&str, &str)> = (0..1002).map(|_| ("settings.transpose", "1")).collect();
         let _config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("too many song-level config overrides"));
+        assert!(
+            warnings[0]
+                .message
+                .contains("too many song-level config overrides")
+        );
     }
 
     // --- Additional edge case coverage (#580) ---
@@ -1887,7 +1938,9 @@ mod tests {
         assert!(!result.delegate_enabled(Delegate::Abc2svg));
         // Delegate keys should be blocked — a warning should be emitted.
         assert!(
-            warnings.iter().any(|w| w.contains("cannot be overridden")),
+            warnings
+                .iter()
+                .any(|w| w.message.contains("cannot be overridden")),
             "delegate override should be blocked: {warnings:?}"
         );
     }
@@ -1914,9 +1967,12 @@ mod tests {
     #[test]
     fn preset_or_inline_reports_a_spec_that_is_neither_a_preset_nor_rrjson() {
         let err = Config::preset_or_inline(Some("{ not rrjson")).expect_err("must not resolve");
+        assert!(matches!(err, ConfigError::Inline { .. }), "{err:?}");
         assert!(
-            err.starts_with("not a known preset and not valid RRJSON: "),
+            err.to_string()
+                .starts_with("not a known preset and not valid RRJSON: "),
             "{err}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }
