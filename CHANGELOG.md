@@ -326,6 +326,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The bar grid of an iReal Pro chart no longer prints one mark over another.
+  Chords sharing a bar move apart and narrow when the bar is too small for
+  them, two
+  alterations of a chord quality are stacked instead of being joined by a `|`,
+  and rows leave room for section labels, ending brackets, music symbols and
+  staff text, including a note above a change of time signature. A chart too
+  tall for the page is scaled down, to 60% at the least. A raised staff text is now drawn either
+  above its row or below it, whichever its raise is nearer to, not at the
+  height the raise names. Each chord and staff text in the SVG states its
+  width, so a viewer that lacks the fonts the chart was measured with cannot
+  run one into the next.
+- A repeat, double or final barline in the middle of a row of an iReal Pro
+  chart is drawn; only the last one of the row was.
 - PNG and PDF export of iReal Pro charts draw their text: title, composer,
   style, chords, time signatures, section and ending labels and staff text
   were all missing. The fonts are built in, Japanese included; see

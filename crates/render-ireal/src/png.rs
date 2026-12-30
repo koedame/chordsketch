@@ -1,6 +1,6 @@
 //! PNG rasteriser for the iReal Pro chart renderer.
 //!
-//! Wraps [`crate::render_svg`] in a `usvg` parse + `resvg` render
+//! Wraps the SVG of [`crate::render_svg`] in a `usvg` parse + `resvg` render
 //! pipeline so callers can produce a PNG byte stream from an
 //! [`IrealSong`] without leaving the crate. Compiled only when the
 //! `png` cargo feature is enabled — see [`crate`] for the feature
@@ -17,7 +17,8 @@
 //!
 //! [1]: https://www.w3.org/TR/css-values-4/#absolute-lengths
 
-use crate::{RenderOptions, fonts, render_svg};
+use crate::fit::Fonts;
+use crate::{fonts, svg_document};
 use chordsketch_ireal::IrealSong;
 use std::fmt;
 
@@ -75,7 +76,7 @@ pub enum PngError {
     /// The supplied DPI is `0` or exceeds [`MAX_DPI`]. The contained
     /// value is the offending input.
     DpiOutOfRange(u32),
-    /// `usvg` rejected the SVG produced by [`render_svg`]. The
+    /// `usvg` rejected the SVG of the chart. The
     /// renderer is supposed to emit only well-formed SVG, so a
     /// surface here is an internal-consistency bug — the variant
     /// exists so we can surface the underlying message rather than
@@ -108,7 +109,7 @@ impl std::error::Error for PngError {}
 
 /// Renders an iReal Pro chart as a PNG byte stream.
 ///
-/// Internally calls [`render_svg`] and rasterises the result via
+/// Internally draws the chart as SVG and rasterises the result via
 /// `resvg` at the supplied DPI (default 300). Returns the encoded
 /// PNG bytes.
 ///
@@ -137,7 +138,7 @@ pub fn render_png(song: &IrealSong, options: &PngOptions) -> Result<Vec<u8>, Png
     if dpi == 0 || dpi > MAX_DPI {
         return Err(PngError::DpiOutOfRange(dpi));
     }
-    let svg = render_svg(song, &RenderOptions::default());
+    let svg = svg_document(song, Fonts::Bundled);
     let tree = resvg::usvg::Tree::from_str(&svg, &fonts::usvg_options())
         .map_err(|e| PngError::SvgParse(e.to_string()))?;
 

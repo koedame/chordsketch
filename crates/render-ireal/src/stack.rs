@@ -2,6 +2,7 @@
 
 use chordsketch_ireal::IrealSong;
 
+use crate::fit::Fonts;
 use crate::page::{PAGE_HEIGHT, PAGE_WIDTH};
 use crate::{RenderOptions, XML_DECLARATION, render_svg, write_chart};
 
@@ -23,7 +24,12 @@ pub fn render_svg_stack(songs: &[IrealSong], options: &RenderOptions) -> String 
 height=\"{height}\" viewBox=\"0 0 {PAGE_WIDTH} {height}\">\n"
     ));
     for (index, song) in songs.iter().enumerate() {
-        write_chart(&mut out, song, Some(page_height * index as u64));
+        write_chart(
+            &mut out,
+            song,
+            Some(page_height * index as u64),
+            Fonts::Viewer,
+        );
     }
     out.push_str("</svg>\n");
     out

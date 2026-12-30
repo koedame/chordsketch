@@ -73,10 +73,10 @@ project-local convention these extensions encode.
 | `RenderOptions` | `#[non_exhaustive]` struct, `Default` | Caller-supplied configuration; the scaffold accepts only defaults. |
 | `version()` | `fn version() -> &'static str` | Library version baked in at compile time. |
 | `chord_to_typography` | `fn chord_to_typography(chord: &Chord) -> ChordTypography` | Splits a chord into root/extension/slash/bass `<tspan>`-ready spans. Also exposed through the WASM binding, so a UI can typeset a chord the way the chart does. |
-| `png::render_png` | `fn render_png(song: &IrealSong, options: &PngOptions) -> Result<Vec<u8>, PngError>` | PNG rasteriser; gated behind the `png` cargo feature. Internally calls `render_svg` and rasterises via `resvg` at the supplied DPI (default 300). |
+| `png::render_png` | `fn render_png(song: &IrealSong, options: &PngOptions) -> Result<Vec<u8>, PngError>` | PNG rasteriser; gated behind the `png` cargo feature. Internally draws the chart as SVG and rasterises it via `resvg` at the supplied DPI (default 300). |
 | `png::PngOptions` | `#[non_exhaustive]` struct, `Default`, `with_dpi(u32)` | DPI configuration for `render_png`. |
 | `png::PngError` | enum, `Debug + Display + Error` | `DpiOutOfRange`, `SvgParse`, `PixmapAlloc`, `PngEncode`. |
-| `pdf::render_pdf` | `fn render_pdf(song: &IrealSong, options: &PdfOptions) -> Result<Vec<u8>, PdfError>` | PDF converter; gated behind the `pdf` cargo feature. Internally calls `render_svg` and converts via `svg2pdf` to a single-page A4 PDF. |
+| `pdf::render_pdf` | `fn render_pdf(song: &IrealSong, options: &PdfOptions) -> Result<Vec<u8>, PdfError>` | PDF converter; gated behind the `pdf` cargo feature. Internally draws the chart as SVG and converts it via `svg2pdf` to a single-page A4 PDF. |
 | `pdf::PdfOptions` | `#[non_exhaustive]` struct, `Default` | Configuration carrier for `render_pdf` (currently empty; struct kept for forward-compatibility). |
 | `pdf::PdfError` | enum, `Debug + Display + Error` | `SvgParse`, `Conversion`. |
 
@@ -90,7 +90,9 @@ project-local convention these extensions encode.
 ## Fonts in PNG and PDF
 
 The SVG names `Roboto`, `serif` and `sans-serif` and leaves the glyphs to
-whatever displays it. PNG and PDF export draw text only with fonts built into
+whatever displays it. Each chord and note in the SVG states its width
+(`textLength`), so a font with other metrics is fitted into the room the
+chart left for it. PNG and PDF export draw text only with fonts built into
 the crates, never with installed fonts: the subsets of Roboto and Source Serif 4
 in `assets/` for Latin text, then the Noto fonts of `chordsketch-render-pdf` for
 music accidentals and Japanese. See
@@ -144,15 +146,19 @@ divided into:
   absent), style + key (left, beneath the title; falls back to
   iReal Pro's "Medium Swing" default when style is unset).
 - **Bar grid** — bars laid out 4-per-row. Each
-  cell carries a centred chord-name `<text>` whose `<tspan>` runs
+  cell carries its chord names as `<text>` runs placed by beat, whose `<tspan>`s
   apply iReal Pro's typography convention: root + accidental at
   base size, quality / extensions raised as superscript at a
   smaller size, slash + bass returning to base size on the original
   baseline. Trailing cells in a section's last row are filled with
   empty placeholders so the visible grid stays a clean rectangle.
   Music-symbol glyphs sit in the same band as the section label
-  / ending bracket and are drawn last so they layer on top of any
-  overlap.
+  and ending bracket.
+
+Nothing on the grid is drawn over anything else. Each row is given the room
+its section labels, ending brackets, symbols and staff text need; chords and
+notes that do not fit side by side are narrowed; and a chart taller than the
+page is scaled down as a whole, to 60% at the least.
 
 ## Roadmap
 

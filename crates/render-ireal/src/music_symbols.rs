@@ -21,7 +21,9 @@
 //!   codepoints, so they remain text rather than being rewritten
 //!   onto Bravura's `dynamicForte` / `dynamicMezzo` clusters).
 
+use crate::annotations::{Above, GLYPH_SIZE, NOTE_FONT_SIZE, place_above};
 use crate::bravura;
+use crate::fit::narrow_attr;
 use crate::layout::Layout;
 use crate::svg;
 use chordsketch_ireal::{IrealSong, MusicalSymbol};
@@ -31,29 +33,9 @@ use chordsketch_ireal::{IrealSong, MusicalSymbol};
 /// symbol sits above the bracket when both apply to the same bar.
 const SYMBOL_BOTTOM_GAP: i32 = 10;
 
-/// Em-size of the SMuFL glyph in SVG units. The visible glyph
-/// height is intrinsic to each Bravura outline (segno occupies
-/// ~786/1000 of the em, coda ~1056/1000), so the segno renders
-/// slightly shorter than `GLYPH_SIZE` while the coda renders
-/// slightly taller — matches SMuFL's design intent.
-const GLYPH_SIZE: i32 = 18;
-
 /// Half of [`GLYPH_SIZE`] — used as the vertical-anchor offset that
 /// places the bbox center `HALF_GLYPH` above the bar row top.
 const HALF_GLYPH: i32 = GLYPH_SIZE / 2;
-
-/// Horizontal inset from the cell's left edge for both the
-/// glyph-anchor (`glyph_cx = cell.x + HALF_GLYPH + GLYPH_LEFT_INSET`)
-/// and the text-directive starting `x`. Keeps the glyph clear of
-/// any barline overlay at the cell boundary and lets the segno /
-/// coda glyphs share their left-most extent with the leading edge
-/// of the `D.C.` / `D.S.` / `Fine` text directives.
-const GLYPH_LEFT_INSET: i32 = 4;
-
-/// Font size for the italicised text directives (`D.C.` / `D.S.`
-/// / `Fine`). Smaller than the chord-name base font so the
-/// directive does not visually compete with the chord text.
-const TEXT_DIRECTIVE_FONT_SIZE: i32 = 11;
 
 /// SVG `scale(s, -s)` factor that maps font units to SVG units. The
 /// Y component is negated at the call site because OpenType
@@ -76,7 +58,7 @@ fn glyph_scale() -> f32 {
 #[must_use]
 pub(crate) fn render_music_symbols(song: &IrealSong, layout: &Layout) -> String {
     let mut out = String::new();
-    for cell in &layout.bars {
+    for (cell, above) in layout.bars.iter().zip(place_above(song, layout)) {
         // Flatten the (section, bar, symbol) lookup into a single
         // `let-else` so the "this bar carries no symbol" branch (the
         // overwhelming common case) and the "stale `BarCoord` for a
@@ -94,11 +76,9 @@ pub(crate) fn render_music_symbols(song: &IrealSong, layout: &Layout) -> String 
         else {
             continue;
         };
-        // Anchor the glyph horizontally to `cell.x + HALF_GLYPH +
-        // GLYPH_LEFT_INSET` — the glyph's bbox center lands on this
-        // X so segno and coda share a consistent left margin with
-        // the text directives below.
-        let glyph_cx = cell.x + HALF_GLYPH + GLYPH_LEFT_INSET;
+        // The glyph's box starts at `symbol_x`, so segno and coda share
+        // a left edge with the text directives below.
+        let glyph_cx = above.symbol_x + HALF_GLYPH;
         // Bottom edge of the em-square sits `SYMBOL_BOTTOM_GAP` above
         // the row top. The em-square center is `HALF_GLYPH` above
         // that — the actual glyph extents may differ from the em by
@@ -157,7 +137,7 @@ pub(crate) fn render_music_symbols(song: &IrealSong, layout: &Layout) -> String 
                 let text = symbol
                     .canonical_text()
                     .expect("text family always has canonical text");
-                emit_text_directive(&mut out, cell.x + GLYPH_LEFT_INSET, glyph_bottom_y, &text);
+                emit_text_directive(&mut out, &above, glyph_bottom_y, &text);
             }
             _ => {}
         }
@@ -197,12 +177,14 @@ translate({tx:.1},{ty:.1})\" d=\"{path_d}\" fill=\"black\"/>\n",
     ));
 }
 
-fn emit_text_directive(out: &mut String, x: i32, baseline_y: i32, text: &str) {
+fn emit_text_directive(out: &mut String, above: &Above, baseline_y: i32, text: &str) {
+    let x = above.symbol_x;
+    let transform = narrow_attr(x, above.text_scale);
     let escaped = svg::escape_xml(text);
     out.push_str(&format!(
         "    <text x=\"{x}\" y=\"{baseline_y}\" font-family=\"serif\" \
-font-size=\"{TEXT_DIRECTIVE_FONT_SIZE}\" \
-font-style=\"italic\" class=\"music-symbol-text\">{escaped}</text>\n"
+font-size=\"{NOTE_FONT_SIZE}\" \
+font-style=\"italic\" class=\"music-symbol-text\"{transform}>{escaped}</text>\n"
     ));
 }
 

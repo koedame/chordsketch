@@ -11,20 +11,17 @@
 //! and the `BarCoord` list — no AST traversal happens here, so the
 //! markers stay byte-stable for golden snapshots.
 
+use crate::annotations::{
+    ENDING_LABEL_FONT_SIZE, SECTION_LABEL_FONT_SIZE, place_above, section_marker_width,
+};
 use crate::layout::Layout;
-use crate::page::{BAR_ROW_HEIGHT, GRID_TOP, SECTION_MARKER_SIZE};
+use crate::page::SECTION_MARKER_SIZE;
 use crate::svg;
 use chordsketch_ireal::{Ending, IrealSong, SectionLabel};
 
-/// Vertical lift above the row top for the section-marker square.
-/// Anchors the marker so it sits in the gap between the previous
-/// row and this row, matching `editor-irealb.html` §Section marker.
-const SECTION_LABEL_GAP: i32 = SECTION_MARKER_SIZE - 2;
-
 /// Vertical gap between the top of the row and the ending
-/// bracket's horizontal line. Slightly less than
-/// [`SECTION_LABEL_GAP`] so the bracket can sit beneath a section
-/// label when both apply to the same row.
+/// bracket's horizontal line. The bracket starts to the right of a
+/// section marker on the same bar.
 const ENDING_BRACKET_GAP: i32 = 3;
 
 /// Length of the corner tick at each end of an N-th ending
@@ -51,34 +48,33 @@ pub(crate) fn render_section_labels(song: &IrealSong, layout: &Layout) -> String
         // section was truncated by `MAX_BARS`; in that case the
         // section legitimately has nothing visible to label and
         // we skip the label silently.
-        let row = layout.section_row_starts[section_idx];
         let Some(first_bar) = layout.bars.iter().find(|b| b.section_index == section_idx) else {
             continue;
         };
-        let row_y = GRID_TOP + (row as i32) * BAR_ROW_HEIGHT;
         // Black-filled square anchored above the first bar's
         // top-left corner. The white letter centred inside reads
         // as the section's name (`A`, `B`, `Verse`, etc.).
         let square_x = first_bar.x - SECTION_MARKER_SIZE / 2;
-        let square_y = row_y - SECTION_LABEL_GAP;
+        let square_y = first_bar.y - SECTION_MARKER_SIZE;
+        let square_width = section_marker_width(&section.label);
         let label_text = svg::escape_xml(&format_section_label(&section.label));
         out.push_str(&format!(
             "    <rect x=\"{square_x}\" y=\"{square_y}\" \
-width=\"{SECTION_MARKER_SIZE}\" height=\"{SECTION_MARKER_SIZE}\" \
+width=\"{square_width}\" height=\"{SECTION_MARKER_SIZE}\" \
 fill=\"black\" class=\"section-marker\"/>\n"
         ));
-        let text_x = square_x + SECTION_MARKER_SIZE / 2;
+        let text_x = square_x + square_width / 2;
         let text_y = square_y + (SECTION_MARKER_SIZE * 7) / 10;
         out.push_str(&format!(
             "    <text x=\"{text_x}\" y=\"{text_y}\" font-family=\"sans-serif\" \
-font-size=\"11\" font-weight=\"700\" fill=\"white\" text-anchor=\"middle\" \
+font-size=\"{SECTION_LABEL_FONT_SIZE}\" font-weight=\"700\" fill=\"white\" text-anchor=\"middle\" \
 class=\"section-label\">{label_text}</text>\n"
         ));
     }
     out
 }
 
-fn format_section_label(label: &SectionLabel) -> String {
+pub(crate) fn format_section_label(label: &SectionLabel) -> String {
     match label {
         SectionLabel::Letter(c) => c.to_string(),
         SectionLabel::Verse => "V".to_string(),
@@ -100,41 +96,52 @@ fn format_section_label(label: &SectionLabel) -> String {
 #[must_use]
 pub(crate) fn render_endings(song: &IrealSong, layout: &Layout) -> String {
     let mut out = String::new();
-    // Track the full `Ending` value (not just its label digit) so
-    // adjacent `N0` bars merge into a single unlabelled bracket
-    // and `N1` / `N0` runs split cleanly. `Ending` is `Copy + Eq`.
-    let mut run: Option<(Ending, usize, usize)> = None; // (ending, first_idx, last_idx)
+    let above = place_above(song, layout);
+    for run in ending_runs(song, layout) {
+        emit_ending_bracket(&mut out, layout, &above, run);
+    }
+    out
+}
+
+/// One bracket: the ending it marks and the first and last bar under it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EndingRun {
+    pub ending: Ending,
+    pub first: usize,
+    pub last: usize,
+}
+
+/// The brackets of a chart, in bar order.
+pub(crate) fn ending_runs(song: &IrealSong, layout: &Layout) -> Vec<EndingRun> {
+    let mut runs: Vec<EndingRun> = Vec::new();
     for (idx, cell) in layout.bars.iter().enumerate() {
-        let bar_ending = song
+        let Some(ending) = song
             .sections
             .get(cell.section_index)
             .and_then(|s| s.bars.get(cell.bar_index_in_section))
-            .and_then(|b| b.ending);
-        match (run, bar_ending) {
-            (None, Some(e)) => run = Some((e, idx, idx)),
-            // Compare `idx` against the run's `last` (not `idx -
-            // 1`) so the underflow case at `idx == 0` is
-            // structurally impossible — the `(None, Some(_))`
-            // arm above handles the run's first bar, so reaching
-            // this arm always implies `last < idx`.
-            (Some((e, first, last)), Some(f)) if f == e && same_row(layout, last, idx) => {
-                run = Some((e, first, idx));
+            .and_then(|b| b.ending)
+        else {
+            continue;
+        };
+        // Track the full `Ending` value (not just its label digit) so
+        // adjacent `N0` bars merge into a single unlabelled bracket and
+        // `N1` / `N0` runs split cleanly.
+        match runs.last_mut() {
+            Some(run)
+                if run.ending == ending
+                    && run.last + 1 == idx
+                    && same_row(layout, run.last, idx) =>
+            {
+                run.last = idx;
             }
-            (Some((e, first, last)), Some(f)) => {
-                emit_ending_bracket(&mut out, layout, e, first, last);
-                run = Some((f, idx, idx));
-            }
-            (Some((e, first, last)), None) => {
-                emit_ending_bracket(&mut out, layout, e, first, last);
-                run = None;
-            }
-            (None, None) => {}
+            _ => runs.push(EndingRun {
+                ending,
+                first: idx,
+                last: idx,
+            }),
         }
     }
-    if let Some((e, first, last)) = run {
-        emit_ending_bracket(&mut out, layout, e, first, last);
-    }
-    out
+    runs
 }
 
 fn same_row(layout: &Layout, a: usize, b: usize) -> bool {
@@ -148,17 +155,17 @@ fn same_row(layout: &Layout, a: usize, b: usize) -> bool {
 fn emit_ending_bracket(
     out: &mut String,
     layout: &Layout,
-    ending: Ending,
-    first_idx: usize,
-    last_idx: usize,
+    above: &[crate::annotations::Above],
+    run: EndingRun,
 ) {
-    // `first_idx` / `last_idx` come from indexing the same
+    // `run.first` / `run.last` come from indexing the same
     // `layout.bars` slice we're now indexing back into, so direct
     // indexing is safe by construction.
-    let first = &layout.bars[first_idx];
-    let last = &layout.bars[last_idx];
+    let first = &layout.bars[run.first];
+    let last = &layout.bars[run.last];
     let bracket_y = first.y - ENDING_BRACKET_GAP;
-    let x_start = first.x;
+    // Starts after the section marker when the bar carries one.
+    let x_start = above[run.first].bracket_x;
     let x_end = last.x + last.width;
     out.push_str(&format!(
         "    <line x1=\"{x_start}\" y1=\"{bracket_y}\" x2=\"{x_end}\" y2=\"{bracket_y}\" \
@@ -180,12 +187,12 @@ stroke=\"black\" stroke-width=\"1\" class=\"ending-bracket\"/>\n",
     // `Ending::Untitled` (spec `N0`) suppresses the label so the
     // bracket renders as a bare line + ticks per the spec's "no
     // text Ending" semantics.
-    if let Some(n) = ending.number() {
+    if let Some(n) = run.ending.number() {
         let label_y = bracket_y - 2;
-        let label_x = x_start + 4;
+        let label_x = above[run.first].ending_label_x;
         out.push_str(&format!(
             "    <text x=\"{label_x}\" y=\"{label_y}\" font-family=\"sans-serif\" \
-font-size=\"10\" class=\"ending-label\">{n}.</text>\n"
+font-size=\"{ENDING_LABEL_FONT_SIZE}\" class=\"ending-label\">{n}.</text>\n"
         ));
     }
 }
