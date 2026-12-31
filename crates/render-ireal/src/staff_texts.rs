@@ -1,54 +1,43 @@
 //! Staff-text rendering (#2426).
 //!
-//! Each [`StaffText`] attached to a [`chordsketch_ireal::Bar`] is
-//! painted as an italic serif `<text>` run anchored under the bar's
-//! chord. The vertical placement follows the iReal Pro spec's
-//! `*XY` raise semantics (00 below the system → 74 above the
-//! system, linear interpolation between two anchor rows); plain
-//! text without a position prefix sits below the bar's baseline
-//! at the same `BELOW_OFFSET` the playground React chart uses for
-//! its `.text-mark` span, so the two surfaces match.
+//! Each [`StaffText`] attached to a [`chordsketch_ireal::Bar`] is painted as
+//! an italic serif `<text>` run below its row, or above it when the iReal Pro
+//! `*XY` raise (00 below the system, 74 above it) is nearer the top. Rows are
+//! spaced by [`crate::annotations`] so that neither reaches a neighbour.
 //!
 //! `<Nx>` repeat-count entries render as italic `"Nx"` so the
 //! directive intent stays visible — they have no `vertical_position`
-//! per spec and always sit at the default baseline.
+//! per spec and always sit below the bar.
 
+use crate::annotations::{NOTE_FONT_SIZE, NOTE_LINE_HEIGHT, is_raised, note_body, place_above};
+use crate::fit::{Fonts, narrow_attr, width_attr};
 use crate::layout::Layout;
+use crate::metrics::{Face, text_width};
 use crate::svg;
-use chordsketch_ireal::{IrealSong, StaffText};
+use chordsketch_ireal::IrealSong;
 
-/// SVG y-distance from the bar's bottom edge to the default staff-
-/// text baseline. Matches the playground React chart's
-/// `.text-mark` margin so the SVG and React surfaces stay visually
-/// aligned.
-const BELOW_OFFSET: i32 = 12;
+/// SVG y-distance from the bar's bottom edge to the first note baseline
+/// below it.
+const BELOW_OFFSET: i32 = 10;
 
-/// SVG y-distance from the bar's top edge to the `*74` (above-the-
-/// system) anchor row. Mirrors `music_symbols.rs`'s
-/// `SYMBOL_BOTTOM_GAP` so a `<*74Solo>` caption lands in the same
-/// horizontal band as a `<Segno>` glyph.
+/// SVG y-distance from the bar's top edge to the baseline of a raised note.
+/// Matches the baseline of the text directives in `music_symbols.rs`.
 const ABOVE_ANCHOR_GAP: i32 = 10;
 
-/// Font size for staff-text captions. Smaller than the chord-name
-/// base font so the caption does not visually compete with the
-/// chord text — same magnitude as
-/// `music_symbols::TEXT_DIRECTIVE_FONT_SIZE`.
-const STAFF_TEXT_FONT_SIZE: i32 = 11;
-
-/// Horizontal inset from the cell's left edge. Keeps the caption
+/// Horizontal inset from the cell's left edge. Keeps a note below the bar
 /// clear of any barline overlay at the cell boundary.
 const TEXT_LEFT_INSET: i32 = 4;
 
 /// Paints every [`StaffText`] entry attached to every bar in
 /// `song`. Bars with no staff text produce no output.
 ///
-/// Multiple entries on one bar stack vertically with a fixed line-
-/// height between adjacent lines so the source-order ordering of
-/// `Bar::staff_texts` is visible in the rendered chart.
+/// Notes below a bar stack downward in source order; raised notes follow one
+/// another to the right, after whatever else sits above the bar. A note too
+/// wide for its bar is narrowed.
 #[must_use]
-pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
+pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout, fonts: Fonts) -> String {
     let mut out = String::new();
-    for cell in &layout.bars {
+    for (cell, above) in layout.bars.iter().zip(place_above(song, layout)) {
         // Stale `BarCoord` for a bar that no longer exists in the AST:
         // share the defensive-skip pattern with `music_symbols.rs` so a
         // hand-rolled `Layout` cannot panic the renderer.
@@ -59,28 +48,27 @@ pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
         else {
             continue;
         };
-        if bar.staff_texts.is_empty() {
-            continue;
-        }
-        // Two anchor families: explicitly-positioned entries
-        // (`vertical_position = Some(_)`) pin themselves at a Y
-        // derived from the position and do NOT advance the running
-        // stack; default-anchored entries (plain `Text` without a
-        // position, plus every `RepeatCount`) stack downward at the
-        // below-bar baseline so source order remains visible in
-        // the rendered chart.
-        let mut stack_y: i32 = below_baseline_y(cell.y, cell.height);
-        for st in &bar.staff_texts {
-            let (baseline_y, advances_stack) = match st {
-                StaffText::Text {
-                    vertical_position: Some(pos),
-                    ..
-                } => (positioned_baseline_y(cell.y, cell.height, *pos), false),
-                _ => (stack_y, true),
+        let mut stack_y = below_baseline_y(cell.y, cell.height);
+        let mut raised_x = above.note_x;
+        for note in &bar.staff_texts {
+            let Some(body) = note_body(note) else {
+                continue;
             };
-            let body = match st {
-                StaffText::Text { text, .. } => text.clone(),
-                StaffText::RepeatCount(n) => format!("{n}x", n = n.get()),
+            let natural = text_width(&body, Face::Note, NOTE_FONT_SIZE);
+            let (x, baseline_y, scale) = if is_raised(note) {
+                let x = raised_x;
+                raised_x += (natural * above.text_scale).ceil() as i32 + TEXT_LEFT_INSET;
+                (x, cell.y - ABOVE_ANCHOR_GAP, above.text_scale)
+            } else {
+                let y = stack_y;
+                stack_y += NOTE_LINE_HEIGHT;
+                let room = (cell.width - 2 * TEXT_LEFT_INSET) as f32;
+                let scale = if natural > room {
+                    (room / natural * 100.0).floor().max(1.0) / 100.0
+                } else {
+                    1.0
+                };
+                (cell.x + TEXT_LEFT_INSET, y, scale)
             };
             // `<` / `>` cannot survive into the body via the URL
             // round trip (the serializer strips them), but
@@ -88,68 +76,42 @@ pub(crate) fn render_staff_texts(song: &IrealSong, layout: &Layout) -> String {
             // carrying raw `<`/`>`/`&`/`"`/`'` cannot corrupt the
             // SVG output stream.
             let escaped = svg::escape_xml(&body);
+            let transform = narrow_attr(x, scale);
+            let width_attr = width_attr(fonts, natural);
             out.push_str(&format!(
                 "    <text x=\"{x}\" y=\"{baseline_y}\" font-family=\"serif\" \
-font-size=\"{STAFF_TEXT_FONT_SIZE}\" \
-font-style=\"italic\" class=\"staff-text\">{escaped}</text>\n",
-                x = cell.x + TEXT_LEFT_INSET,
+font-size=\"{NOTE_FONT_SIZE}\" \
+font-style=\"italic\" class=\"staff-text\"{width_attr}{transform}>{escaped}</text>\n",
             ));
-            if advances_stack {
-                stack_y = baseline_y + STAFF_TEXT_FONT_SIZE + 1;
-            }
         }
     }
     out
 }
 
-/// SVG y of the baseline that sits below the bar's bottom edge
-/// at [`BELOW_OFFSET`]. The font-size offset places the baseline
-/// `BELOW_OFFSET` units below the cell's bottom edge so the glyph
-/// ink itself does not overlap the cell border.
+/// SVG y of the first baseline below a bar.
 fn below_baseline_y(cell_y: i32, cell_height: i32) -> i32 {
-    cell_y + cell_height + BELOW_OFFSET + STAFF_TEXT_FONT_SIZE
-}
-
-/// SVG y of the baseline that corresponds to vertical position
-/// `pos` in `0..=74`. Linear interpolation:
-///
-/// - `pos = 0`   → below the bar's bottom edge (matches the default
-///   anchor in [`below_baseline_y`]).
-/// - `pos = 74`  → above the bar's top edge at the same offset
-///   `music_symbols.rs` uses for its glyph band.
-///
-/// Out-of-range values (> 74) are clamped at construction time by
-/// [`StaffText::raised`] / the JSON deserializer, but the parser-
-/// produced AST always satisfies the contract; the `min` here is
-/// defense in depth against a hand-rolled AST.
-fn positioned_baseline_y(cell_y: i32, cell_height: i32, pos: u8) -> i32 {
-    let clamped = pos.min(StaffText::MAX_VERTICAL_POSITION);
-    let below = below_baseline_y(cell_y, cell_height);
-    let above = cell_y - ABOVE_ANCHOR_GAP;
-    let max = i32::from(StaffText::MAX_VERTICAL_POSITION);
-    // y(0)  = below
-    // y(74) = above
-    // y(p)  = below + (above - below) * (p / 74)
-    below + (above - below) * i32::from(clamped) / max
+    cell_y + cell_height + BELOW_OFFSET
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compute_layout;
-    use chordsketch_ireal::{Bar, IrealSong, Section, SectionLabel};
+    use chordsketch_ireal::{Bar, IrealSong, Section, SectionLabel, StaffText};
 
     fn bar_with_staff_texts(entries: Vec<StaffText>) -> Bar {
-        Bar {
-            staff_texts: entries,
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.staff_texts = entries;
+            built
         }
     }
 
     fn section(label: char, bars: Vec<Bar>) -> Section {
-        Section {
-            label: SectionLabel::Letter(label),
-            bars,
+        {
+            let mut built = Section::new(SectionLabel::Letter(label));
+            built.bars = bars;
+            built
         }
     }
 
@@ -158,7 +120,7 @@ mod tests {
         let mut song = IrealSong::new();
         song.sections.push(section('A', vec![Bar::new()]));
         let layout = compute_layout(&song);
-        assert!(render_staff_texts(&song, &layout).is_empty());
+        assert!(render_staff_texts(&song, &layout, Fonts::Bundled).is_empty());
     }
 
     #[test]
@@ -169,7 +131,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("solo break")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains("class=\"staff-text\""),
             "expected staff-text class, got {svg:?}"
@@ -190,7 +152,7 @@ mod tests {
             ])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">8x<"),
             "expected `8x` rendered between `<text>` tags, got {svg:?}"
@@ -208,7 +170,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("さくら")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">さくら</text>"),
             "expected `さくら` in SVG output, got {svg:?}"
@@ -228,7 +190,7 @@ mod tests {
             vec![bar_with_staff_texts(vec![StaffText::plain("a & b < c")])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         assert!(
             svg.contains(">a &amp; b &lt; c</text>"),
             "expected XML-escaped body, got {svg:?}"
@@ -249,7 +211,7 @@ mod tests {
         ));
         let layout = compute_layout(&song);
         let cell = &layout.bars[0];
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let default_y = below_baseline_y(cell.y, cell.height);
         assert!(
             svg.contains(&format!("y=\"{default_y}\"")),
@@ -266,7 +228,7 @@ mod tests {
         ));
         let layout = compute_layout(&song);
         let cell = &layout.bars[0];
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let above_y = cell.y - ABOVE_ANCHOR_GAP;
         assert!(
             svg.contains(&format!("y=\"{above_y}\"")),
@@ -287,10 +249,10 @@ mod tests {
             ])],
         ));
         let layout = compute_layout(&song);
-        let svg = render_staff_texts(&song, &layout);
+        let svg = render_staff_texts(&song, &layout, Fonts::Bundled);
         let cell = &layout.bars[0];
         let first_y = below_baseline_y(cell.y, cell.height);
-        let second_y = first_y + STAFF_TEXT_FONT_SIZE + 1;
+        let second_y = first_y + NOTE_LINE_HEIGHT;
         assert!(svg.contains(&format!("y=\"{first_y}\"")));
         assert!(svg.contains(&format!("y=\"{second_y}\"")));
     }

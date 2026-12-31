@@ -1,4 +1,5 @@
-import { defaultWasmExportLoader, loadWasm } from './wasm-loader';
+import { defaultWasmExportLoader } from './wasm-export-loader';
+import { loadWasm } from './wasm-loader';
 
 // The PDF / PNG renderer surface lives in the SEPARATE
 // `@chordsketch/wasm-export` package (~10 MB raw / ~6.4 MB
@@ -15,11 +16,7 @@ interface PdfRenderer {
    * has none — see `wasm-loader.ts`, which owns the call.
    */
   default?: unknown;
-  render_pdf: (input: string) => Uint8Array;
-  render_pdf_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => Uint8Array;
+  renderPdf: (input: string, options?: { transpose?: number; config?: string }) => Uint8Array;
 }
 
 /** Extra options forwarded to the underlying WASM PDF renderer. */
@@ -119,11 +116,7 @@ export function usePdfExport(loader: WasmLoader = defaultWasmExportLoader): UseP
     error = null;
     try {
       const renderer = await loadWasm(loader);
-      const bytes =
-        options !== undefined &&
-        (options.transpose !== undefined || options.config !== undefined)
-          ? renderer.render_pdf_with_options(source, options)
-          : renderer.render_pdf(source);
+      const bytes = renderer.renderPdf(source, options);
       triggerDownload(bytes, filename);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));

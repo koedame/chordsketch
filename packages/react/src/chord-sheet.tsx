@@ -6,7 +6,7 @@ import { renderChordproAst, unicodeAccidentals } from './chordpro-jsx';
 import type { ChordAudioConfig, ChordSelection } from './chordpro-jsx';
 import { useChordAudio } from './use-chord-audio';
 import type { ChordAudioWasmLoader } from './use-chord-audio';
-import type { ChordproChord, ChordproSong } from './chordpro-ast';
+import type { ChordproChord, ChordproDocument } from './chordpro-ast';
 import {
   activeKeyAtLine,
   buildChordName,
@@ -29,7 +29,6 @@ import type {
 } from './use-chord-diagram';
 import {
   type ChordRenderFormat,
-  type ChordRenderOptions,
   type ChordWasmLoader,
   useChordRender,
 } from './use-chord-render';
@@ -217,7 +216,7 @@ export interface ChordSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 'c
   /**
    * Test-only WASM loader override applied to the
    * `format="text"` branch (which still uses the wasm
-   * `render_text` string surface). Production callers never
+   * `renderText` string surface). Production callers never
    * need to supply this — the default lazy-loads
    * `@chordsketch/wasm`.
    *
@@ -262,8 +261,12 @@ interface ResolvedChord {
  * `(offset, ordinal)` identity. Returns `null` when the line is not a
  * lyrics line or the selection no longer resolves.
  */
-function resolveSelectedChord(ast: ChordproSong, selection: ChordSelection): ResolvedChord | null {
-  const line = ast.lines[selection.line - 1];
+function resolveSelectedChord(
+  ast: ChordproDocument,
+  selection: ChordSelection,
+): ResolvedChord | null {
+  const song = ast.songs.filter((s) => s.firstLine <= selection.line).pop();
+  const line = song?.lines[selection.line - song.firstLine];
   if (!line || line.kind !== 'lyrics') return null;
   const segments = line.value.segments;
   // Shared layout helper — single source of truth for the chord
@@ -328,7 +331,7 @@ function defaultErrorFallback(error: Error): ReactNode {
  *   AST directly via the chordpro-jsx walker — pure React DOM,
  *   no HTML-string injection, no `<style>` block on the React
  *   surface.
- * - `format="text"` retains the wasm `render_text` path because
+ * - `format="text"` retains the wasm `renderText` path because
  *   ChordPro's text rendering is column-aligned plain output the
  *   AST walker would have to re-derive.
  *
@@ -425,8 +428,11 @@ function ChordSheetTextBranch({
   wrapperClass,
   divProps,
 }: BranchProps & { wasmLoader: ChordWasmLoader | undefined }): JSX.Element {
-  const renderOptions: ChordRenderOptions = { transpose, config };
-  const { output, loading, error } = useChordRender(source, 'text', renderOptions, wasmLoader);
+  const { output, loading, error } = useChordRender(
+    source,
+    { format: 'text', transpose, config },
+    wasmLoader,
+  );
   const errorNode = error !== null && errorFallback !== null ? errorFallback(error) : null;
 
   if (output === null) {
@@ -497,7 +503,7 @@ function ChordSheetAstBranch({
   chordAudio: boolean | ChordAudioConfig | null | undefined;
   chordAudioLoader: ChordAudioWasmLoader | undefined;
 }): JSX.Element {
-  const { ast, loading, error, transposedKey, transposedKeyDirectives } = useChordproAst(
+  const { ast, loading, error } = useChordproAst(
     source,
     { transpose, config },
     wasmLoader,
@@ -627,14 +633,9 @@ function ChordSheetAstBranch({
 
   // Source-coordinate editing (selection / drag / nudge / inspector)
   // is only valid when the chords the walker renders match the raw
-  // source. The wasm parse path transposes the AST in place — folding
-  // any `{capo: N}` into the effective transpose — so under
-  // a non-zero effective transpose `chord.name` is the TRANSPOSED
-  // spelling, and editing by source coordinates would write the wrong
-  // chord / miscompute columns. The gate mirrors the core's
-  // `effective_transpose` capo semantics exactly (1..=24 accept-or-zero,
-  // NOT the `<Capo>` control's 0..=12 display clamp), so a hand-edited
-  // `{capo: 18}` cannot fool the gate into editing a transposed AST.
+  // source. The wasm parse path transposes the AST in place, so wherever
+  // the effective transpose is non-zero or a spelling is forced,
+  // editing by source coordinates would write the wrong chord.
   const sourceEditable = chordSourceEditableUnderTranspose(source, transpose);
   const repositionCb = sourceEditable ? onChordReposition : undefined;
   // When audio is on, audition the moved chord on EVERY reposition the
@@ -700,16 +701,12 @@ function ChordSheetAstBranch({
   // AST walker emits a `<div class="song">` root matching the
   // `chordsketch-render-html` DOM contract so existing CSS keeps
   // working unchanged. Pure React reconciliation owns the tree
-  // — no innerHTML escape hatch on this surface. The
-  // `transposedKey` plumbed through from `parseChordproWithWarnings*`
-  // drives the "Original Key X · Play Key Y" header path.
+  // — no innerHTML escape hatch on this surface.
   return (
     <div {...divProps} ref={wrapperRef} className={wrapperClass} aria-busy={loading || undefined}>
       {errorNode}
       <div className="chordsketch-sheet__content" ref={contentRef}>
         {renderChordproAst(ast, {
-          transposedKey,
-          transposedKeyDirectives,
           chordDiagrams: chordDiagramsInstrument
             ? {
                 instrument: chordDiagramsInstrument,

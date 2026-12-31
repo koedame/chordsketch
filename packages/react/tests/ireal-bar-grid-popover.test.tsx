@@ -11,6 +11,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { IrealBarGrid, type IrealBarGridLoader } from '../src/ireal-bar-grid';
 import type { IrealBar, IrealSong } from '../src/ireal-ast';
+import { documentOf, songOf } from './ireal-document';
 
 interface EditorStub {
   default: ReturnType<typeof vi.fn>;
@@ -67,9 +68,9 @@ function makeStub(initial: IrealSong): EditorStub {
   let song = initial;
   return {
     default: vi.fn(async () => undefined),
-    parseIrealb: vi.fn(() => JSON.stringify(song)),
+    parseIrealb: vi.fn(() => documentOf(song)),
     serializeIrealb: vi.fn((json: string) => {
-      song = JSON.parse(json) as IrealSong;
+      song = songOf(json);
       return 'irealb://serialised';
     }),
     lastSong: () => song,
@@ -83,7 +84,7 @@ async function renderEditor(initial: IrealSong = songWithOneChordBar()) {
     async () => stub as unknown as Awaited<ReturnType<IrealBarGridLoader>>,
   );
   const result = render(
-    <IrealBarGrid source="irealb://x" loader={loader} onChange={onChange} />,
+    <IrealBarGrid source="irealb://x" wasmLoader={loader} onSourceChange={onChange} />,
   );
   await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
   return { ...result, stub, onChange };

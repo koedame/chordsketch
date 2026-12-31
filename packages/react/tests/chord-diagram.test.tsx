@@ -2,16 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { ChordDiagram, useChordDiagram } from '../src/index';
-import {
-  __resetStaleBundleWarnings,
-  __resetStalePitchesWarnings,
-  type ChordDiagramWasmLoader,
-} from '../src/use-chord-diagram';
+import type { ChordDiagramWasmLoader } from '../src/use-chord-diagram';
 
 interface StubRenderer {
   default: ReturnType<typeof vi.fn>;
-  chord_diagram_svg: ReturnType<typeof vi.fn>;
-  diagramPitches?: ReturnType<typeof vi.fn>;
+  chordDiagramSvg: ReturnType<typeof vi.fn>;
+  diagramPitches: ReturnType<typeof vi.fn>;
 }
 
 // Open Am on guitar (x02210): A2 E3 A3 C4 E4 — the per-string voicing the
@@ -21,7 +17,7 @@ const AM_GUITAR_PITCHES = [45, 52, 57, 60, 64];
 function makeStub(): StubRenderer {
   return {
     default: vi.fn(async () => undefined),
-    chord_diagram_svg: vi.fn((chord: string, instrument: string) => {
+    chordDiagramSvg: vi.fn((chord: string, instrument: string) => {
       if (instrument === 'guitar' && chord === 'Am') {
         return '<svg data-chord="Am" data-instrument="guitar"></svg>';
       }
@@ -48,10 +44,6 @@ function makeLoader(stub: StubRenderer): ChordDiagramWasmLoader {
 }
 
 describe('<ChordDiagram>', () => {
-  beforeEach(() => {
-    __resetStalePitchesWarnings();
-  });
-
   test('renders the SVG returned by the WASM lookup', async () => {
     const stub = makeStub();
     const { container } = render(
@@ -62,14 +54,14 @@ describe('<ChordDiagram>', () => {
       expect(svg?.getAttribute('data-chord')).toBe('Am');
       expect(svg?.getAttribute('data-instrument')).toBe('guitar');
     });
-    expect(stub.chord_diagram_svg).toHaveBeenCalledWith('Am', 'guitar');
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith('Am', 'guitar', expect.anything());
   });
 
   test('defaults instrument to guitar', async () => {
     const stub = makeStub();
     render(<ChordDiagram chord="Am" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => {
-      expect(stub.chord_diagram_svg).toHaveBeenCalledWith('Am', 'guitar');
+      expect(stub.chordDiagramSvg).toHaveBeenCalledWith('Am', 'guitar', expect.anything());
     });
   });
 
@@ -108,7 +100,7 @@ describe('<ChordDiagram>', () => {
 
   test('surfaces WASM errors through the default errorFallback', async () => {
     const stub = makeStub();
-    stub.chord_diagram_svg.mockImplementation(() => {
+    stub.chordDiagramSvg.mockImplementation(() => {
       throw new Error('unknown instrument');
     });
     render(
@@ -121,7 +113,7 @@ describe('<ChordDiagram>', () => {
 
   test('errorFallback={null} silences the error UI', async () => {
     const stub = makeStub();
-    stub.chord_diagram_svg.mockImplementation(() => {
+    stub.chordDiagramSvg.mockImplementation(() => {
       throw new Error('nope');
     });
     render(
@@ -213,7 +205,7 @@ describe('<ChordDiagram>', () => {
       expect(wrapper.querySelector('svg')).not.toBeNull();
     });
     // The diagram voicing was resolved from the same lookup that drew the SVG.
-    expect(stub.diagramPitches).toHaveBeenCalledWith('Am', 'guitar', []);
+    expect(stub.diagramPitches).toHaveBeenCalledWith('Am', 'guitar', {});
 
     fireEvent.click(wrapper);
     // It sounds the drawn shape's per-string pitches — NOT the name-based
@@ -225,9 +217,9 @@ describe('<ChordDiagram>', () => {
     expect(playPitches).toHaveBeenCalledTimes(2);
   });
 
-  test('chordAudio with playPitches but a stale bundle (no diagramPitches): falls back to the name voicing', async () => {
+  test('chordAudio with playPitches but no diagram pitches: falls back to the name voicing', async () => {
     const stub = makeStub();
-    delete stub.diagramPitches; // simulate an @chordsketch/wasm bundle predating #2736
+    stub.diagramPitches.mockReturnValue(null);
     const play = vi.fn();
     const playPitches = vi.fn();
     const { container } = render(
@@ -392,7 +384,7 @@ describe('<ChordDiagram>', () => {
 
   test('chordAudio on: the error branch is NOT a play affordance (no audio class / role / handler)', async () => {
     const stub = makeStub();
-    stub.chord_diagram_svg.mockImplementation(() => {
+    stub.chordDiagramSvg.mockImplementation(() => {
       throw new Error('boom');
     });
     const play = vi.fn();
@@ -437,7 +429,7 @@ describe('useChordDiagram', () => {
   test('re-renders with new SVG when chord prop changes', async () => {
     const stub = makeStub();
     function Harness({ chord }: { chord: string }) {
-      const { svg } = useChordDiagram(chord, 'guitar', makeLoader(stub));
+      const { svg } = useChordDiagram(chord, { instrument: 'guitar' }, makeLoader(stub));
       return <pre data-testid="out">{svg ?? 'NONE'}</pre>;
     }
     const { rerender } = render(<Harness chord="Am" />);
@@ -447,33 +439,23 @@ describe('useChordDiagram', () => {
   });
 });
 
-// Orientation pass-through (#2572) — the React surface adds two optional
-// props that should ultimately reach the wasm `chord_diagram_svg_*`
-// exports. We assert at the boundary rather than rendering the real SVG
-// because the stub renderer fully captures the contract.
+// Orientation pass-through (#2572) — the React surface adds an optional
+// prop that should ultimately reach the wasm `chordDiagramSvg` export. We
+// assert at the boundary rather than rendering the real SVG because the
+// stub renderer fully captures the contract.
 describe('<ChordDiagram> orientation pass-through (#2572)', () => {
-  // The stale-bundle warning latch lives at module scope so a chord grid
-  // mounting N <ChordDiagram>s logs the message exactly once. Reset it
-  // between tests so an earlier test's warning does not suppress a later
-  // test's assertion that the warning fires.
-  beforeEach(() => {
-    __resetStaleBundleWarnings();
-  });
-
   function makeOrientationStub() {
     return {
       default: vi.fn(async () => undefined),
-      chord_diagram_svg: vi.fn(() => '<svg data-mode="legacy"></svg>'),
-      chordDiagramSvgWithDefines: vi.fn(() => '<svg data-mode="defines"></svg>'),
-      chordDiagramSvgWithDefinesOrientation: vi.fn(
+      chordDiagramSvg: vi.fn(
         (
           _chord: string,
           _instrument: string,
-          _defines: unknown,
-          orientation: string | null | undefined,
+          options: { orientation?: string | null },
         ) =>
-          `<svg data-mode="oriented" data-orientation="${orientation ?? 'null'}"></svg>`,
+          `<svg data-mode="oriented" data-orientation="${options.orientation ?? 'null'}"></svg>`,
       ),
+      diagramPitches: vi.fn(() => null),
     };
   }
 
@@ -492,121 +474,12 @@ describe('<ChordDiagram> orientation pass-through (#2572)', () => {
       expect(svg?.getAttribute('data-mode')).toBe('oriented');
       expect(svg?.getAttribute('data-orientation')).toBe('horizontal');
     });
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
       'Am',
       'guitar',
-      [],
-      'horizontal',
+      expect.objectContaining({ orientation: 'horizontal' }),
     );
-    expect(stub.chordDiagramSvgWithDefines).not.toHaveBeenCalled();
   });
-
-  test('falls back to the defines-only export when the orientation export is absent', async () => {
-    // Older wasm bundles (pre-#2572) only ship
-    // `chordDiagramSvgWithDefines`. The hook must degrade gracefully so
-    // hosts pinning an older wasm bundle keep rendering — just without
-    // orientation honoured. Build the stub directly without the
-    // orientation field so the runtime structural check
-    // `renderer.chordDiagramSvgWithDefinesOrientation` returns falsy
-    // (this avoids `delete` on a non-optional field, which the
-    // package's strict TS config rejects with TS2790).
-    const noOrientation = {
-      default: vi.fn(async () => undefined),
-      chord_diagram_svg: vi.fn(() => '<svg data-mode="legacy"></svg>'),
-      chordDiagramSvgWithDefines: vi.fn(() => '<svg data-mode="defines"></svg>'),
-    };
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      render(
-        <ChordDiagram
-          chord="Am"
-          instrument="guitar"
-          orientation="horizontal"
-          wasmLoader={makeLoader(noOrientation as unknown as StubRenderer)}
-        />,
-      );
-      await waitFor(() => {
-        expect(noOrientation.chordDiagramSvgWithDefines).toHaveBeenCalledWith(
-          'Am',
-          'guitar',
-          [],
-        );
-      });
-      // The stale-bundle warning must fire exactly once so a chord-grid
-      // mounting N <ChordDiagram>s does not flood the console with N
-      // copies of the same message.
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(warnSpy.mock.calls[0][0]).toMatch(
-        /does not expose chordDiagramSvgWithDefinesOrientation/,
-      );
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-
-  test('stale-bundle warning fires exactly once across N mounted <ChordDiagram>s', async () => {
-    // Per-instance latches let a chord grid render N copies of the same
-    // warning — pin the module-singleton contract here so a regression to
-    // a per-`useRef` latch would surface a noisy console.
-    const noOrientation = {
-      default: vi.fn(async () => undefined),
-      chord_diagram_svg: vi.fn(() => '<svg data-mode="legacy"></svg>'),
-      chordDiagramSvgWithDefines: vi.fn(() => '<svg data-mode="defines"></svg>'),
-    };
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      // Mount five independent <ChordDiagram>s, each with its own hook
-      // instance. Each uses a fresh stub renderer so the wasm-load step
-      // never races on a shared module ref.
-      render(
-        <>
-          {['Am', 'C', 'D', 'E', 'G'].map((chord) => (
-            <ChordDiagram
-              key={chord}
-              chord={chord}
-              instrument="guitar"
-              orientation="horizontal"
-              wasmLoader={makeLoader(noOrientation as unknown as StubRenderer)}
-            />
-          ))}
-        </>,
-      );
-      await waitFor(() => {
-        expect(noOrientation.chordDiagramSvgWithDefines.mock.calls.length).toBe(5);
-      });
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(warnSpy.mock.calls[0][0]).toMatch(
-        /does not expose chordDiagramSvgWithDefinesOrientation/,
-      );
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-
-  test('does not warn when caller omits orientation (legacy callsite)', async () => {
-    const noOrientation = {
-      default: vi.fn(async () => undefined),
-      chord_diagram_svg: vi.fn(() => '<svg data-mode="legacy"></svg>'),
-      chordDiagramSvgWithDefines: vi.fn(() => '<svg data-mode="defines"></svg>'),
-    };
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      render(
-        <ChordDiagram
-          chord="Am"
-          instrument="guitar"
-          wasmLoader={makeLoader(noOrientation as unknown as StubRenderer)}
-        />,
-      );
-      await waitFor(() => {
-        expect(noOrientation.chordDiagramSvgWithDefines).toHaveBeenCalled();
-      });
-      expect(warnSpy).not.toHaveBeenCalled();
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-
   test('rejects the removed horizontalStringOrder prop at the type layer', () => {
     // Horizontal mode is pinned to reader-view; the
     // `horizontalStringOrder` prop the pre-merge iteration shipped is
@@ -631,11 +504,6 @@ describe('<ChordDiagram> orientation pass-through (#2572)', () => {
   });
 
   test('passes orientation="vertical" through explicitly', async () => {
-    // Locks in the contract that orientation="vertical" routes through
-    // the orientation-aware export with the literal "vertical" string,
-    // not through the legacy export with no argument. Catches a
-    // refactor that interprets `undefined` and `"vertical"` as the
-    // same thing and drops the call to the orientation export.
     const stub = makeOrientationStub();
     render(
       <ChordDiagram
@@ -646,11 +514,31 @@ describe('<ChordDiagram> orientation pass-through (#2572)', () => {
       />,
     );
     await waitFor(() => {
-      expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
+      expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
         'Am',
         'guitar',
-        [],
-        'vertical',
+        expect.objectContaining({ orientation: 'vertical' }),
+      );
+    });
+  });
+
+  test('passes `{define}` voicings through as name and raw pairs', async () => {
+    const stub = makeOrientationStub();
+    render(
+      <ChordDiagram
+        chord="Am"
+        instrument="guitar"
+        defines={[{ name: 'Am', raw: 'base-fret 1 frets x 0 2 2 1 0' }]}
+        wasmLoader={makeLoader(stub as unknown as StubRenderer)}
+      />,
+    );
+    await waitFor(() => {
+      expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
+        'Am',
+        'guitar',
+        expect.objectContaining({
+          defines: [{ name: 'Am', raw: 'base-fret 1 frets x 0 2 2 1 0' }],
+        }),
       );
     });
   });

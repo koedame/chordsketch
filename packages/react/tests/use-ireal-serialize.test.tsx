@@ -5,7 +5,8 @@ import {
   useIrealSerialize,
   type IrealSerializeLoader,
 } from '../src/use-ireal-serialize';
-import type { IrealSong } from '../src/ireal-ast';
+import type { IrealDocument, IrealSong } from '../src/ireal-ast';
+import { chartOf, songOf } from './ireal-document';
 
 interface SerializerStub {
   default: ReturnType<typeof vi.fn>;
@@ -28,11 +29,13 @@ function songFixture(): IrealSong {
   };
 }
 
+const chart = chartOf(songFixture());
+
 function makeStub(): SerializerStub {
   return {
     default: vi.fn(async () => undefined),
     serializeIrealb: vi.fn((json: string) => {
-      const parsed = JSON.parse(json) as IrealSong;
+      const parsed = songOf(json);
       return `irealb://t/${encodeURIComponent(parsed.title)}`;
     }),
   };
@@ -45,10 +48,10 @@ function makeLoader(stub: SerializerStub): IrealSerializeLoader {
 }
 
 describe('useIrealSerialize', () => {
-  test('returns URL when song serialises successfully', async () => {
+  test('returns URL when the document serialises successfully', async () => {
     const stub = makeStub();
     const { result } = renderHook(() =>
-      useIrealSerialize(songFixture(), makeLoader(stub)),
+      useIrealSerialize(chart, makeLoader(stub)),
     );
     await waitFor(() => expect(result.current.url).not.toBeNull());
     expect(result.current.url).toBe('irealb://t/Test');
@@ -75,7 +78,7 @@ describe('useIrealSerialize', () => {
       throw new Error('cannot serialise');
     });
     const { result } = renderHook(() =>
-      useIrealSerialize(songFixture(), makeLoader(stub)),
+      useIrealSerialize(chart, makeLoader(stub)),
     );
     await waitFor(() => expect(result.current.error?.message).toBe('cannot serialise'));
     expect(result.current.url).toBeNull();
@@ -87,23 +90,22 @@ describe('useIrealSerialize', () => {
       throw new Error('init failed');
     });
     const { result } = renderHook(() =>
-      useIrealSerialize(songFixture(), makeLoader(stub)),
+      useIrealSerialize(chart, makeLoader(stub)),
     );
     await waitFor(() => expect(result.current.error?.message).toBe('init failed'));
     expect(stub.serializeIrealb).not.toHaveBeenCalled();
   });
 
-  test('song change re-serialises (memoised against song identity)', async () => {
+  test('document change re-serialises (memoised against document identity)', async () => {
     const stub = makeStub();
-    const a = songFixture();
-    const b = { ...songFixture(), title: 'Updated' };
+    const a = chartOf(songFixture());
+    const b = chartOf({ ...songFixture(), title: 'Updated' });
     const { result, rerender } = renderHook(
-      ({ song }: { song: IrealSong }) =>
-        useIrealSerialize(song, makeLoader(stub)),
-      { initialProps: { song: a } },
+      ({ ast }: { ast: IrealDocument }) => useIrealSerialize(ast, makeLoader(stub)),
+      { initialProps: { ast: a } },
     );
     await waitFor(() => expect(result.current.url).toBe('irealb://t/Test'));
-    rerender({ song: b });
+    rerender({ ast: b });
     await waitFor(() => expect(result.current.url).toBe('irealb://t/Updated'));
     expect(stub.serializeIrealb).toHaveBeenCalledTimes(2);
   });

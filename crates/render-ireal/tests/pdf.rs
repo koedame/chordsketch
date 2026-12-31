@@ -1,24 +1,10 @@
-//! PDF converter tests.
-//!
-//! Uses **structural** assertions rather than byte- or content-hash
-//! equality. `svg2pdf` embeds the system `fontdb` snapshot in the
-//! output stream when text rendering is required, so a strict byte-
-//! exact snapshot would diverge across runner OSes the same way the
-//! PNG suite would (CI Linux fonts vs developer macOS fonts vs
-//! Windows fonts). Structural checks catch the defect classes the
-//! PDF output is meant to guard against:
-//!
-//! - SVG produced by `render_svg` becomes invalid (parse failure).
-//! - `svg2pdf::to_pdf` stops emitting the `%PDF-` header / `%%EOF`
-//!   trailer.
-//! - PDF dimensions stop matching the SVG viewBox at 72 DPI.
-
 #![cfg(feature = "pdf")]
 
+mod text;
+
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel,
-    TimeSignature,
+    Accidental, Bar, BarChord, BarLine, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize,
+    IrealSong, KeyMode, KeySignature, MusicalSymbol, Section, SectionLabel, TimeSignature,
 };
 use chordsketch_render_ireal::pdf::{PdfError, PdfOptions, render_pdf};
 
@@ -54,43 +40,37 @@ fn assert_well_formed_pdf(bytes: &[u8]) {
 }
 
 fn build_basic_song() -> IrealSong {
-    let chord = Chord::triad(ChordRoot::natural('C'), ChordQuality::Minor7);
-    let bar_chord = BarChord {
-        chord,
-        position: BeatPosition::on_beat(1).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
+    let chord = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Minor7);
+    let bar_chord = BarChord::played(chord, BeatPosition::on_beat(1).unwrap(), ChordSize::Default);
+    let bar = {
+        let mut built = Bar::new();
+        built.start = BarLine::OpenRepeat;
+        built.end = BarLine::CloseRepeat;
+        built.chords = vec![bar_chord];
+        built.symbol = Some(MusicalSymbol::Segno);
+        built.repeat_previous = false;
+        built.no_chord = false;
+        built.system_break_space = 0;
+        built
     };
-    let bar = Bar {
-        start: BarLine::OpenRepeat,
-        end: BarLine::CloseRepeat,
-        chords: vec![bar_chord],
-        ending: None,
-        symbol: Some(MusicalSymbol::Segno),
-        repeat_previous: false,
-        no_chord: false,
-        staff_texts: Vec::new(),
-        system_break_space: 0,
-        beat_grouping_override: None,
-    };
-    IrealSong {
-        title: "Sample Chart".into(),
-        composer: Some("Sample Composer".into()),
-        style: Some("Medium Swing".into()),
-        key_signature: KeySignature {
-            root: ChordRoot {
-                note: 'E',
-                accidental: Accidental::Natural,
-            },
+    {
+        let mut built = IrealSong::new();
+        built.title = "Sample Chart".into();
+        built.composer = Some("Sample Composer".into());
+        built.style = Some("Medium Swing".into());
+        built.key_signature = KeySignature {
+            root: ChordRoot::new('E', Accidental::Natural).unwrap(),
             mode: KeyMode::Minor,
-        },
-        time_signature: TimeSignature::default(),
-        tempo: Some(120),
-        transpose: 0,
-        sections: vec![Section {
-            label: SectionLabel::Letter('A'),
-            bars: vec![bar],
-        }],
+        };
+        built.time_signature = TimeSignature::default();
+        built.tempo = Some(120);
+        built.transpose = 0;
+        built.sections = vec![{
+            let mut built = Section::new(SectionLabel::Letter('A'));
+            built.bars = vec![bar];
+            built
+        }];
+        built
     }
 }
 
@@ -153,4 +133,38 @@ fn pdf_error_display_covers_each_variant() {
     let conv = format!("{}", PdfError::Conversion("write failure".into()));
     assert!(conv.contains("PDF conversion failed"));
     assert!(conv.contains("write failure"));
+}
+
+#[test]
+fn text_that_differs_between_two_charts_changes_the_document() {
+    let options = PdfOptions::default();
+    let unchanged: Vec<&str> = text::pairs_differing_only_in_text()
+        .into_iter()
+        .filter(|(_, a, b)| {
+            render_pdf(a, &options).expect("render_pdf")
+                == render_pdf(b, &options).expect("render_pdf")
+        })
+        .map(|(name, _, _)| name)
+        .collect();
+    assert!(unchanged.is_empty(), "not drawn: {unchanged:?}");
+}
+
+#[test]
+fn text_is_set_in_the_bundled_fonts() {
+    let mut song = build_basic_song();
+    song.title = "\u{591C}\u{7A7A}".into();
+    song.sections[0].bars[0].chords[0].chord.root = ChordRoot::new('B', Accidental::Flat).unwrap();
+    let bytes = render_pdf(&song, &PdfOptions::default()).expect("render_pdf");
+    let document = String::from_utf8_lossy(&bytes);
+    let missing: Vec<&str> = [
+        "Roboto",
+        "ChordSketchChartSerif-Bold",
+        "ChordSketchChartSerif-Italic",
+        "NotoSansCJK",
+        "NotoSansJP-Bold",
+    ]
+    .into_iter()
+    .filter(|font| !document.contains(font))
+    .collect();
+    assert!(missing.is_empty(), "not embedded: {missing:?}");
 }

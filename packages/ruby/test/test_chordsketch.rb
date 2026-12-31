@@ -14,18 +14,18 @@ class TestChordSketch < Minitest::Test
   end
 
   def test_render_text
-    text = Chordsketch.parse_and_render_text(MINIMAL_INPUT, nil, nil)
+    text = Chordsketch.render_text(MINIMAL_INPUT)
     assert_includes text, "Test"
     assert_includes text, "Hello"
   end
 
   def test_render_html
-    html = Chordsketch.parse_and_render_html(MINIMAL_INPUT, nil, nil)
+    html = Chordsketch.render_html(MINIMAL_INPUT)
     assert_includes html, "Test"
   end
 
   def test_render_pdf
-    pdf = Chordsketch.parse_and_render_pdf(MINIMAL_INPUT, nil, nil)
+    pdf = Chordsketch.render_pdf(MINIMAL_INPUT)
     refute_empty pdf
     assert_equal "%PDF", pdf[0..3]
   end
@@ -37,13 +37,29 @@ class TestChordSketch < Minitest::Test
   end
 
   def test_render_with_preset
-    text = Chordsketch.parse_and_render_text(MINIMAL_INPUT, "guitar", nil)
+    text = Chordsketch.render_text(MINIMAL_INPUT, Chordsketch::RenderOptions.new(config: "guitar"))
     assert_includes text, "Test"
   end
 
   def test_render_with_transpose
-    text = Chordsketch.parse_and_render_text(MINIMAL_INPUT, nil, 2)
+    text = Chordsketch.render_text(MINIMAL_INPUT, Chordsketch::RenderOptions.new(transpose: 2))
     refute_empty text
+  end
+
+  def test_chord_diagram_options
+    svg = Chordsketch.chord_diagram_svg("Am", "guitar", Chordsketch::ChordDiagramOptions.new(compact: true))
+    assert_includes svg, "<svg"
+  end
+
+  def test_parse_chordpro
+    assert Chordsketch.parse_chordpro(MINIMAL_INPUT).start_with?("{")
+  end
+
+  def test_parse_chordpro_keeps_every_song
+    json = Chordsketch.parse_chordpro("{title: One}\n{new_song}\n{title: Two}")
+    assert json.start_with?('{"formatVersion":1,"songs":['), "unexpected document: #{json[0..200]}"
+    assert_includes json, '"title":"One"'
+    assert_includes json, '"title":"Two"'
   end
 
   # iReal Pro conversion (#2067 Phase 1).
@@ -100,5 +116,15 @@ class TestChordSketch < Minitest::Test
     assert_kind_of String, pdf
     assert_equal "%PDF-".b, pdf[0, 5].b,
                  "expected PDF signature, got: #{pdf[0, 5]}"
+  end
+
+  def test_rescuing_the_error_namespace_catches_every_error
+    error = assert_raises(Chordsketch::ChordSketchError) do
+      Chordsketch.chord_diagram_svg("C", "theremin")
+    end
+    assert_instance_of Chordsketch::ChordSketchError::UnknownInstrument, error
+    Chordsketch::ChordSketchError.constants.each do |name|
+      assert_operator Chordsketch::ChordSketchError.const_get(name), :<, Chordsketch::ChordSketchError
+    end
   end
 end

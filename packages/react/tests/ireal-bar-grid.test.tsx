@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { IrealBarGrid } from '../src/ireal-bar-grid';
 import type { IrealBarGridLoader } from '../src/ireal-bar-grid';
 import type { IrealSong } from '../src/ireal-ast';
+import { documentOf, songOf } from './ireal-document';
 
 interface EditorStub {
   default: ReturnType<typeof vi.fn>;
@@ -55,9 +56,9 @@ function makeStub(initial: IrealSong = songFixture()): EditorStub {
   let song = initial;
   return {
     default: vi.fn(async () => undefined),
-    parseIrealb: vi.fn(() => JSON.stringify(song)),
+    parseIrealb: vi.fn(() => documentOf(song)),
     serializeIrealb: vi.fn((json: string) => {
-      song = JSON.parse(json) as IrealSong;
+      song = songOf(json);
       return `irealb://serialised/${encodeURIComponent(song.title)}`;
     }),
   };
@@ -74,7 +75,7 @@ describe('<IrealBarGrid>', () => {
       new Promise<Awaited<ReturnType<IrealBarGridLoader>>>((res) => {
         resolve = (s) => res(s as unknown as Awaited<ReturnType<IrealBarGridLoader>>);
       });
-    const { container } = render(<IrealBarGrid source="irealb://x" loader={loader} />);
+    const { container } = render(<IrealBarGrid source="irealb://x" wasmLoader={loader} />);
     expect(container.querySelector('.chordsketch-ireal-bar-grid__loading')).toBeTruthy();
     const stub = makeStub();
     resolve(stub);
@@ -83,7 +84,7 @@ describe('<IrealBarGrid>', () => {
 
   test('populates form fields from the parsed song', async () => {
     const stub = makeStub();
-    render(<IrealBarGrid source="irealb://x" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Sample Chart');
     expect((screen.getByLabelText('Composer') as HTMLInputElement).value).toBe('Sample Composer');
@@ -95,7 +96,7 @@ describe('<IrealBarGrid>', () => {
 
   test('renders bar grid with section label + chord text', async () => {
     const stub = makeStub();
-    render(<IrealBarGrid source="irealb://x" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     expect(screen.getByRole('heading', { name: 'A' })).toBeTruthy();
     expect(screen.getByText('C-7')).toBeTruthy();
@@ -105,7 +106,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const titleInput = screen.getByLabelText('Title') as HTMLInputElement;
@@ -120,7 +121,7 @@ describe('<IrealBarGrid>', () => {
 
   test('omitting onChange forces read-only fields', async () => {
     const stub = makeStub();
-    render(<IrealBarGrid source="irealb://x" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const titleInput = screen.getByLabelText('Title') as HTMLInputElement;
     // `<fieldset disabled>` propagates the disabled *behaviour* to
@@ -135,8 +136,8 @@ describe('<IrealBarGrid>', () => {
     render(
       <IrealBarGrid
         source="irealb://x"
-        loader={makeLoader(stub)}
-        onChange={vi.fn()}
+        wasmLoader={makeLoader(stub)}
+        onSourceChange={vi.fn()}
         readOnly
       />,
     );
@@ -147,7 +148,7 @@ describe('<IrealBarGrid>', () => {
 
   test('empty source seeds an empty song without invoking parseIrealb', async () => {
     const stub = makeStub();
-    render(<IrealBarGrid source="" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="" wasmLoader={makeLoader(stub)} />);
     // The form does not render until wasm finishes loading and the
     // empty-song seed has hit state, so wait for the Title field
     // rather than only the default() call.
@@ -161,7 +162,7 @@ describe('<IrealBarGrid>', () => {
     stub.parseIrealb.mockImplementation(() => {
       throw new Error('parse boom');
     });
-    render(<IrealBarGrid source="irealb://garbage" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="irealb://garbage" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toBe('parse boom');
     });
@@ -170,7 +171,7 @@ describe('<IrealBarGrid>', () => {
   test('hides URL textarea when showUrl=false', async () => {
     const stub = makeStub();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} showUrl={false} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} showUrl={false} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     expect(screen.queryByLabelText('iReal Pro URL')).toBeNull();
@@ -184,7 +185,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const titleInput = screen.getByLabelText('Title') as HTMLInputElement;
@@ -215,7 +216,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     const { rerender } = render(
-      <IrealBarGrid source="irealb://valid" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://valid" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const titleInput = screen.getByLabelText('Title') as HTMLInputElement;
@@ -228,7 +229,7 @@ describe('<IrealBarGrid>', () => {
       throw new Error('parse boom');
     });
     rerender(
-      <IrealBarGrid source="irealb://garbage" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://garbage" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('parse boom'));
     const fieldset = (screen.getByLabelText('Title') as HTMLInputElement).closest('fieldset');
@@ -243,7 +244,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const urlTextarea = screen.getByLabelText('iReal Pro URL') as HTMLTextAreaElement;
@@ -259,7 +260,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const urlTextarea = screen.getByLabelText('iReal Pro URL') as HTMLTextAreaElement;
@@ -274,9 +275,9 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     stub.parseIrealb.mockImplementation((input: string) => {
       if (input === 'irealb://garbage') return '{nope}';
-      return JSON.stringify(songFixture());
+      return documentOf(songFixture());
     });
-    render(<IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={vi.fn()} />);
+    render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={vi.fn()} />);
     await waitFor(() => expect(screen.queryByLabelText('iReal Pro URL')).toBeTruthy());
     const urlTextarea = screen.getByLabelText('iReal Pro URL') as HTMLTextAreaElement;
     fireEvent.change(urlTextarea, { target: { value: 'irealb://garbage' } });
@@ -295,7 +296,7 @@ describe('<IrealBarGrid>', () => {
     // would discard any mid-edit URL-textarea typing.
     const stub = makeStub();
     const { rerender } = render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={() => {}} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={() => {}} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalledTimes(1));
     // Trigger an edit that produces a new URL via serializeIrealb.
@@ -308,7 +309,7 @@ describe('<IrealBarGrid>', () => {
     // Parent passes the editor's own emit back as `source` —
     // simulating a controlled parent that stores the URL.
     rerender(
-      <IrealBarGrid source={emittedUrl} loader={makeLoader(stub)} onChange={() => {}} />,
+      <IrealBarGrid source={emittedUrl} wasmLoader={makeLoader(stub)} onSourceChange={() => {}} />,
     );
     // Give the effect a tick to run.
     await new Promise((r) => setTimeout(r, 30));
@@ -321,10 +322,10 @@ describe('<IrealBarGrid>', () => {
     // source (one we did not emit) must reset the editor.
     const stub = makeStub();
     const { rerender } = render(
-      <IrealBarGrid source="irealb://first" loader={makeLoader(stub)} />,
+      <IrealBarGrid source="irealb://first" wasmLoader={makeLoader(stub)} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalledTimes(1));
-    rerender(<IrealBarGrid source="irealb://second" loader={makeLoader(stub)} />);
+    rerender(<IrealBarGrid source="irealb://second" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalledTimes(2));
     const urlTextarea = screen.getByLabelText('iReal Pro URL') as HTMLTextAreaElement;
     expect(urlTextarea.value).toBe('irealb://second');
@@ -335,7 +336,7 @@ describe('<IrealBarGrid>', () => {
     // `numerator: 1` (e.g. T14), so the form must keep that value
     // selectable. Previously the array started at 2.
     const stub = makeStub();
-    render(<IrealBarGrid source="irealb://x" loader={makeLoader(stub)} />);
+    render(<IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />);
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const numerator = screen.getByLabelText('Time num.') as HTMLSelectElement;
     const values = Array.from(numerator.options).map((o) => o.value);
@@ -346,7 +347,7 @@ describe('<IrealBarGrid>', () => {
     const stub = makeStub();
     const onChange = vi.fn();
     render(
-      <IrealBarGrid source="irealb://x" loader={makeLoader(stub)} onChange={onChange} />,
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} onSourceChange={onChange} />,
     );
     await waitFor(() => expect(stub.parseIrealb).toHaveBeenCalled());
     const transpose = screen.getByLabelText('Transpose') as HTMLInputElement;
@@ -354,7 +355,47 @@ describe('<IrealBarGrid>', () => {
     await waitFor(() => expect(stub.serializeIrealb).toHaveBeenCalled());
     const calls = stub.serializeIrealb.mock.calls;
     const serialised = calls[calls.length - 1]?.[0] as string;
-    const parsed = JSON.parse(serialised) as IrealSong;
+    const parsed = songOf(serialised);
     expect(parsed.transpose).toBe(11);
+  });
+});
+
+describe('<IrealBarGrid> with a playlist', () => {
+  test('keeps the other songs and the name when a field of the first is edited', async () => {
+    const playlist = {
+      formatVersion: 1,
+      name: 'Set',
+      songs: [songFixture(), { ...songFixture(), title: 'Second' }],
+    };
+    const stub = makeStub();
+    stub.parseIrealb.mockReturnValue(JSON.stringify(playlist));
+    stub.serializeIrealb.mockReturnValue('irealbook://edited');
+    render(<IrealBarGrid source="irealbook://x" wasmLoader={makeLoader(stub)} />);
+    await waitFor(() =>
+      expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Sample Chart'),
+    );
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } });
+
+    const [json] = stub.serializeIrealb.mock.lastCall!;
+    expect(JSON.parse(json as string)).toEqual({
+      ...playlist,
+      songs: [{ ...songFixture(), title: 'Renamed' }, playlist.songs[1]],
+    });
+  });
+});
+
+describe('<IrealBarGrid> time signature changes', () => {
+  test('a bar that changes the time signature shows the new one and names it', async () => {
+    const song = songFixture();
+    const bars = song.sections[0]!.bars;
+    bars.push({ ...bars[0]!, time_signature: { numerator: 3, denominator: 4 } });
+    const stub = makeStub(song);
+    const { container } = render(
+      <IrealBarGrid source="irealb://x" wasmLoader={makeLoader(stub)} />,
+    );
+    await waitFor(() => expect(screen.getByLabelText('Edit bar 2 (3/4): C-7')).toBeTruthy());
+    const meters = container.querySelectorAll('.chordsketch-ireal-bar-grid__bar-meter');
+    expect([...meters].map((m) => m.textContent)).toEqual(['3/4']);
   });
 });

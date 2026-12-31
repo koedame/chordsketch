@@ -1,45 +1,33 @@
-//! ChordPro ↔ iReal Pro format-conversion bridge.
+//! Format converters between ChordPro, iReal Pro and MusicXML.
 //!
 //! Bidirectional converter tracked under
 //! [#2050](https://github.com/koedame/chordsketch/issues/2050).
-//! Both directions are now implemented:
+//! All directions are implemented:
 //!
 //! - **iReal → ChordPro** ([#2053](https://github.com/koedame/chordsketch/issues/2053))
 //!   — near-lossless; implemented by [`ireal_to_chordpro`].
 //! - **ChordPro → iReal** ([#2061](https://github.com/koedame/chordsketch/issues/2061))
 //!   — lossy (lyrics drop, fonts / colours / capo dropped); implemented
 //!   by [`chordpro_to_ireal`]. Every drop surfaces as a
-//!   [`ConversionWarning`] so callers never silently lose data.
+//!   [`Warning`] so callers never silently lose data.
+//! - **MusicXML ↔ ChordPro** — lives in [`crate::musicxml`].
 //!
 //! # Layout
 //!
 //! - [`chordpro_to_ireal`] and [`ireal_to_chordpro`] are the two
-//!   directions. New formats (MusicXML, Guitar Pro, etc.) plug in as
-//!   further free functions or as their own crates that depend on
-//!   this one for the warning / error vocabulary.
+//!   iReal Pro directions.
 //! - [`ConversionOutput`] pairs the converted value with a
-//!   [`ConversionWarning`] list so callers can surface lossy
+//!   [`Warning`] list so callers can surface lossy
 //!   transformations without parsing the error type.
 //! - [`ConversionError`] enumerates the reasons a conversion can
 //!   fail.
-//!
-//! # Why a separate crate from `chordsketch-convert-musicxml`
-//!
-//! `chordsketch-convert-musicxml` predates this crate and binds the
-//! ChordPro AST to MusicXML directly via free functions. The new
-//! `chordsketch-convert` crate is the conversion home for formats
-//! that share a small intermediate concept set (warnings, lossy
-//! drops, approximations) — namely the ChordPro ↔ iReal bridge and
-//! its expected MusicXML / Guitar Pro siblings. Consolidating the
-//! musicxml converter into this crate is tracked in a future
-//! cleanup; it would be a breaking change that does not block
-//! v0.3.0.
+//! - [`musicxml`] has its own free functions and error type
+//!   ([`musicxml::ImportError`]).
 //!
 //! # Stability
 //!
-//! Pre-1.0 — the public surface is intentionally narrow so the
-//! follow-up issues can change the mapping without breaking the
-//! bindings or CLI. [`ConversionError`] and [`WarningKind`]
+//! Pre-1.0 — the public surface is intentionally narrow.
+//! [`ConversionError`] and `WarningKind`
 //! are both `#[non_exhaustive]`, so adding a new variant is
 //! non-breaking for downstream `match` expressions; renaming an
 //! existing variant remains breaking.
@@ -60,13 +48,16 @@
 
 #![forbid(unsafe_code)]
 
+use chordsketch_chordpro::warning::Warning;
+
 mod error;
 mod from_ireal;
 mod ireal;
+pub mod musicxml;
 pub mod strings;
 mod to_ireal;
 
-pub use error::{ConversionError, ConversionWarning, WarningKind};
+pub use error::ConversionError;
 pub use ireal::{chordpro_to_ireal, ireal_to_chordpro};
 
 /// Result of a successful conversion.
@@ -77,12 +68,13 @@ pub use ireal::{chordpro_to_ireal, ireal_to_chordpro};
 /// callers that prefer fail-fast behaviour can promote any non-empty
 /// warning list to an error themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConversionOutput<T> {
     /// The converted value.
     pub output: T,
     /// Warnings emitted during conversion (lossy drops,
     /// approximations, unsupported features).
-    pub warnings: Vec<ConversionWarning>,
+    pub warnings: Vec<Warning>,
 }
 
 impl<T> ConversionOutput<T> {
@@ -97,7 +89,7 @@ impl<T> ConversionOutput<T> {
 
     /// Wraps `output` with the provided warning list.
     #[must_use]
-    pub fn with_warnings(output: T, warnings: Vec<ConversionWarning>) -> Self {
+    pub fn with_warnings(output: T, warnings: Vec<Warning>) -> Self {
         Self { output, warnings }
     }
 }

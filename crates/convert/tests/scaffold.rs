@@ -1,15 +1,10 @@
-//! Smoke tests for the conversion scaffold.
-//!
-//! These tests exist to catch regressions in the public API surface
-//! during the pre-implementation phase. Each test asserts a
-//! property the follow-up issues (#2053, #2061) must preserve when
-//! they replace the `NotImplemented` returns with real
+//! Smoke tests for the public API surface of the iReal Pro
 //! conversions.
 
 use chordsketch_chordpro::ast::{Line, Song};
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_convert::{
-    ConversionError, ConversionOutput, ConversionWarning, WarningKind, chordpro_to_ireal,
-    ireal_to_chordpro,
+    ConversionError, ConversionOutput, chordpro_to_ireal, ireal_to_chordpro,
 };
 use chordsketch_ireal::IrealSong;
 
@@ -69,21 +64,11 @@ fn conversion_output_lossless_constructor_yields_empty_warnings() {
 #[test]
 fn conversion_output_with_warnings_preserves_warning_list() {
     let warnings = vec![
-        ConversionWarning::new(WarningKind::LossyDrop, "lyrics dropped"),
-        ConversionWarning::new(WarningKind::Approximated, "section label mapped"),
+        Warning::new(WarningKind::LossyDrop, "lyrics dropped"),
+        Warning::new(WarningKind::Approximated, "section label mapped"),
     ];
     let output = ConversionOutput::with_warnings(0_u8, warnings.clone());
     assert_eq!(output.warnings, warnings);
-}
-
-#[test]
-fn conversion_error_display_includes_tracking_url() {
-    let err = ConversionError::NotImplemented("https://github.com/koedame/chordsketch/issues/2053");
-    let s = format!("{err}");
-    assert!(
-        s.contains("issues/2053"),
-        "Display impl should include tracking URL: got {s}"
-    );
 }
 
 #[test]

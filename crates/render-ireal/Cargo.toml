@@ -4,10 +4,10 @@ version = "0.11.0"
 edition.workspace = true
 rust-version.workspace = true
 # Override the workspace's plain `MIT` because the crate ships
-# Bravura SMuFL glyph outlines (`src/bravura.rs`) under SIL OFL-1.1
-# alongside the MIT-licensed Rust source. SPDX `AND` reflects that
-# downstream consumers must comply with both terms.
-# Attribution: NOTICE (project root) + LICENSE-OFL.txt.
+# Bravura SMuFL glyph outlines (`src/bravura.rs`) and font subsets
+# (`assets/`) under SIL OFL-1.1 alongside the MIT-licensed Rust source.
+# SPDX `AND` reflects that consumers must comply with both terms.
+# Attribution: NOTICE (project root) + LICENSE-OFL.txt + assets/OFL-*.txt.
 license = "MIT AND OFL-1.1"
 authors.workspace = true
 repository.workspace = true
@@ -17,13 +17,14 @@ description = "iReal Pro chart renderer (SVG skeleton)"
 readme = "README.md"
 
 [dependencies]
-chordsketch-ireal = { version = "0.11.0", path = "../ireal" }
+chordsketch-ireal = { version = "=0.11.0", path = "../ireal" }
+chordsketch-render-pdf = { version = "=0.11.0", path = "../render-pdf", optional = true }
 
 # `resvg` / `tiny-skia` (PNG rasteriser, #2064) and `svg2pdf` (PDF
 # converter, #2063) are pulled in only when the corresponding
-# feature is enabled. Without either gate the default build stays
-# on the lean single-dep transitive surface (just
-# `chordsketch-ireal`).
+# feature is enabled, with `chordsketch-render-pdf` for its fallback
+# fonts. Without either gate the default build stays on the lean
+# single-dep transitive surface (just `chordsketch-ireal`).
 #
 # All three are pinned to versions that share a usvg 0.45 line so
 # enabling both features does not bring two unrelated `usvg`
@@ -57,7 +58,7 @@ svg2pdf = { version = "0.13", optional = true }
 [features]
 # Enables the `render_png` function. Off by default to keep the
 # transitive-dep surface small for the SVG-only common case.
-png = ["dep:resvg"]
+png = ["dep:resvg", "dep:chordsketch-render-pdf"]
 # Enables the `render_pdf` function. Off by default for the same
 # reason as `png`.
-pdf = ["dep:svg2pdf"]
+pdf = ["dep:svg2pdf", "dep:chordsketch-render-pdf"]

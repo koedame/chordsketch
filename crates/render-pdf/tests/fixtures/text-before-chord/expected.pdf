@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 199 >>
+<< /Length 305 >>
 stream
 BT
 /F2 9 Tf
@@ -34,7 +34,12 @@ ET
 BT
 /F1 11 Tf
 56 775 Td
-(Hello world) Tj
+(Hello ) Tj
+ET
+BT
+/F1 11 Tf
+84.12 775 Td
+(world) Tj
 ET
 BT
 /F2 9 Tf
@@ -49,7 +54,17 @@ ET
 BT
 /F1 11 Tf
 56 749 Td
-(I say hello world) Tj
+(I say ) Tj
+ET
+BT
+/F1 11 Tf
+82.29 749 Td
+(hello ) Tj
+ET
+BT
+/F1 11 Tf
+108.58 749 Td
+(world) Tj
 ET
 endstream
 endobj
@@ -68,5 +83,5 @@ xref
 trailer
 << /Size 10 /Root 1 0 R >>
 startxref
-1061
+1167
 %%EOF

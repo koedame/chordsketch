@@ -115,7 +115,7 @@ jobs:
       # commit, and this runs before any step that executes it.
       - name: Require a commit on main
         run: |
-          if ! git merge-base --is-ancestor HEAD origin/main; then
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
             echo "::error::$(git rev-parse HEAD) is not on main: only commits on main are published or checked"
             exit 1
           fi

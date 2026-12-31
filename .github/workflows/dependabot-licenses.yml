@@ -11,11 +11,13 @@ name: Dependabot license notice
 # write token, so the PR branch is checked out only to be read, under three
 # guards: only Dependabot's own same-repository PRs, only when the PR touches
 # nothing but Cargo manifests, Cargo.lock and the notice itself (a PR the bot
-# already pushed to, or one updated from `main`, carries it), and the
-# generation steps have no token in their environment (`npm ci` runs without install scripts, `cargo
-# fetch` and `cargo about` do not run build scripts). No step restores or saves
-# a cache: a cache written from a `pull_request_target` run lands in the base
-# branch's scope, where the release builds would read it.
+# already pushed to, or one updated from `main`, carries it), and the job that
+# downloads packages and generates the notice (`regenerate`) has a read-only
+# token. `push` holds the write token: it commits the file `regenerate` wrote
+# and runs nothing from the branch. `npm ci` runs without install scripts, and
+# `cargo fetch` and `cargo about` do not run build scripts. No step restores or
+# saves a cache: a cache written from a `pull_request_target` run lands in the
+# base branch's scope, where the release builds would read it.
 #
 # The runs the push starts wait for approval (the pusher is the workflow's own
 # bot, not a collaborator), so they are approved here to get the PR's checks.
@@ -43,14 +45,17 @@ jobs:
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # A job here holds a write token, so it runs only on GitHub-hosted
+    # This workflow has a write token, so it runs only on GitHub-hosted
     # `ubuntu-24.04`.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
-      actions: write
+    outputs:
+      stale: ${{ steps.stale.outputs.stale }}
+      head: ${{ steps.head.outputs.sha }}
+      digest: ${{ steps.record.outputs.digest }}
     steps:
       - name: Check the PR only changes Cargo manifests, the lock file and the notice
         env:
@@ -67,6 +72,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           persist-credentials: false
+
+      # Taken before anything is downloaded; `push` commits on this commit.
+      - name: Record the commit
+        id: head
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Check whether the notice is out of date
         id: stale
@@ -121,8 +133,51 @@ jobs:
         if: steps.stale.outputs.stale == 'true'
         run: python3 scripts/third-party-licenses.py --check
 
-      - name: Commit and push
+      - name: Record the digest
         if: steps.stale.outputs.stale == 'true'
+        id: record
+        run: |
+          digest=$(sha256sum THIRD_PARTY_LICENSES.md)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.stale.outputs.stale == 'true'
+        with:
+          name: license-notice
+          path: THIRD_PARTY_LICENSES.md
+          if-no-files-found: error
+
+  push:
+    name: Push the license notice
+    needs: [regenerate]
+    if: needs.regenerate.outputs.stale == 'true'
+    # A job here holds a write token, so it runs only on GitHub-hosted
+    # `ubuntu-24.04`.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.regenerate.outputs.head }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: license-notice
+          path: ${{ runner.temp }}/notice
+
+      - name: Require the generated notice
+        env:
+          DIGEST: ${{ needs.regenerate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/notice" && diff <(printf '%s\n' "$DIGEST") <(sha256sum -- *))
+          cp "$RUNNER_TEMP/notice/THIRD_PARTY_LICENSES.md" THIRD_PARTY_LICENSES.md
+
+      - name: Commit and push
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.pull_request.head.ref }}

@@ -66,6 +66,12 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 1,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -78,6 +84,12 @@ Song {
                     "artist",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -90,6 +102,12 @@ Song {
                     "key",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 3,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -102,6 +120,12 @@ Song {
                     "composer",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 4,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -114,6 +138,12 @@ Song {
                     "lyricist",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 5,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -126,6 +156,12 @@ Song {
                     "album",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 6,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -138,6 +174,12 @@ Song {
                     "year",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 7,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -150,6 +192,12 @@ Song {
                     "tempo",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 8,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -162,6 +210,12 @@ Song {
                     "time",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 9,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -174,6 +228,12 @@ Song {
                     "capo",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 10,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -186,6 +246,12 @@ Song {
                     "custom_field",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 11,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Directive(
@@ -198,6 +264,12 @@ Song {
                     "mood",
                 ),
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 12,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Empty,
@@ -207,6 +279,12 @@ Song {
                 value: None,
                 kind: StartOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 14,
+                        column: 1,
+                    },
+                ),
             },
         ),
         Lyrics(
@@ -233,6 +311,12 @@ Song {
                         source_column: Some(
                             0,
                         ),
+                        position: Some(
+                            Position {
+                                line: 15,
+                                column: 1,
+                            },
+                        ),
                     },
                     LyricsSegment {
                         chord: Some(
@@ -255,6 +339,12 @@ Song {
                         source_column: Some(
                             10,
                         ),
+                        position: Some(
+                            Position {
+                                line: 15,
+                                column: 11,
+                            },
+                        ),
                     },
                 ],
             },
@@ -265,6 +355,12 @@ Song {
                 value: None,
                 kind: EndOfVerse,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 16,
+                        column: 1,
+                    },
+                ),
             },
         ),
     ],

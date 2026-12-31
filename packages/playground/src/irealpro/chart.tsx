@@ -135,6 +135,7 @@ export interface Bar {
    *   JSON. */
   ending: number | null;
   symbol: string | null;
+  time_signature?: TimeSignature;
   // ---- Rich extensions (all optional) ----
   /** Highlights this bar with the active-bar pink fill +
    * crimson outline (editor-irealb.html `.bar.active`). */
@@ -370,6 +371,8 @@ interface ChartLine {
     sectionIndex: number;
     barIndexInSection: number;
     isFirstOfSection: boolean;
+    meter: TimeSignature;
+    changesMeter: boolean;
   }>;
 }
 
@@ -383,6 +386,7 @@ function buildChartLines(song: IrealSong): ChartLine[] {
   // than necessary.
   const lines: ChartLine[] = [];
   let line: ChartLine | null = null;
+  let meter = song.time_signature;
   for (let s = 0; s < song.sections.length; s++) {
     const section = song.sections[s]!;
     for (let b = 0; b < section.bars.length; b++) {
@@ -394,8 +398,15 @@ function buildChartLines(song: IrealSong): ChartLine[] {
         };
         lines.push(line);
       }
+      const bar: Bar = section.bars[b]!;
+      const next: TimeSignature = bar.time_signature ?? meter;
+      const changesMeter =
+        next.numerator !== meter.numerator || next.denominator !== meter.denominator;
+      meter = next;
       line.bars.push({
-        bar: section.bars[b]!,
+        meter,
+        changesMeter,
+        bar,
         sectionIndex: s,
         barIndexInSection: b,
         isFirstOfSection: b === 0,
@@ -461,6 +472,16 @@ interface BarCellProps {
   isFirstOfSection: boolean;
   sectionLabel: SectionLabel | null;
   beats: number;
+  meter?: TimeSignature;
+}
+
+function TimeSignatureMark({ meter }: { meter: TimeSignature }): JSX.Element {
+  return (
+    <span className="time-sig">
+      <span>{meter.numerator}</span>
+      <span>{meter.denominator}</span>
+    </span>
+  );
 }
 
 function BarCell({
@@ -468,9 +489,11 @@ function BarCell({
   isFirstOfSection,
   sectionLabel,
   beats,
+  meter,
 }: BarCellProps): JSX.Element {
   const visual = barVisualState(bar);
   const classes = ['bar', ...visual.classes];
+  if (meter) classes.push('meter-change');
   const sectionMarker =
     isFirstOfSection && sectionLabel ? sectionLabelText(sectionLabel) : null;
 
@@ -516,6 +539,7 @@ function BarCell({
       data-barline-right={visual.barlineRight ?? undefined}
       style={{ ['--cs-beats' as string]: String(beats) }}
     >
+      {meter && <TimeSignatureMark meter={meter} />}
       {sectionMarker !== null && (
         <span className="section-marker">{sectionMarker}</span>
       )}
@@ -610,7 +634,6 @@ export interface IrealChartProps {
 }
 
 export function IrealChart({ song, compact }: IrealChartProps): JSX.Element {
-  const beats = song.time_signature.numerator || 4;
   const lines = buildChartLines(song);
   const style = song.style || 'Medium Swing';
 
@@ -627,11 +650,8 @@ export function IrealChart({ song, compact }: IrealChartProps): JSX.Element {
             className={`chart-line${line.isCodaLine ? ' coda-line' : ''}`}
             key={lineIdx}
           >
-            {lineIdx === 0 && (
-              <span className="time-sig">
-                <span>{song.time_signature.numerator}</span>
-                <span>{song.time_signature.denominator}</span>
-              </span>
+            {line.bars[0] && (lineIdx === 0 || line.bars[0].changesMeter) && (
+              <TimeSignatureMark meter={line.bars[0].meter} />
             )}
             {line.bars.map((entry, i) => (
               <BarCell
@@ -641,7 +661,8 @@ export function IrealChart({ song, compact }: IrealChartProps): JSX.Element {
                 sectionLabel={
                   song.sections[entry.sectionIndex]?.label ?? null
                 }
-                beats={beats}
+                beats={entry.meter.numerator || 4}
+                meter={i > 0 && entry.changesMeter ? entry.meter : undefined}
               />
             ))}
           </div>

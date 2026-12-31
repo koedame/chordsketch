@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 2756 >>
+<< /Length 2791 >>
 stream
 BT
 /F2 18 Tf
@@ -226,7 +226,12 @@ ET
 BT
 /F1 11 Tf
 56 653 Td
-(Aloha hello) Tj
+(Aloha ) Tj
+ET
+BT
+/F1 11 Tf
+87.18 653 Td
+(hello) Tj
 ET
 endstream
 endobj
@@ -245,9 +250,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000003619 00000 n 
+0000003654 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-3763
+3798
 %%EOF

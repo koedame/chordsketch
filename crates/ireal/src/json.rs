@@ -1,27 +1,29 @@
-//! Zero-dependency JSON debug serializer.
+//! JSON form of the iReal Pro AST.
 //!
-//! Emits a stable, human-readable JSON view of an [`IrealSong`] for
-//! testing and golden-snapshot diffing. Not a public wire format —
-//! the canonical iReal serialisation is the `irealb://` URL, owned
-//! by #2052.
+//! [`collection_to_json`] writes the document every language binding
+//! returns from `parseIrealb`, and [`collection_from_json`] reads it back
+//! for `serializeIrealb`. It is a public format, described with its
+//! version policy in
+//! <https://github.com/koedame/chordsketch/blob/main/docs/json-format.md>.
+//! The TypeScript types in `packages/react/src/ireal-ast.ts` and
+//! `packages/ui-irealb-editor/src/ast.ts` describe the same shape.
+//!
+//! [`ToJson`] and [`FromJson`] write and read single AST nodes, the
+//! fragments the document is made of.
 //!
 //! # Why hand-rolled
 //!
 //! `chordsketch-chordpro` is zero-dependency on principle (see the
 //! crate's `Cargo.toml`); this crate inherits that policy because the
-//! AST types are the cross-cutting layer that every iReal-related
-//! follow-up crate (#2052 / #2054 / #2058 / etc.) builds on. Adding
-//! `serde` here would force the policy onto every dependent. The
-//! debug-format escape rules are limited to what the AST actually
-//! produces (printable strings + numbers + finite enum variants), so
-//! the hand-rolled writer stays small without sacrificing
-//! correctness.
+//! AST types are the cross-cutting layer the other iReal crates build on.
+//! The escape rules are limited to what the AST actually produces
+//! (printable strings, integers, booleans and finite enum variants), so
+//! the hand-rolled writer stays small without sacrificing correctness.
 //!
 //! # Format
 //!
-//! Output is compact (no indentation) but deterministic — the field
-//! order matches the struct field order in `ast.rs`, which is the
-//! property golden-snapshot tests rely on. JSON strings are escaped
+//! Output is compact (no indentation) and deterministic: the field order
+//! matches the struct field order in `ast.rs`. JSON strings are escaped
 //! per RFC 8259 §7 (only the mandatory escapes plus `\u{XXXX}` for
 //! C0 control chars).
 
@@ -147,6 +149,110 @@ fn write_array<T: ToJson>(out: &mut String, items: &[T]) {
         item.to_json(out);
     }
     out.push(']');
+}
+
+// ---------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------
+
+/// The `formatVersion` of the documents [`collection_to_json`] writes and
+/// [`collection_from_json`] reads.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// Hard cap on the input byte length accepted by [`collection_from_json`].
+/// The JSON of a chart is many times longer than its URL, so this is wider
+/// than [`MAX_INPUT_BYTES`] to let any realistic collection read back.
+pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Why [`collection_from_json`] rejected its input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DocumentError {
+    /// `formatVersion` is missing or is not [`FORMAT_VERSION`].
+    UnsupportedVersion {
+        /// The version the document carries, when it is a number.
+        found: Option<i64>,
+    },
+    /// The input is not a document of this shape.
+    Json(JsonError),
+}
+
+impl core::fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::UnsupportedVersion { found: Some(found) } => write!(
+                f,
+                "unsupported formatVersion {found}: this version reads formatVersion {FORMAT_VERSION}"
+            ),
+            Self::UnsupportedVersion { found: None } => write!(
+                f,
+                "formatVersion is missing or not a number: this version reads formatVersion {FORMAT_VERSION}"
+            ),
+            Self::Json(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for DocumentError {}
+
+impl From<JsonError> for DocumentError {
+    fn from(error: JsonError) -> Self {
+        Self::Json(error)
+    }
+}
+
+/// Write `songs` and the playlist `name` as one document:
+/// `{"formatVersion":1,"name":<string|null>,"songs":[<song>,...]}`.
+#[must_use]
+pub fn collection_to_json(songs: &[IrealSong], name: Option<&str>) -> String {
+    let mut out = format!("{{\"formatVersion\":{FORMAT_VERSION},\"name\":");
+    match name {
+        Some(name) => write_str(&mut out, name),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"songs\":");
+    write_array(&mut out, songs);
+    out.push('}');
+    out
+}
+
+/// Read a document written by [`collection_to_json`] into its songs and
+/// playlist name. Members the format does not define are ignored.
+///
+/// # Errors
+///
+/// [`DocumentError::UnsupportedVersion`] when `formatVersion` is missing or
+/// is not [`FORMAT_VERSION`], and [`DocumentError::Json`] when the input is
+/// not such a document, holds no song, or is longer than
+/// [`MAX_DOCUMENT_BYTES`].
+#[must_use = "ignoring a parse result drops every error this function exists to surface"]
+pub fn collection_from_json(
+    input: &str,
+) -> Result<(Vec<IrealSong>, Option<String>), DocumentError> {
+    let value = parse_json_within(input, MAX_DOCUMENT_BYTES)?;
+    if !matches!(value, JsonValue::Object(_)) {
+        return Err(JsonError::new(0, "expected object".to_string()).into());
+    }
+    match value.get("formatVersion") {
+        Ok(JsonValue::Integer(found)) if *found == i64::from(FORMAT_VERSION) => {}
+        Ok(JsonValue::Integer(found)) => {
+            return Err(DocumentError::UnsupportedVersion {
+                found: Some(*found),
+            });
+        }
+        _ => return Err(DocumentError::UnsupportedVersion { found: None }),
+    }
+    let name = value.get("name")?.as_opt_str()?.map(str::to_string);
+    let songs: Vec<IrealSong> = value
+        .get("songs")?
+        .as_array()?
+        .iter()
+        .map(IrealSong::from_json_value)
+        .collect::<Result<_, _>>()?;
+    if songs.is_empty() {
+        return Err(JsonError::new(0, "songs must hold at least one song".to_string()).into());
+    }
+    Ok((songs, name))
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +390,10 @@ impl ToJson for Bar {
             // trip preserves equality.
             out.push_str(",\"beat_grouping_override\":");
             grouping.to_json(out);
+        }
+        if let Some(time) = &self.time_signature {
+            out.push_str(",\"time_signature\":");
+            time.to_json(out);
         }
         out.push('}');
     }
@@ -445,10 +555,10 @@ impl ToJson for ChordRoot {
     fn to_json(&self, out: &mut String) {
         out.push('{');
         out.push_str("\"note\":");
-        let s = self.note.to_string();
+        let s = self.note().to_string();
         write_str(out, &s);
         out.push_str(",\"accidental\":");
-        self.accidental.to_json(out);
+        self.accidental().to_json(out);
         out.push('}');
     }
 }
@@ -513,9 +623,9 @@ impl ToJson for TimeSignature {
     fn to_json(&self, out: &mut String) {
         out.push('{');
         out.push_str("\"numerator\":");
-        write_u8(out, self.numerator);
+        write_u8(out, self.numerator());
         out.push_str(",\"denominator\":");
-        write_u8(out, self.denominator);
+        write_u8(out, self.denominator());
         out.push('}');
     }
 }
@@ -670,6 +780,7 @@ fn truncate_for_message(s: &str) -> String {
 /// parser noticed the problem (or `0` for "field missing" errors that
 /// originate after parsing). `message` is a short, English description.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonError {
     /// Byte index in the source where the error was detected.
     pub position: usize,
@@ -784,7 +895,7 @@ impl JsonValue {
 /// Parses a JSON string into a [`JsonValue`].
 ///
 /// The parser accepts only the subset of JSON that the [`ToJson`] impls in
-/// this module emit. In particular, floating-point numbers, booleans,
+/// this module emit. In particular, floating-point numbers,
 /// trailing commas, leading-zero integers, and unquoted keys are rejected —
 /// see the module-level documentation for the format definition.
 ///
@@ -803,11 +914,15 @@ impl JsonValue {
 /// resource limits documented above.
 #[must_use = "ignoring a parse result drops every error this function exists to surface"]
 pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
-    if input.len() > MAX_INPUT_BYTES {
+    parse_json_within(input, MAX_INPUT_BYTES)
+}
+
+fn parse_json_within(input: &str, max_bytes: usize) -> Result<JsonValue, JsonError> {
+    if input.len() > max_bytes {
         return Err(JsonError::new(
             0,
             format!(
-                "input length {} exceeds MAX_INPUT_BYTES ({MAX_INPUT_BYTES})",
+                "input length {} exceeds the {max_bytes} byte limit",
                 input.len()
             ),
         ));
@@ -984,6 +1099,41 @@ impl<'a> Parser<'a> {
             .map_err(|e| JsonError::new(start, format!("integer parse: {e}")))
     }
 
+    fn parse_hex4(&mut self) -> Result<u32, JsonError> {
+        let start = self.pos;
+        let hex = self
+            .bytes
+            .get(start..start + 4)
+            .ok_or_else(|| JsonError::new(start, "incomplete \\u escape".to_string()))?;
+        let mut code = 0;
+        for &byte in hex {
+            let digit = char::from(byte)
+                .to_digit(16)
+                .ok_or_else(|| JsonError::new(start, "invalid \\u hex digits".to_string()))?;
+            code = code * 16 + digit;
+        }
+        self.pos += 4;
+        Ok(code)
+    }
+
+    fn parse_unicode_escape(&mut self) -> Result<char, JsonError> {
+        let start = self.pos;
+        let first = self.parse_hex4()?;
+        let code =
+            if (0xD800..=0xDBFF).contains(&first) && self.bytes[self.pos..].starts_with(b"\\u") {
+                self.pos += 2;
+                let second = self.parse_hex4()?;
+                if !(0xDC00..=0xDFFF).contains(&second) {
+                    return Err(JsonError::new(start, "unpaired \\u surrogate".to_string()));
+                }
+                0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
+            } else {
+                first
+            };
+        char::from_u32(code)
+            .ok_or_else(|| JsonError::new(start, "unpaired \\u surrogate".to_string()))
+    }
+
     fn parse_string(&mut self) -> Result<String, JsonError> {
         self.expect_byte(b'"')?;
         let mut out = String::new();
@@ -1024,38 +1174,7 @@ impl<'a> Parser<'a> {
                             chars_decoded += 1;
                         }
                         b'u' => {
-                            let hex_start = self.pos;
-                            let hex =
-                                self.bytes.get(hex_start..hex_start + 4).ok_or_else(|| {
-                                    JsonError::new(hex_start, "incomplete \\u escape".to_string())
-                                })?;
-                            let hex_str = core::str::from_utf8(hex).map_err(|_| {
-                                JsonError::new(hex_start, "non-ASCII in \\u escape".to_string())
-                            })?;
-                            let code = u32::from_str_radix(hex_str, 16).map_err(|_| {
-                                JsonError::new(hex_start, "invalid \\u hex digits".to_string())
-                            })?;
-                            // The serializer only emits `\uXXXX` for C0
-                            // controls (U+0000..U+001F), which are all
-                            // single-unit BMP scalars. UTF-16 surrogate
-                            // pairs (`U+D800..=U+DFFF`) and any out-of-
-                            // range code unit are rejected here so a
-                            // hand-written snapshot cannot synthesise an
-                            // input the serializer would never emit.
-                            if (0xD800..=0xDFFF).contains(&code) {
-                                return Err(JsonError::new(
-                                    hex_start,
-                                    "surrogate-pair \\u escapes are not supported".to_string(),
-                                ));
-                            }
-                            let ch = char::from_u32(code).ok_or_else(|| {
-                                JsonError::new(
-                                    hex_start,
-                                    "\\u escape is not a valid scalar".to_string(),
-                                )
-                            })?;
-                            out.push(ch);
-                            self.pos += 4;
+                            out.push(self.parse_unicode_escape()?);
                             chars_decoded += 1;
                         }
                         other => {
@@ -1440,6 +1559,10 @@ impl FromJson for Bar {
             Some(v) => Some(BeatGrouping::from_json_value(v)?),
             None => None,
         };
+        let time_signature = match value.get_optional("time_signature") {
+            Some(v) => Some(TimeSignature::from_json_value(v)?),
+            None => None,
+        };
         Ok(Self {
             start,
             end,
@@ -1451,6 +1574,7 @@ impl FromJson for Bar {
             staff_texts,
             system_break_space,
             beat_grouping_override,
+            time_signature,
         })
     }
 }
@@ -1627,7 +1751,8 @@ impl FromJson for ChordRoot {
     fn from_json_value(value: &JsonValue) -> Result<Self, JsonError> {
         let note = extract_root_note(value.get("note")?)?;
         let accidental = Accidental::from_json_value(value.get("accidental")?)?;
-        Ok(Self { note, accidental })
+        Self::new(note, accidental)
+            .ok_or_else(|| JsonError::new(0, format!("invalid root note {note}")))
     }
 }
 

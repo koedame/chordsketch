@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 1276 >>
+<< /Length 1426 >>
 stream
 BT
 0 0 0.5 rg
@@ -57,7 +57,12 @@ ET
 BT
 /F1 13 Tf
 56 718.68 Td
-(Hello world) Tj
+(Hello ) Tj
+ET
+BT
+/F1 13 Tf
+89.23 718.68 Td
+(world) Tj
 ET
 BT
 /F1 13 Tf
@@ -89,7 +94,14 @@ BT
 0 0 1 rg
 /F1 13 Tf
 56 649.68 Td
-(Sing along) Tj
+(Sing a) Tj
+ET
+0 0 0 rg
+BT
+0 0 1 rg
+/F1 13 Tf
+92.85 649.68 Td
+(long) Tj
 ET
 0 0 0 rg
 BT
@@ -145,7 +157,14 @@ BT
 0 0 1 rg
 /F1 13 Tf
 56 523.08 Td
-(Sing along) Tj
+(Sing a) Tj
+ET
+0 0 0 rg
+BT
+0 0 1 rg
+/F1 13 Tf
+92.85 523.08 Td
+(long) Tj
 ET
 0 0 0 rg
 BT
@@ -184,9 +203,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000002139 00000 n 
+0000002289 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-2259
+2409
 %%EOF

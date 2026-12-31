@@ -99,9 +99,9 @@ jobs:
               continue
             fi
 
-            git checkout -b "$HEAD_REF" "origin/$HEAD_REF"
+            git checkout -b "$HEAD_REF" "refs/remotes/origin/$HEAD_REF"
 
-            if git rebase origin/main; then
+            if git rebase refs/remotes/origin/main; then
               echo "Rebase succeeded, pushing..."
               if git push origin "$HEAD_REF" --force-with-lease; then
                 echo "Successfully rebased and pushed PR #$NUMBER"

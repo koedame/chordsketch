@@ -7,9 +7,12 @@ export { ChordDiagram, type ChordDiagramProps } from './chord-diagram';
 export {
   useChordDiagram,
   useChordDiagramPitches,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,
+  type UseChordDiagramOptions,
+  type UseChordDiagramPitchesOptions,
 } from './use-chord-diagram';
 export { ChordStaff, type ChordStaffProps } from './chord-staff';
 export {
@@ -25,8 +28,14 @@ export {
   type ChordRenderFormat,
   type ChordRenderOptions,
   type ChordRenderResult,
+  type UseChordRenderOptions,
 } from './use-chord-render';
-export { Transpose, type TransposeProps } from './transpose';
+export {
+  Transpose,
+  TRANSPOSE_DEFAULT_MAX,
+  TRANSPOSE_DEFAULT_MIN,
+  type TransposeProps,
+} from './transpose';
 export { Capo, type CapoProps } from './capo';
 export {
   computeBestCapoPositions,
@@ -87,6 +96,7 @@ export {
 export {
   useChordproAst,
   type ChordproAstResult,
+  type ChordSketchWarning,
   type ChordproParseOptions,
 } from './use-chordpro-ast';
 export type {
@@ -98,6 +108,7 @@ export type {
   ChordproCommentStyle,
   ChordproDirective,
   ChordproDirectiveKind,
+  ChordproDocument,
   ChordproImageAttributes,
   ChordproLine,
   ChordproLyricsLine,
@@ -278,6 +289,7 @@ export type {
   IrealMusicalSymbol,
   IrealSection,
   IrealSectionLabel,
+  IrealDocument,
   IrealSong,
   IrealTimeSignature,
 } from './ireal-ast';

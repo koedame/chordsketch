@@ -2,11 +2,11 @@
 
 {define: Am keys 0 3 7}
 {define: C keys 0 4 7}
-{define: Dm keys 2 5 9}
-{define: Em keys 4 7 11}
-{define: F keys 5 9 0}
-{define: G keys 7 11 2}
-{define: Bdim keys 11 2 5}
+{define: Dm keys 0 3 7}
+{define: Em keys 0 3 7}
+{define: F keys 0 4 7}
+{define: G keys 0 4 7}
+{define: Bdim keys 0 3 6}
 
 {start_of_verse}
 [Am]Playing on the [C]piano

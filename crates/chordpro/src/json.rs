@@ -1,30 +1,30 @@
-//! Zero-dependency JSON serializer for the ChordPro AST.
+//! JSON form of the ChordPro AST.
 //!
-//! Mirrors the iReal Pro pattern in `chordsketch-ireal::json` so the
-//! `chordsketch-chordpro` crate's zero-dependency policy stays
-//! intact.
+//! [`parse_to_json`] writes the document every language binding returns
+//! from `parseChordpro`: an object carrying [`FORMAT_VERSION`] and one
+//! entry per song. It is a public format, described with its version
+//! policy in
+//! <https://github.com/koedame/chordsketch/blob/main/docs/json-format.md>.
+//! The TypeScript types in `packages/react/src/chordpro-ast.ts` describe
+//! the same shape.
 //!
-//! The serializer exists to expose the parsed AST to the React /
-//! browser surface via `chordsketch-wasm::parseChordpro`, which is
-//! how `@chordsketch/react`'s AST → JSX renderer drives its
-//! preview output.
-//! TypeScript types matching this shape live at
-//! `packages/react/src/chordpro-ast.ts` — keep the two in sync.
+//! Output is compact and the field order follows the AST structs. Strings
+//! escape per RFC 8259 §7. Tagged unions carry their variant in `kind`
+//! (`tag` for directive names) with any payload in `value`.
 //!
-//! # Format
-//!
-//! Compact JSON, no indentation, deterministic field order matching
-//! the AST struct field order. Strings escape per RFC 8259 §7
-//! (mandatory escapes plus `\u{XXXX}` for C0 controls). Tagged
-//! unions encode enum variants with `{"kind":"variant","value":...}`
-//! shape, matching the iReal Pro pattern.
+//! The writer is hand-rolled so the crate keeps no dependencies.
 
 use crate::ast::{
     Chord, ChordDefinition, CommentStyle, Directive, DirectiveKind, ImageAttributes, Line,
     LyricsLine, LyricsSegment, Metadata, Song,
 };
 use crate::chord::{Accidental, ChordDetail, ChordQuality, Note};
+use crate::chord_diagram_impl::canonical_chord_name;
+use crate::config::Config;
 use crate::inline_markup::{SpanAttributes, TextSpan};
+use crate::render_result;
+use crate::song_walk::{ChorusRecall, SongTranspose, TransposedSong};
+use crate::warning::Warning;
 
 mod sealed {
     /// Keeps the JSON traits implementable only inside this crate, so
@@ -49,6 +49,7 @@ impl sealed::Sealed for ImageAttributes {}
 impl sealed::Sealed for ChordDefinition {}
 impl sealed::Sealed for Directive {}
 impl sealed::Sealed for DirectiveKind {}
+impl sealed::Sealed for TransposedSong {}
 
 /// Anything that knows how to write itself as JSON into a `String`
 /// buffer.
@@ -212,6 +213,107 @@ impl ToJson for Metadata {
     }
 }
 
+impl ToJson for TransposedSong {
+    /// The shape of [`Song`], with the display data that depends on a line's
+    /// position added to directive lines: `soundingKey` on a `{key}` that
+    /// sounds in another key, and `recall` on a `{chorus}` that sounds
+    /// different from its definition.
+    fn to_json(&self, out: &mut String) {
+        out.push('{');
+        write_walked_song(out, self, 1);
+        out.push('}');
+    }
+}
+
+/// Write the `metadata` and `lines` members of a song whose first line is
+/// line `first_line` of the source.
+fn write_walked_song(out: &mut String, walked: &TransposedSong, first_line: usize) {
+    out.push_str("\"metadata\":");
+    walked.song.metadata.to_json(out);
+    out.push_str(",\"lines\":[");
+    for (index, line) in walked.song.lines.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let recall = walked
+            .chorus_recalls
+            .get(&index)
+            .map(|recall| (recall, first_line + recall.start));
+        write_walked_line(out, line, walked.sounding_keys.get(&index), recall);
+    }
+    out.push(']');
+    write_diagrams_off(out, walked);
+}
+
+fn write_diagrams_off(out: &mut String, walked: &TransposedSong) {
+    let off = walked.song.diagrams_off();
+    if off.is_empty() {
+        return;
+    }
+    let defined = walked.song.lines.iter().filter_map(|line| match line {
+        Line::Directive(directive)
+            if matches!(
+                directive.kind,
+                DirectiveKind::Define | DirectiveKind::ChordDirective
+            ) =>
+        {
+            let value = directive.value.as_deref()?;
+            Some(ChordDefinition::parse_value(value).name)
+        }
+        _ => None,
+    });
+    let mut names: Vec<String> = Vec::new();
+    for name in walked.used_chord_names().into_iter().chain(defined) {
+        if off.contains(&canonical_chord_name(&name)) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    out.push_str(",\"diagramsOff\":");
+    write_str_array(out, &names);
+}
+
+fn write_walked_line(
+    out: &mut String,
+    line: &Line,
+    sounding_key: Option<&String>,
+    recall: Option<(&ChorusRecall, usize)>,
+) {
+    let Line::Directive(directive) = line else {
+        line.to_json(out);
+        return;
+    };
+    out.push_str("{\"kind\":\"directive\",\"value\":{");
+    write_directive_fields(out, directive);
+    if let Some(key) = sounding_key {
+        out.push_str(",\"soundingKey\":");
+        write_str(out, key);
+    }
+    if let Some((recall, start_line)) = recall {
+        out.push_str(",\"recall\":{\"startLine\":");
+        out.push_str(&start_line.to_string());
+        out.push_str(",\"lines\":[");
+        for (index, line) in recall.lines.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            write_walked_line(out, line, recall.sounding_keys.get(&index), None);
+        }
+        out.push_str("]}");
+    }
+    out.push_str("}}");
+}
+
+fn write_directive_fields(out: &mut String, directive: &Directive) {
+    out.push_str("\"name\":");
+    write_str(out, &directive.name);
+    out.push_str(",\"value\":");
+    write_opt_str(out, &directive.value);
+    out.push_str(",\"kind\":");
+    directive.kind.to_json(out);
+    out.push_str(",\"selector\":");
+    write_opt_str(out, &directive.selector);
+}
+
 // ---------------------------------------------------------------------------
 // Line + CommentStyle
 // ---------------------------------------------------------------------------
@@ -232,6 +334,10 @@ impl ToJson for Line {
                 out.push_str("\"kind\":\"comment\",\"style\":");
                 style.to_json(out);
                 out.push_str(",\"text\":");
+                write_str(out, text);
+            }
+            Line::SourceComment(text) => {
+                out.push_str("\"kind\":\"sourceComment\",\"text\":");
                 write_str(out, text);
             }
             Line::Empty => {
@@ -482,6 +588,8 @@ impl ToJson for ChordDefinition {
         write_opt_str(out, &self.display);
         out.push_str(",\"format\":");
         write_opt_str(out, &self.format);
+        out.push_str(",\"diagram\":");
+        write_opt_str(out, &self.diagram);
         out.push_str(",\"raw\":");
         write_opt_str(out, &self.raw);
         out.push_str(",\"transposable\":");
@@ -497,14 +605,7 @@ impl ToJson for ChordDefinition {
 impl ToJson for Directive {
     fn to_json(&self, out: &mut String) {
         out.push('{');
-        out.push_str("\"name\":");
-        write_str(out, &self.name);
-        out.push_str(",\"value\":");
-        write_opt_str(out, &self.value);
-        out.push_str(",\"kind\":");
-        self.kind.to_json(out);
-        out.push_str(",\"selector\":");
-        write_opt_str(out, &self.selector);
+        write_directive_fields(out, self);
         out.push('}');
     }
 }
@@ -665,6 +766,135 @@ impl ToJson for DirectiveKind {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Source to JSON
+// ---------------------------------------------------------------------------
+
+/// The `formatVersion` of the documents [`parse_to_json`] writes.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// A ChordPro source parsed into the AST JSON, as [`parse_to_json`] returns it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ParsedJson {
+    /// The AST JSON document:
+    /// `{"formatVersion":1,"songs":[<song>,...]}`.
+    pub json: String,
+    /// What the lenient parser and the transposition walk reported.
+    pub warnings: Vec<Warning>,
+}
+
+/// Parse ChordPro source into the AST JSON document.
+///
+/// The document holds one song per `{new_song}` section, split the way the
+/// renderers split the source. Each song is transposed on its own:
+/// `transpose` and the transposition of `config`, `{transpose}` and `{capo}`
+/// reach the AST as they reach the renderers. `{key}` values that can be read
+/// as a key are written in their canonical spelling. Directives and sections
+/// with a selector that `config` does not select are left out, as
+/// [`apply_selectors`](crate::selector::apply_selectors) does.
+///
+/// Every line of a song keeps its place: `lines[i]` of a song is line
+/// `firstLine + i` of `input`, and a line that cannot be parsed is written as
+/// an empty line and reported in the warnings.
+#[must_use]
+pub fn parse_to_json(input: &str, config: &Config, transpose: i8) -> ParsedJson {
+    let parsed =
+        crate::parser::parse_multi_lenient_with_options(input, &crate::ParseOptions::default());
+    let mut warnings = Vec::new();
+    for error in parsed.results.iter().flat_map(|result| &result.errors) {
+        render_result::push_warning(&mut warnings, Warning::from(error));
+    }
+
+    let mut json = format!("{{\"formatVersion\":{FORMAT_VERSION},\"songs\":[");
+    for (index, result) in parsed.results.into_iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        write_document_song(&mut json, result, config, transpose, &mut warnings);
+    }
+    json.push_str("]}");
+    ParsedJson { json, warnings }
+}
+
+/// Write one song of the [`parse_to_json`] document.
+fn write_document_song(
+    out: &mut String,
+    result: crate::parser::ParseResult,
+    config: &Config,
+    transpose: i8,
+    warnings: &mut Vec<Warning>,
+) {
+    let mut song = result.song;
+    for (inserted, index) in result.skipped_lines.into_iter().enumerate() {
+        song.lines.insert(index + inserted, Line::Empty);
+    }
+    let mut song = crate::selector::apply_selectors(&song, config).into_owned();
+    canonicalize_key_directives(&mut song);
+    render_result::validate_capo(&song, warnings);
+    render_result::validate_keys(&song, warnings);
+    render_result::validate_ambiguous_chords(&song, warnings);
+    crate::song_walk::unclosed_sections(&song, warnings);
+    let transpose_at_top = SongTranspose::new(&song, config, transpose, warnings);
+    let walked = crate::song_walk::transpose_walk(&song, transpose_at_top.clone(), warnings);
+    let transposed_key = sounding_primary_key(&song, &walked, &transpose_at_top);
+
+    out.push_str("{\"firstLine\":");
+    out.push_str(&result.first_line.to_string());
+    out.push_str(",\"transposedKey\":");
+    write_opt_str(out, &transposed_key);
+    out.push(',');
+    write_walked_song(out, &walked, result.first_line);
+    out.push('}');
+}
+
+/// The song-primary `{key}` as displayed at the position that declares it.
+fn sounding_primary_key(
+    song: &Song,
+    walked: &TransposedSong,
+    transpose_at_top: &SongTranspose,
+) -> Option<String> {
+    let declaration = song.lines.iter().rposition(
+        |line| matches!(line, Line::Directive(d) if d.kind == DirectiveKind::Key && d.value.is_some()),
+    );
+    if let Some(index) = declaration {
+        return walked.sounding_keys.get(&index).cloned();
+    }
+    let top = transpose_at_top.at(&song.metadata);
+    let authored = song.metadata.key.as_deref()?;
+    top.key(authored)
+        .filter(|sounding| !top.is_identity() && sounding != authored)
+}
+
+/// Write every `{key}` value, and `metadata.key` / `keys`, in its canonical
+/// spelling (`Gm` and `Gmin` become `G minor`). Values that are not keys (chord
+/// extensions, no note-letter root) are left as written.
+fn canonicalize_key_directives(song: &mut Song) {
+    fn canon(v: &str) -> Option<String> {
+        crate::parse_key(v).map(|k| k.to_string())
+    }
+    for line in &mut song.lines {
+        if let Line::Directive(directive) = line {
+            let is_key = match &directive.kind {
+                DirectiveKind::Key => true,
+                DirectiveKind::Meta(name) => name.eq_ignore_ascii_case("key"),
+                _ => false,
+            };
+            if is_key && let Some(canonical) = directive.value.as_deref().and_then(canon) {
+                directive.value = Some(canonical);
+            }
+        }
+    }
+    if let Some(canonical) = song.metadata.key.as_deref().and_then(canon) {
+        song.metadata.key = Some(canonical);
+    }
+    for entry in &mut song.metadata.keys {
+        if let Some(canonical) = canon(entry) {
+            *entry = canonical;
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -935,13 +1165,117 @@ mod tests {
         let mut def = ChordDefinition::parse_value("Am keys 0 3 7");
         assert_eq!(
             def.to_json_string(),
-            r#"{"name":"Am","keys":[0,3,7],"copy":null,"copyall":null,"display":null,"format":null,"raw":null,"transposable":false}"#
+            r#"{"name":"Am","keys":[0,3,7],"copy":null,"copyall":null,"display":null,"format":null,"diagram":null,"raw":null,"transposable":false}"#
         );
         def.transposable = true;
         def.keys = None;
         assert_eq!(
             def.to_json_string(),
-            r#"{"name":"Am","keys":null,"copy":null,"copyall":null,"display":null,"format":null,"raw":null,"transposable":true}"#
+            r#"{"name":"Am","keys":null,"copy":null,"copyall":null,"display":null,"format":null,"diagram":null,"raw":null,"transposable":true}"#
         );
+    }
+
+    #[test]
+    fn a_transposed_song_carries_the_keys_and_recalls_that_depend_on_position() {
+        let song = crate::parse(
+            "{start_of_chorus}\n{key: C}\n[C]La\n{end_of_chorus}\n{transpose: 3f}\n{chorus}",
+        )
+        .unwrap();
+        let top = crate::song_walk::SongTranspose::new(
+            &song,
+            &crate::config::Config::empty(),
+            0,
+            &mut Vec::new(),
+        );
+        let json = crate::song_walk::transpose_walk(&song, top, &mut Vec::new()).to_json_string();
+        assert!(json.contains("\"recall\":{\"startLine\":2,\"lines\":["));
+        assert!(json.contains("\"soundingKey\":\"Eb major\""));
+        assert!(json.contains("\"name\":\"Eb\""));
+    }
+    #[test]
+    fn parse_to_json_reports_the_transposed_key_and_the_warnings() {
+        let parsed = parse_to_json("{key: C}\n{capo: 99}\n[C]Hi", &Config::defaults(), 2);
+        assert!(parsed.json.contains("\"transposedKey\":\"D major\""));
+        assert!(
+            parsed
+                .warnings
+                .iter()
+                .any(|w| w.kind.as_str() == "invalid-capo")
+        );
+        assert!(parsed.json.contains("\"soundingKey\":\"D major\""));
+    }
+
+    #[test]
+    fn a_source_is_written_as_a_versioned_document_of_every_song() {
+        let parsed = parse_to_json("[C]a\n{new_song}\nb", &Config::defaults(), 0);
+        let metadata = concat!(
+            r#"{"title":null,"subtitles":[],"artists":[],"composers":[],"lyricists":[],"#,
+            r#""album":null,"year":null,"key":null,"keys":[],"tempo":null,"tempos":[],"#,
+            r#""time":null,"times":[],"capo":null,"sortTitle":null,"sortArtist":null,"#,
+            r#""arrangers":[],"copyright":null,"duration":null,"tags":[],"custom":[]}"#,
+        );
+        let expected = format!(
+            concat!(
+                r#"{{"formatVersion":1,"songs":["#,
+                r#"{{"firstLine":1,"transposedKey":null,"metadata":{metadata},"lines":["#,
+                r#"{{"kind":"lyrics","value":{{"segments":[{{"chord":{{"name":"C","detail":"#,
+                r#"{{"root":"C","rootAccidental":null,"quality":"major","extension":null,"#,
+                r#""bassNote":null}},"display":null}},"text":"a","spans":[],"sourceColumn":0}}]}}}}]}},"#,
+                r#"{{"firstLine":3,"transposedKey":null,"metadata":{metadata},"lines":["#,
+                r#"{{"kind":"lyrics","value":{{"segments":[{{"chord":null,"text":"b","#,
+                r#""spans":[],"sourceColumn":null}}]}}}}]}}]}}"#,
+            ),
+            metadata = metadata,
+        );
+        assert_eq!(parsed.json, expected);
+    }
+
+    #[test]
+    fn each_song_of_a_document_is_transposed_by_its_own_directives() {
+        let parsed = parse_to_json(
+            "{key: C}\n{capo: 2}\n[C]a\n{new_song}\n{key: G}\n[G]b",
+            &Config::defaults(),
+            2,
+        );
+        let second = &parsed.json[parsed.json.find("\"firstLine\":5").expect("second song")..];
+        assert!(
+            second.starts_with("\"firstLine\":5,\"transposedKey\":\"A major\""),
+            "{second}"
+        );
+        assert!(second.contains("\"name\":\"A\""), "{second}");
+        assert!(
+            parsed
+                .json
+                .contains("\"firstLine\":1,\"transposedKey\":null")
+        );
+    }
+
+    #[test]
+    fn a_recall_in_a_later_song_names_the_source_line_of_its_chorus() {
+        let parsed = parse_to_json(
+            "a\n{new_song}\n{soc}\n{key: C}\n[C]La\n{eoc}\n{transpose: 3f}\n{chorus}",
+            &Config::defaults(),
+            0,
+        );
+        assert!(
+            parsed.json.contains("\"recall\":{\"startLine\":4,"),
+            "{}",
+            parsed.json
+        );
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_parsed_keeps_its_place_as_an_empty_line() {
+        for broken in ["[Am", "{title"] {
+            let parsed = parse_to_json(&format!("a\n{broken}\nb"), &Config::defaults(), 0);
+            assert!(!parsed.warnings.is_empty(), "{broken}");
+            let lines = &parsed.json[parsed.json.find("\"lines\":[").expect("lines")..];
+            let kinds: Vec<&str> = lines
+                .match_indices("{\"kind\":\"")
+                .map(|(at, open)| &lines[at + open.len()..])
+                .map(|rest| &rest[..rest.find('"').expect("closing quote")])
+                .collect();
+            assert_eq!(kinds, ["lyrics", "empty", "lyrics"], "{broken}");
+        }
     }
 }

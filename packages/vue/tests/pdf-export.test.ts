@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { h } from 'vue';
 
-import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/index';
+import { PDF_EXPORT_DEFAULT_LABEL, PdfExport, usePdfExport } from '../src/pdf';
 import { triggerDownload, type WasmLoader } from '../src/use-pdf-export';
 
 const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF" magic bytes
@@ -10,15 +10,13 @@ const SOURCE = '{title: Test}\n[C]Hello';
 
 interface PdfStub {
   default: ReturnType<typeof vi.fn>;
-  render_pdf: ReturnType<typeof vi.fn>;
-  render_pdf_with_options: ReturnType<typeof vi.fn>;
+  renderPdf: ReturnType<typeof vi.fn>;
 }
 
 function makePdfStub(overrides: Partial<PdfStub> = {}): PdfStub {
   return {
     default: vi.fn(async () => undefined),
-    render_pdf: vi.fn(() => PDF_BYTES),
-    render_pdf_with_options: vi.fn(() => PDF_BYTES),
+    renderPdf: vi.fn(() => PDF_BYTES),
     ...overrides,
   };
 }
@@ -56,8 +54,7 @@ describe('usePdfExport', () => {
     await exportPdf(SOURCE, 'song.pdf');
 
     expect(stub.default).toHaveBeenCalledTimes(1);
-    expect(stub.render_pdf).toHaveBeenCalledWith(SOURCE);
-    expect(stub.render_pdf_with_options).not.toHaveBeenCalled();
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, undefined);
     expect(click).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake');
     // The anchor is removed after the click — no stray node is left.
@@ -71,8 +68,7 @@ describe('usePdfExport', () => {
     const { exportPdf } = usePdfExport(makePdfLoader(stub));
 
     await exportPdf(SOURCE, 'song.pdf', { transpose: 2 });
-    expect(stub.render_pdf_with_options).toHaveBeenCalledWith(SOURCE, { transpose: 2 });
-    expect(stub.render_pdf).not.toHaveBeenCalled();
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, { transpose: 2 });
   });
 
   test('an empty options object still takes the plain export', async () => {
@@ -80,12 +76,12 @@ describe('usePdfExport', () => {
     const { exportPdf } = usePdfExport(makePdfLoader(stub));
 
     await exportPdf(SOURCE, 'song.pdf', {});
-    expect(stub.render_pdf).toHaveBeenCalledTimes(1);
+    expect(stub.renderPdf).toHaveBeenCalledTimes(1);
   });
 
   test('a render failure sets the error ref and rejects', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -106,7 +102,7 @@ describe('usePdfExport', () => {
 
     await expect(exportPdf(SOURCE, 'song.pdf')).rejects.toThrow('offline');
     await expect(exportPdf(SOURCE, 'song.pdf')).resolves.toBeUndefined();
-    expect(stub.render_pdf).toHaveBeenCalledTimes(1);
+    expect(stub.renderPdf).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -131,7 +127,7 @@ describe('PdfExport', () => {
     await wrapper.get('button').trigger('click');
     await flushPromises();
 
-    expect(stub.render_pdf).toHaveBeenCalledWith(SOURCE);
+    expect(stub.renderPdf).toHaveBeenCalledWith(SOURCE, undefined);
     expect(wrapper.emitted('exported')).toEqual([['song.pdf']]);
   });
 
@@ -176,7 +172,7 @@ describe('PdfExport', () => {
 
   test('renders an inline alert and emits error when the render rejects', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -195,7 +191,7 @@ describe('PdfExport', () => {
 
   test('an empty error slot suppresses the inline alert', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });
@@ -211,7 +207,7 @@ describe('PdfExport', () => {
 
   test('fallthrough attributes land on the button in both branches', async () => {
     const stub = makePdfStub({
-      render_pdf: vi.fn(() => {
+      renderPdf: vi.fn(() => {
         throw new Error('render failed');
       }),
     });

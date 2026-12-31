@@ -127,6 +127,16 @@ fn convert_to_musicxml_with_several_inputs_exits_2() {
 // --- 65: the input data is wrong ---
 
 #[test]
+fn converting_two_songs_to_one_musicxml_file_exits_65() {
+    chordsketch()
+        .args(["convert", "--to", "musicxml", "-"])
+        .write_stdin("{title: A}\n[C]one\n{new_song}\n{title: B}\n[G]two\n")
+        .assert()
+        .code(65)
+        .stdout("");
+}
+
+#[test]
 fn a_chordpro_parse_error_exits_65() {
     chordsketch().arg(fixture("invalid.cho")).assert().code(65);
 }
@@ -171,6 +181,20 @@ fn convert_with_malformed_musicxml_exits_65() {
 #[test]
 fn a_missing_input_file_exits_66() {
     chordsketch().arg(missing_path()).assert().code(66);
+}
+
+#[test]
+fn a_missing_input_file_exits_66_whatever_the_output_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["out.svg", "out.pdf", "out.txt"] {
+        chordsketch()
+            .arg(missing_path())
+            .arg("-o")
+            .arg(dir.path().join(name))
+            .assert()
+            .code(66);
+        assert!(!dir.path().join(name).exists(), "{name}");
+    }
 }
 
 #[test]

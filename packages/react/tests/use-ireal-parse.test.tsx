@@ -5,7 +5,7 @@ import {
   useIrealParse,
   type IrealWasmLoader,
 } from '../src/use-ireal-parse';
-import type { IrealSong } from '../src/ireal-ast';
+import { documentOf } from './ireal-document';
 
 interface ParserStub {
   default: ReturnType<typeof vi.fn>;
@@ -17,7 +17,7 @@ function makeStub(): ParserStub {
     default: vi.fn(async () => undefined),
     parseIrealb: vi.fn(
       () =>
-        JSON.stringify({
+        documentOf({
           title: 'Test',
           composer: null,
           style: null,
@@ -29,7 +29,7 @@ function makeStub(): ParserStub {
           tempo: null,
           transpose: 0,
           sections: [],
-        } satisfies IrealSong),
+        }),
     ),
   };
 }
@@ -39,14 +39,14 @@ function makeLoader(stub: ParserStub): IrealWasmLoader {
 }
 
 describe('useIrealParse', () => {
-  test('returns song after wasm + parse resolve', async () => {
+  test('returns the document after wasm + parse resolve', async () => {
     const stub = makeStub();
     const { result } = renderHook(() =>
       useIrealParse('irealb://demo', makeLoader(stub)),
     );
     expect(result.current.loading).toBe(true);
-    await waitFor(() => expect(result.current.song).not.toBeNull());
-    expect(result.current.song?.title).toBe('Test');
+    await waitFor(() => expect(result.current.ast).not.toBeNull());
+    expect(result.current.ast?.songs[0]?.title).toBe('Test');
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
   });
@@ -55,11 +55,11 @@ describe('useIrealParse', () => {
     const stub = makeStub();
     const { result } = renderHook(() => useIrealParse('', makeLoader(stub)));
     expect(result.current.loading).toBe(false);
-    expect(result.current.song).toBeNull();
+    expect(result.current.ast).toBeNull();
     // Allow effect to settle — it still runs but takes the empty path.
     await waitFor(() => expect(stub.default).toHaveBeenCalled());
     expect(stub.parseIrealb).not.toHaveBeenCalled();
-    expect(result.current.song).toBeNull();
+    expect(result.current.ast).toBeNull();
   });
 
   test('parseIrealb failure surfaces via error state', async () => {
@@ -72,7 +72,7 @@ describe('useIrealParse', () => {
     );
     await waitFor(() => expect(result.current.error).not.toBeNull());
     expect(result.current.error?.message).toBe('bad URL');
-    expect(result.current.song).toBeNull();
+    expect(result.current.ast).toBeNull();
   });
 
   test('JSON.parse failure surfaces with an "Invalid AST JSON" prefix', async () => {
@@ -90,7 +90,7 @@ describe('useIrealParse', () => {
     );
   });
 
-  test('keeps previous song visible when a later parse fails (UX promise)', async () => {
+  test('keeps the previous document visible when a later parse fails (UX promise)', async () => {
     // The hook's load-bearing UX claim: a transient invalid edit
     // does not blank the preview.
     const stub = makeStub();
@@ -99,14 +99,14 @@ describe('useIrealParse', () => {
         useIrealParse(source, makeLoader(stub)),
       { initialProps: { source: 'irealb://first' } },
     );
-    await waitFor(() => expect(result.current.song?.title).toBe('Test'));
+    await waitFor(() => expect(result.current.ast?.songs[0]?.title).toBe('Test'));
     stub.parseIrealb.mockImplementation(() => {
       throw new Error('boom');
     });
     rerender({ source: 'irealb://broken' });
     await waitFor(() => expect(result.current.error?.message).toBe('boom'));
-    // Stale song still visible.
-    expect(result.current.song?.title).toBe('Test');
+    // Stale document still visible.
+    expect(result.current.ast?.songs[0]?.title).toBe('Test');
   });
 
   test('wasm-init failure surfaces via error state', async () => {
@@ -147,6 +147,6 @@ describe('useIrealParse', () => {
     resolveLoader(stub as unknown as LoaderResult);
     // loading must settle to false (not stuck).
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.song).toBeNull();
+    expect(result.current.ast).toBeNull();
   });
 });

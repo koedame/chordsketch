@@ -15,6 +15,7 @@ import {
   type IrealKeyMode,
   type IrealSection,
   type IrealSectionLabel,
+  type IrealDocument,
   type IrealSong,
 } from './ireal-ast';
 import {
@@ -58,12 +59,12 @@ const defaultLoader: IrealBarGridLoader = () =>
 export interface IrealBarGridProps {
   /** Current `irealb://` URL. When this prop changes between renders
    * (and does not match the URL the editor last emitted via
-   * `onChange`), the editor re-parses and resets its internal AST. */
+   * `onSourceChange`), the editor re-parses and resets its internal AST. */
   source: string;
   /** Called whenever the user edits a field. Receives the
    * newly-serialised `irealb://` URL. Omit to drive the editor in
    * read-only mode. */
-  onChange?: (url: string) => void;
+  onSourceChange?: (url: string) => void;
   /** Force read-only display. When `true`, all form fields render
    * with `disabled` and the URL textarea is `readOnly`. */
   readOnly?: boolean;
@@ -101,7 +102,11 @@ export interface IrealBarGridProps {
   confirmDeleteSection?: (label: IrealSectionLabel) => boolean;
   /** Optional loader override.
    * @internal */
-  loader?: IrealBarGridLoader;
+  wasmLoader?: IrealBarGridLoader;
+}
+
+function makeEmptyDocument(): IrealDocument {
+  return { formatVersion: 1, name: null, songs: [makeEmptySong()] };
 }
 
 /** Default empty song. Matches `makeEmptySong` in
@@ -178,7 +183,7 @@ const TIME_DENOMINATORS = [2, 4, 8] as const;
  */
 export function IrealBarGrid({
   source,
-  onChange,
+  onSourceChange,
   readOnly = false,
   className,
   style,
@@ -187,13 +192,13 @@ export function IrealBarGrid({
   showBars = true,
   promptSectionLabel = defaultPromptSectionLabel,
   confirmDeleteSection = defaultConfirmDeleteSection,
-  loader = defaultLoader,
+  wasmLoader = defaultLoader,
 }: IrealBarGridProps): JSX.Element {
   const wasmRef = useRef<IrealBarGridWasm | null>(null);
-  const loaderRef = useRef(loader);
-  loaderRef.current = loader;
+  const loaderRef = useRef(wasmLoader);
+  loaderRef.current = wasmLoader;
 
-  // Tracks the URL we last emitted via `onChange`, so an incoming
+  // Tracks the URL we last emitted via `onSourceChange`, so an incoming
   // `source` prop matching it is recognised as our own echo and
   // does not trigger a re-parse (which would discard pending local
   // typing on a debounce path). `null` is the "have not emitted
@@ -203,7 +208,8 @@ export function IrealBarGrid({
   // state on first run.
   const lastEmittedRef = useRef<string | null>(null);
 
-  const [song, setSong] = useState<IrealSong | null>(null);
+  const [chart, setChart] = useState<IrealDocument | null>(null);
+  const song = chart?.songs[0] ?? null;
   const [error, setError] = useState<Error | null>(null);
   const [urlDraft, setUrlDraft] = useState<string>(source);
   // True while the user is actively typing in the URL textarea
@@ -239,15 +245,15 @@ export function IrealBarGrid({
         urlDirtyRef.current = false;
         if (source.length === 0) {
           if (cancelled) return;
-          setSong(makeEmptySong());
+          setChart(makeEmptyDocument());
           setError(null);
           setUrlDraft('');
           return;
         }
         const json = wasmRef.current.parseIrealb(source);
-        let parsed: IrealSong;
+        let parsed: IrealDocument;
         try {
-          parsed = JSON.parse(json) as IrealSong;
+          parsed = JSON.parse(json) as IrealDocument;
         } catch (jsonError) {
           throw new Error(
             `Invalid AST JSON from @chordsketch/wasm.parseIrealb: ${
@@ -256,7 +262,7 @@ export function IrealBarGrid({
           );
         }
         if (cancelled) return;
-        setSong(parsed);
+        setChart(parsed);
         setError(null);
         setUrlDraft(source);
       } catch (e) {
@@ -270,12 +276,12 @@ export function IrealBarGrid({
     };
   }, [source]);
 
-  const emit = useCallback(
-    (next: IrealSong): void => {
+  const emitChart = useCallback(
+    (next: IrealDocument): void => {
       const wasm = wasmRef.current;
       if (wasm === null) {
         // Wasm has not finished loading. We deliberately do NOT
-        // apply the optimistic `setSong(next)` because the
+        // apply the optimistic `setChart(next)` because the
         // subsequent serialise would not run, leaving the
         // displayed form state ahead of the URL the parent sees.
         // The form fields disable themselves until wasm is ready
@@ -289,14 +295,14 @@ export function IrealBarGrid({
         url = wasm.serializeIrealb(JSON.stringify(next));
       } catch (e) {
         // Serialise failed — do NOT commit the optimistic
-        // `setSong(next)` because the parent will never see the
+        // `setChart(next)` because the parent will never see the
         // matching URL, leaving the displayed editor diverged
         // from the controlled `source` prop. Surface the error
         // and leave the previously-stable song state untouched.
         setError(e instanceof Error ? e : new Error(String(e)));
         return;
       }
-      setSong(next);
+      setChart(next);
       lastEmittedRef.current = url;
       // Clear any sticky external-parse error once a local edit
       // successfully serialises. Without this the fieldset would
@@ -304,9 +310,17 @@ export function IrealBarGrid({
       // `source` because `disabled` is gated on `error !== null`.
       setError(null);
       if (!urlDirtyRef.current) setUrlDraft(url);
-      if (onChange !== undefined) onChange(url);
+      if (onSourceChange !== undefined) onSourceChange(url);
     },
-    [onChange],
+    [onSourceChange],
+  );
+
+  const emit = useCallback(
+    (next: IrealSong): void => {
+      if (chart === null) return;
+      emitChart({ ...chart, songs: [next, ...chart.songs.slice(1)] });
+    },
+    [chart, emitChart],
   );
 
   const handleUrlChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>): void => {
@@ -320,15 +334,14 @@ export function IrealBarGrid({
     if (wasm === null) return;
     const value = urlDraft.trim();
     if (value.length === 0) {
-      const empty = makeEmptySong();
-      emit(empty);
+      emitChart(makeEmptyDocument());
       return;
     }
     try {
       const json = wasm.parseIrealb(value);
-      let parsed: IrealSong;
+      let parsed: IrealDocument;
       try {
-        parsed = JSON.parse(json) as IrealSong;
+        parsed = JSON.parse(json) as IrealDocument;
       } catch (jsonError) {
         throw new Error(
           `Invalid AST JSON from @chordsketch/wasm.parseIrealb: ${
@@ -336,11 +349,11 @@ export function IrealBarGrid({
           }`,
         );
       }
-      emit(parsed);
+      emitChart(parsed);
     } catch (e) {
       setError(e instanceof Error ? e : new Error(String(e)));
     }
-  }, [emit, urlDraft]);
+  }, [emitChart, urlDraft]);
 
   const errorNode = useMemo<ReactNode>(() => {
     if (error === null) return null;
@@ -361,7 +374,7 @@ export function IrealBarGrid({
   // overwrites the broken one the parent passed in — and the user
   // who pasted the malformed URL would have no signal that their
   // edit lost their original input.
-  const disabled = readOnly || onChange === undefined || error !== null;
+  const disabled = readOnly || onSourceChange === undefined || error !== null;
 
   // Roving-tabindex active bar (#2368 sister-site). `null` for an
   // empty chart (no Tab stop in the grid until a bar exists).

@@ -106,30 +106,46 @@
 
 #![forbid(unsafe_code)]
 
+mod annotations;
 mod barlines;
 mod bravura;
 mod chord_typography;
+mod fit;
+#[cfg(any(feature = "png", feature = "pdf"))]
+mod fonts;
 mod layout;
 mod markers;
+mod metrics;
 mod music_symbols;
+#[cfg(all(test, any(feature = "png", feature = "pdf")))]
+mod overlap_tests;
 mod page;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 #[cfg(feature = "png")]
 pub mod png;
+mod stack;
 mod staff_texts;
 mod svg;
 
-use chordsketch_ireal::{BarChord, BarChordKind, ChordSize, IrealSong};
+use chordsketch_ireal::{BarChord, BarChordKind, BarLine, ChordSize, IrealSong, TimeSignature};
 
-pub use chord_typography::{ChordTypography, SpanKind, TypographySpan, chord_to_typography};
+pub use chord_typography::{
+    CHORD_TYPOGRAPHY_FORMAT_VERSION, ChordTypography, SpanKind, TypographySpan,
+    chord_to_typography, chord_typography_json,
+};
+use fit::{Fonts, width_attr};
 use layout::{BarCoord, Layout, compute_layout};
-use page::{MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};
+use metrics::{Face, text_width};
+use page::{GRID_TOP, MARGIN_X, MARGIN_Y, PAGE_HEIGHT, PAGE_WIDTH};
 
-/// Layout values the crate's own tests read. **Not public API**: anything
-/// here may change or disappear in any release.
+/// Layout values the crate's own tests read, and helpers the other crates
+/// of this repository share. **Not public API**: anything here may change or
+/// disappear in any release.
 #[doc(hidden)]
 pub mod internal {
+    pub use crate::stack::render_svg_stack;
+
     pub use crate::page::{
         BAR_ROW_HEIGHT, BARS_PER_ROW, CHORD_FONT_SIZE_BASE, CHORD_FONT_SIZE_BASE_SMALL,
         CHORD_FONT_SIZE_SUPERSCRIPT, GRID_TOP, HEADER_BAND_HEIGHT, MARGIN_X, MARGIN_Y, MAX_BARS,
@@ -164,18 +180,31 @@ pub struct RenderOptions {}
 /// the y-coordinate arithmetic.
 #[must_use = "rendering produces a string the caller is expected to consume"]
 pub fn render_svg(song: &IrealSong, _options: &RenderOptions) -> String {
-    let layout = compute_layout(song);
-    let mut out = String::new();
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    svg_document(song, Fonts::Viewer)
+}
+
+pub(crate) fn svg_document(song: &IrealSong, fonts: Fonts) -> String {
+    let mut out = String::from(XML_DECLARATION);
+    write_chart(&mut out, song, None, fonts);
+    out
+}
+
+const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+
+/// Writes the `<svg>` element of one chart. `top` places it inside an outer
+/// SVG document.
+fn write_chart(out: &mut String, song: &IrealSong, top: Option<u64>, fonts: Fonts) {
+    let mut layout = compute_layout(song);
+    annotations::make_room(song, &mut layout);
+    let position = top.map_or_else(String::new, |y| format!("y=\"{y}\" "));
     out.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{PAGE_WIDTH}\" \
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" {position}width=\"{PAGE_WIDTH}\" \
 height=\"{PAGE_HEIGHT}\" viewBox=\"0 0 {PAGE_WIDTH} {PAGE_HEIGHT}\">\n"
     ));
-    write_page_frame(&mut out);
-    write_header(&mut out, song);
-    write_grid(&mut out, song, &layout);
+    write_page_frame(out);
+    write_header(out, song);
+    write_grid(out, song, &layout, fonts);
     out.push_str("</svg>\n");
-    out
 }
 
 fn write_page_frame(out: &mut String) {
@@ -241,28 +270,19 @@ stroke=\"#E8E6EA\" stroke-width=\"1\"/>\n",
     ));
 }
 
-/// Returns `note` if it is in the documented `'A'..='G'` uppercase
-/// ASCII range, otherwise `'?'`. Single source of truth for the
-/// out-of-range fallback shared with
-/// [`crate::chord_typography::chord_to_typography`]'s root / bass
-/// writers, so a future tightening of the rule
-/// only needs to change one site.
-///
-/// The AST documents `root.note` as `'A'..='G'` uppercase ASCII
-/// but the field is `pub` and not validated at construction. A
-/// malformed AST that flows in via direct field assignment still
-/// produces a deterministic, non-malicious string — `'?'` is
-/// visually distinct from any valid one and is unaffected by
-/// [`crate::svg::escape_xml`].
-pub(crate) fn note_glyph_or_fallback(note: char) -> char {
-    if matches!(note, 'A'..='G') { note } else { '?' }
-}
-
-fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
+fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout, fonts: Fonts) {
     if layout.bars.is_empty() && layout.trailing_empties.is_empty() {
         return;
     }
-    out.push_str("  <g class=\"bar-grid\">\n");
+    let scale = annotations::page_scale(song, layout);
+    let shrink = if scale < 1.0 {
+        let dx = PAGE_WIDTH as f32 / 2.0 * (1.0 - scale);
+        let dy = GRID_TOP as f32 * (1.0 - scale);
+        format!(" transform=\"translate({dx:.2} {dy:.2}) scale({scale})\"")
+    } else {
+        String::new()
+    };
+    out.push_str(&format!("  <g class=\"bar-grid\"{shrink}>\n"));
 
     // Group bars by row so we can decide which barline (left/right)
     // to draw per cell. The layout engine already groups via
@@ -275,6 +295,8 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     // its left barline (single by default, or the kind the bar's
     // `start` field declares). The rightmost cell in a row also
     // contributes a right barline at its right edge.
+    let mut meter = song.time_signature;
+    let mut meters = String::new();
     for (idx, cell) in layout.bars.iter().enumerate() {
         let bar = song
             .sections
@@ -295,11 +317,35 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
             .bars
             .get(idx + 1)
             .is_some_and(|next| next.y == cell.y && next.x == cell.x + cell.width);
-        if !next_filled_at_same_y {
+        if !next_filled_at_same_y || end_kind != BarLine::Single {
             out.push_str(&barlines::render_right_barline(cell, end_kind));
         }
+        let change = bar
+            .and_then(|b| b.time_signature)
+            .filter(|&next| next != meter);
+        meter = change.unwrap_or(meter);
+        let mut chord_inset = 0;
+        if idx == 0 || (change.is_some() && cell.x == MARGIN_X) {
+            write_time_signature(&mut meters, meter, cell.x - 14, cell);
+        } else if change.is_some() {
+            let past_dots = if start_kind == BarLine::OpenRepeat {
+                8
+            } else {
+                0
+            };
+            write_time_signature(&mut meters, meter, cell.x + 14 + past_dots, cell);
+            chord_inset = 20 + past_dots;
+        }
         let chords = chords_for_bar(song, cell);
-        write_bar_chord_text(out, cell, chords, song.time_signature.numerator);
+        let dots_left = matches!(start_kind, BarLine::OpenRepeat | BarLine::CloseRepeat);
+        let pad_left = if dots_left && chord_inset == 0 { 6 } else { 0 };
+        let pad_right = match end_kind {
+            BarLine::OpenRepeat | BarLine::CloseRepeat => 9,
+            BarLine::Double | BarLine::Final => 2,
+            _ => 0,
+        };
+        let insets = (chord_inset, pad_left, pad_right);
+        write_bar_chord_text(out, cell, chords, meter.numerator(), insets, fonts);
     }
 
     // Trailing empties stay invisible — the engraved chart
@@ -311,8 +357,7 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     for _empty in &layout.trailing_empties {
         // intentionally empty — see comment above.
     }
-    // Time signature on line 1.
-    write_time_signature(out, song, layout);
+    out.push_str(&meters);
     // Section labels (black-filled square with letter), ending
     // brackets, and music-symbol glyphs all sit ABOVE the cells in
     // the row's gap area. Paint them last so they layer above the
@@ -325,26 +370,16 @@ fn write_grid(out: &mut String, song: &IrealSong, layout: &Layout) {
     // the bar at `*74`; emit after music symbols so an above-the-
     // bar caption can layer correctly when both happen on the same
     // bar.
-    out.push_str(&staff_texts::render_staff_texts(song, layout));
+    out.push_str(&staff_texts::render_staff_texts(song, layout, fonts));
     out.push_str("  </g>\n");
 }
 
-/// Stacked numerator/denominator at the very start of line 1, in
-/// the reserved indent area before the first bar's left barline.
-/// Renders only when the AST carries a non-default time signature
-/// or always — iReal Pro charts always show the time signature on
-/// line 1.
-fn write_time_signature(out: &mut String, song: &IrealSong, layout: &Layout) {
-    let Some(first) = layout.bars.first() else {
-        return;
-    };
-    let num = song.time_signature.numerator;
-    let denom = song.time_signature.denominator;
-    // Centre the digits in the indent area immediately to the left
-    // of the first bar's barline, vertically centred against the
-    // bar's chord row.
-    let cx = first.x - 14;
-    let cy = first.y + first.height / 2;
+/// Stacked numerator/denominator centred on `cx`, against the chord row of
+/// `cell`.
+fn write_time_signature(out: &mut String, meter: TimeSignature, cx: i32, cell: &BarCoord) {
+    let num = meter.numerator();
+    let denom = meter.denominator();
+    let cy = cell.y + cell.height / 2;
     let num_y = cy - 4;
     let denom_y = cy + 14;
     out.push_str(&format!(
@@ -396,7 +431,14 @@ fn chords_for_bar<'a>(song: &'a IrealSong, cell: &BarCoord) -> &'a [BarChord] {
 /// numerator), and emitted as one `<text>` element per chord with
 /// its own `x` anchor. This produces the metric placement the
 /// reference shows without requiring full grid lines.
-fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], beats_per_bar: u8) {
+fn write_bar_chord_text(
+    out: &mut String,
+    cell: &BarCoord,
+    chords: &[BarChord],
+    beats_per_bar: u8,
+    (left_inset, pad_left, pad_right): (i32, i32, i32),
+    fonts: Fonts,
+) {
     if chords.is_empty() {
         return;
     }
@@ -405,9 +447,10 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
     // Inset the beat columns inside the bar so glyphs don't kiss
     // the barlines. 6 px on each side keeps the chord ink clear of
     // the 1 px barline strokes at the bar boundaries.
-    let inner_left = cell.x + 8;
+    let inner_left = cell.x + 8 + left_inset;
     let inner_right = cell.x + cell.width - 4;
     let inner_w = (inner_right - inner_left).max(0);
+    let room = inner_w as f32 / (inner_w + left_inset).max(1) as f32;
     // Chord baseline sits ~62 % of the way down the bar so the
     // engraved cap-line lands roughly at the bar's centre and the
     // descender clears the lower barline area.
@@ -434,58 +477,98 @@ fn write_bar_chord_text(out: &mut String, cell: &BarCoord, chords: &[BarChord], 
     let by_beat = chord_limit <= beats as usize && unique_beats.len() == chord_limit;
     let compact = (chord_limit as i32) > beats || !by_beat;
     let scale_pct: f32 = if compact { 0.7 } else { 1.0 };
-    for (i, bc) in chords.iter().take(chord_limit).enumerate() {
-        let slot = if by_beat {
-            let beat = bc.position.beat.get() as i32;
-            ((beat - 1) * inner_w) / beats
-        } else {
-            ((i as i32) * inner_w) / (chord_limit as i32)
-        };
-        let chord_x = inner_left + slot;
-        let transform_attr = if compact {
-            // SVG transforms compose right-to-left around the
-            // origin: pre-translate to the anchor, scale, then
-            // un-translate so the chord stays centred on its slot.
-            format!(
-                " transform=\"translate({chord_x} 0) scale({scale_pct} 1) translate({negx} 0)\"",
-                negx = -chord_x,
-            )
-        } else {
-            String::new()
-        };
-        // Pick the root font size from the chord's size hint. The
-        // iReal Pro `s` marker stamps `ChordSize::Small` on every
-        // chord between `s` and the next `l` so dense bars stay
-        // legible; the AST carries the hint per-chord so the renderer
-        // can paint each glyph at its own size without losing
-        // granularity.
-        let base = match bc.size {
-            ChordSize::Default => page::CHORD_FONT_SIZE_BASE,
-            ChordSize::Small => page::CHORD_FONT_SIZE_BASE_SMALL,
-        };
+    let scale_pct = (scale_pct * room * 100.0).round() / 100.0;
+    let drawn: Vec<(i32, Option<ChordTypography>, fit::Item)> = chords
+        .iter()
+        .take(chord_limit)
+        .enumerate()
+        .map(|(i, bc)| {
+            let slot = if by_beat {
+                let beat = bc.position.beat.get() as i32;
+                ((beat - 1) * inner_w) / beats
+            } else {
+                ((i as i32) * inner_w) / (chord_limit as i32)
+            };
+            // Pick the root font size from the chord's size hint. The
+            // iReal Pro `s` marker stamps `ChordSize::Small` on every
+            // chord between `s` and the next `l` so dense bars stay
+            // legible; the AST carries the hint per-chord so the renderer
+            // can paint each glyph at its own size without losing
+            // granularity.
+            let base = match bc.size {
+                ChordSize::Default => page::CHORD_FONT_SIZE_BASE,
+                ChordSize::Small => page::CHORD_FONT_SIZE_BASE_SMALL,
+                _ => page::CHORD_FONT_SIZE_BASE,
+            };
+            let typography = (bc.kind != BarChordKind::SlashRepeat)
+                .then(|| chord_typography::chord_to_typography(&bc.chord));
+            let width = match &typography {
+                Some(typography) => chord_width(typography, base),
+                None => text_width("/", Face::Chord, base),
+            };
+            let item = fit::Item {
+                wanted_x: inner_left + slot,
+                width,
+            };
+            (base, typography, item)
+        })
+        .collect();
+    let items: Vec<fit::Item> = drawn.iter().map(|(_, _, item)| *item).collect();
+    let placed = fit::fit(
+        &items,
+        inner_left + pad_left,
+        inner_right - pad_right,
+        scale_pct,
+    );
+    for ((base, typography, item), chord_x) in drawn.iter().zip(&placed.xs) {
+        let transform_attr = fit::narrow_attr(*chord_x, placed.scale);
         // Pause-slash repeats render as a single forward-slash glyph
         // in place of chord typography — the iReal Pro spec's
         // "repeat the preceding chord" cue. The slash sits on the
         // same baseline as a chord root, sized to match, so packed
         // bars like `|C7,p,p,p,|` line up cleanly.
-        if bc.kind == BarChordKind::SlashRepeat {
+        let Some(typography) = typography else {
+            let width_attr = width_attr(fonts, item.width);
             out.push_str(&format!(
                 "    <text x=\"{chord_x}\" y=\"{base_y}\" font-family=\"Roboto, sans-serif\" \
-font-weight=\"700\" font-size=\"{base}\" class=\"chord slash-repeat\"{transform_attr}>/</text>\n",
+font-weight=\"700\" font-size=\"{base}\" class=\"chord slash-repeat\"{width_attr}{transform_attr}>/</text>\n",
             ));
             continue;
-        }
+        };
+        let mut spans = String::new();
+        let unused_advance = write_chord_spans(&mut spans, typography, *base);
+        let width_attr = width_attr(fonts, item.width - unused_advance as f32);
         out.push_str(&format!(
             "    <text x=\"{chord_x}\" y=\"{base_y}\" font-family=\"Roboto, sans-serif\" \
-font-weight=\"700\" font-size=\"{base}\" class=\"chord\"{transform_attr}>",
+font-weight=\"700\" font-size=\"{base}\" class=\"chord\"{width_attr}{transform_attr}>{spans}</text>\n",
         ));
-        let typography = chord_typography::chord_to_typography(&bc.chord);
-        write_chord_spans(out, &typography, base);
-        out.push_str("</text>\n");
     }
 }
 
-fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: i32) {
+const STACKED_QUALITY_FONT_SIZE: i32 = 13;
+const STACKED_QUALITY_DY: (i32, i32) = (-7, 5);
+
+fn chord_width(typography: &ChordTypography, base_size: i32) -> f32 {
+    let sized = |size: i32| (base_size * size) / page::CHORD_FONT_SIZE_BASE;
+    typography
+        .spans
+        .iter()
+        .map(|span| {
+            let size = match span.kind {
+                SpanKind::Accidental => sized(page::CHORD_FONT_SIZE_ACCIDENTAL),
+                SpanKind::Extension if span.text.contains('|') => sized(STACKED_QUALITY_FONT_SIZE),
+                SpanKind::Extension => sized(page::CHORD_FONT_SIZE_SUPERSCRIPT),
+                _ => base_size,
+            };
+            span.text
+                .split('|')
+                .map(|line| text_width(line, Face::Chord, size))
+                .fold(0.0, f32::max)
+        })
+        .sum()
+}
+
+fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: i32) -> i32 {
     // Cumulative `dy` cursor position. SVG `dy` is relative to the
     // previous span's baseline, so each transition between baseline
     // states must emit the inverse of the previous shift before
@@ -504,8 +587,13 @@ fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: 
     let ext_size = (base_size * page::CHORD_FONT_SIZE_SUPERSCRIPT) / page::CHORD_FONT_SIZE_BASE;
     let acc_dy = (base_size * page::CHORD_ACCIDENTAL_DY) / page::CHORD_FONT_SIZE_BASE;
     let qual_dy = (base_size * page::CHORD_QUALITY_DY) / page::CHORD_FONT_SIZE_BASE;
+    let mut pending_dx = 0;
     for span in &typography.spans {
         let escaped = svg::escape_xml(&span.text);
+        let dx_attr = match std::mem::take(&mut pending_dx) {
+            0 => String::new(),
+            dx => format!(" dx=\"{dx}\""),
+        };
         match span.kind {
             SpanKind::Root => {
                 let restore = -current_dy;
@@ -529,6 +617,25 @@ fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: 
                 ));
                 current_dy = target;
             }
+            SpanKind::Extension if span.text.contains('|') => {
+                let sized = |v: i32| (base_size * v) / page::CHORD_FONT_SIZE_BASE;
+                let size = sized(STACKED_QUALITY_FONT_SIZE);
+                let (upper_dy, lower_dy) =
+                    (sized(STACKED_QUALITY_DY.0), sized(STACKED_QUALITY_DY.1));
+                let (upper, lower) = span.text.split_once('|').unwrap_or((&span.text, ""));
+                let upper_width = text_width(upper, Face::Chord, size).round() as i32;
+                let lower_width = text_width(lower, Face::Chord, size).round() as i32;
+                out.push_str(&format!(
+                    "<tspan class=\"chord-ext\" font-size=\"{size}\" dy=\"{dy}\">{upper}</tspan>\
+<tspan class=\"chord-ext\" font-size=\"{size}\" dx=\"-{upper_width}\" dy=\"{down}\">{lower}</tspan>",
+                    dy = upper_dy - current_dy,
+                    upper = svg::escape_xml(upper),
+                    down = lower_dy - upper_dy,
+                    lower = svg::escape_xml(lower),
+                ));
+                current_dy = lower_dy;
+                pending_dx = (upper_width - lower_width).max(0);
+            }
             SpanKind::Extension => {
                 // Smaller font + slight subscript so the quality
                 // hangs just below the chord baseline, matching
@@ -548,7 +655,7 @@ fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: 
                     format!(" font-size=\"{base_size}\" dy=\"{restore}\"")
                 };
                 out.push_str(&format!(
-                    "<tspan class=\"chord-slash\"{attrs}>{escaped}</tspan>"
+                    "<tspan class=\"chord-slash\"{attrs}{dx_attr}>{escaped}</tspan>"
                 ));
                 current_dy = 0;
             }
@@ -566,6 +673,7 @@ fn write_chord_spans(out: &mut String, typography: &ChordTypography, base_size: 
             }
         }
     }
+    pending_dx
 }
 
 /// Returns the library version (the workspace `Cargo.toml`

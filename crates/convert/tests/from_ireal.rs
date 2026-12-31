@@ -32,7 +32,8 @@ fn parses_tiny_url_then_converts_cleanly() {
     // iReal AST's own value).
     let expected_time = format!(
         "{}/{}",
-        ireal.time_signature.numerator, ireal.time_signature.denominator
+        ireal.time_signature.numerator(),
+        ireal.time_signature.denominator()
     );
     assert_eq!(
         directive_value(song, DirectiveKind::Time).map(String::from),
@@ -68,10 +69,11 @@ fn converted_song_renders_via_render_text() {
     // output format (where directives surface, how barlines
     // render) is render-text's own concern; this test guards
     // only the structural integrity of the converter's output.
-    use chordsketch_render_text::render_song;
+    use chordsketch_render_text::render_songs;
     let ireal = parse(TINY_IREAL_URL).expect("parse tiny");
     let song = ireal_to_chordpro(&ireal).expect("convert").output;
-    let text = render_song(&song);
+    let options = chordsketch_chordpro::RenderOptions::new();
+    let text = render_songs(&[song], &options).output;
     assert!(!text.is_empty(), "render-text returned empty");
     // The bar boundaries we emit are inline `|` text segments;
     // they must survive the renderer.
@@ -85,14 +87,8 @@ fn converter_preserves_section_count_for_multi_section_input() {
     // path (Verse) and the comment-fallback path (Letter).
     let mut song = IrealSong::new();
     song.title = "Multi".into();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: Vec::new(),
-    });
-    song.sections.push(Section {
-        label: SectionLabel::Verse,
-        bars: Vec::new(),
-    });
+    song.sections.push(Section::new(SectionLabel::Letter('A')));
+    song.sections.push(Section::new(SectionLabel::Verse));
     let result = ireal_to_chordpro(&song).expect("convert");
     let directive_names: Vec<&str> = result
         .output
@@ -125,10 +121,11 @@ fn converter_preserves_section_count_for_multi_section_input() {
 fn slash_repeat_bar_chords_are_not_emitted_as_chord_tokens() {
     // Build `|C7ppF7|`: C7 Played + two SlashRepeat + F7 Played.
     use chordsketch_ireal::{BarChord, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize};
-    let c7 = Chord::triad(ChordRoot::natural('C'), ChordQuality::Dominant7);
-    let f7 = Chord::triad(ChordRoot::natural('F'), ChordQuality::Dominant7);
-    let bar = Bar {
-        chords: vec![
+    let c7 = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Dominant7);
+    let f7 = Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Dominant7);
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![
             BarChord::played(
                 c7.clone(),
                 BeatPosition::on_beat(1).unwrap(),
@@ -145,14 +142,15 @@ fn slash_repeat_bar_chords_are_not_emitted_as_chord_tokens() {
                 ChordSize::Default,
             ),
             BarChord::played(f7, BeatPosition::on_beat(4).unwrap(), ChordSize::Default),
-        ],
-        ..Bar::new()
+        ];
+        built
     };
     let mut song = IrealSong::new();
     song.title = "Slash Drop Test".into();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let result = ireal_to_chordpro(&song).expect("convert");
     // Collect chord name strings from every LyricsSegment in the output.
@@ -165,7 +163,7 @@ fn slash_repeat_bar_chords_are_not_emitted_as_chord_tokens() {
             _ => None,
         })
         .flat_map(|ll| ll.segments.iter())
-        .filter_map(|seg| seg.chord.as_ref().map(|c| c.name.as_str()))
+        .filter_map(|seg| seg.chord.as_ref().map(|c| c.name()))
         .collect();
     // Only the two Played chords must appear — the SlashRepeat entries must not
     // produce duplicate chord tokens ("C7 C7 C7 F7").
@@ -185,7 +183,7 @@ fn all_lyrics_text(song: &Song) -> String {
             _ => None,
         })
         .flat_map(|ll| ll.segments.iter())
-        .map(|seg| seg.text.as_str())
+        .map(|seg| seg.text())
         .collect()
 }
 
@@ -197,12 +195,14 @@ fn numbered_ending_emits_digit_period_text_marker() {
     // `Some(n)` arm against regression.
     let mut song = IrealSong::new();
     song.title = "Ending Numbered Test".into();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            ending: Ending::new(2),
-            ..Bar::new()
-        }],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![{
+            let mut built = Bar::new();
+            built.ending = Ending::new(2);
+            built
+        }];
+        built
     });
     let result = ireal_to_chordpro(&song).expect("convert");
     let text = all_lyrics_text(&result.output);
@@ -220,12 +220,14 @@ fn untitled_ending_emits_bare_period_text_marker() {
     // (new in #2436) against regression.
     let mut song = IrealSong::new();
     song.title = "Ending Untitled Test".into();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![Bar {
-            ending: Some(Ending::Untitled),
-            ..Bar::new()
-        }],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![{
+            let mut built = Bar::new();
+            built.ending = Some(Ending::Untitled);
+            built
+        }];
+        built
     });
     let result = ireal_to_chordpro(&song).expect("convert");
     let text = all_lyrics_text(&result.output);
@@ -237,4 +239,22 @@ fn untitled_ending_emits_bare_period_text_marker() {
         !text.contains("0. "),
         "untitled ending must NOT emit a '0.' digit label, got: {text:?}"
     );
+}
+
+#[test]
+fn rendered_text_has_no_trailing_space_when_the_chart_ends_without_a_chord() {
+    let mut chart = parse(TINY_IREAL_URL).expect("parse tiny");
+    for section in &mut chart.sections {
+        for bar in &mut section.bars {
+            bar.chords.clear();
+            bar.no_chord = true;
+        }
+    }
+    let url = chordsketch_ireal::irealb_serialize(&chart);
+
+    let text = chordsketch_convert::strings::irealb_to_chordpro_text(&url)
+        .expect("convert")
+        .output;
+
+    assert!(text.ends_with("N.C.  |\n"), "got: {text:?}");
 }

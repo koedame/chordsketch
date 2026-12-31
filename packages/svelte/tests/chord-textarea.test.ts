@@ -172,7 +172,7 @@ describe('ChordTextarea', () => {
     });
 
     await waitFor(() =>
-      expect(stub.render_text_with_options).toHaveBeenCalledWith('[C]', {
+      expect(stub.renderText).toHaveBeenCalledWith('[C]', {
         transpose: 5,
         config: 'ukulele',
       }),
@@ -199,7 +199,7 @@ describe('ChordTextarea', () => {
 
   test('forwards the loading and error snippets to the preview', async () => {
     const stub = makeRenderStub({
-      render_html_body_with_options: vi.fn(() => {
+      renderHtmlBody: vi.fn(() => {
         throw new Error('boom');
       }),
     });

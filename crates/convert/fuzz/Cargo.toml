@@ -1,0 +1,22 @@
+[package]
+name = "chordsketch-convert-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for the MusicXML importer in chordsketch-convert"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+chordsketch-convert = { path = ".." }
+
+[[bin]]
+name = "musicxml"
+path = "fuzz_targets/musicxml.rs"
+test = false
+doc = false
+bench = false

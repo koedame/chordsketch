@@ -24,6 +24,76 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Why an external delegate tool did not produce SVG.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ExternalToolError {
+    /// Neither `mscore` nor `musescore` is installed.
+    MusescoreNotFound,
+    /// The tool could not be started, for example because it is not installed.
+    #[non_exhaustive]
+    Launch {
+        /// The command that was run.
+        tool: &'static str,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// The tool ran and reported failure.
+    #[non_exhaustive]
+    Failed {
+        /// The command that was run.
+        tool: &'static str,
+        /// What the tool printed to standard error.
+        stderr: String,
+    },
+    /// Writing or reading a file exchanged with the tool failed.
+    #[non_exhaustive]
+    Io {
+        /// What could not be done.
+        action: String,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// The tool reported success but left no SVG.
+    #[non_exhaustive]
+    NoOutput {
+        /// What was missing.
+        detail: &'static str,
+    },
+}
+
+impl ExternalToolError {
+    fn io(action: impl Into<String>, source: std::io::Error) -> Self {
+        Self::Io {
+            action: action.into(),
+            source,
+        }
+    }
+}
+
+impl std::fmt::Display for ExternalToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MusescoreNotFound => {
+                f.write_str("MuseScore is not available (install mscore or musescore)")
+            }
+            Self::Launch { tool, source } => write!(f, "failed to invoke {tool}: {source}"),
+            Self::Failed { tool, stderr } => write!(f, "{tool} exited with error: {stderr}"),
+            Self::Io { action, source } => write!(f, "{action}: {source}"),
+            Self::NoOutput { detail } => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for ExternalToolError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Launch { source, .. } | Self::Io { source, .. } => Some(source),
+            Self::MusescoreNotFound | Self::Failed { .. } | Self::NoOutput { .. } => None,
+        }
+    }
+}
+
 /// Checks whether a command is available by attempting to run it.
 ///
 /// Returns `true` if the command can be executed (the process starts
@@ -96,14 +166,17 @@ fn unique_temp_path(prefix: &str, ext: &str) -> std::path::PathBuf {
 ///
 /// The file is created with `create_new(true)` which maps to `O_CREAT | O_EXCL`
 /// on Unix, preventing symlink attacks and ensuring the file did not already exist.
-fn write_temp_file_exclusive(path: &std::path::Path, content: &str) -> Result<(), String> {
+fn write_temp_file_exclusive(
+    path: &std::path::Path,
+    content: &str,
+) -> Result<(), ExternalToolError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|e| format!("failed to create temp file: {e}"))?;
+        .map_err(|e| ExternalToolError::io("failed to create temp file", e))?;
     file.write_all(content.as_bytes())
-        .map_err(|e| format!("failed to write temp file: {e}"))?;
+        .map_err(|e| ExternalToolError::io("failed to write temp file", e))?;
     Ok(())
 }
 
@@ -160,12 +233,12 @@ impl Drop for TempDirGuard {
 ///
 /// # Errors
 ///
-/// Returns an error string if:
+/// Returns an [`ExternalToolError`] if:
 /// - The temporary file cannot be written
 /// - `abc2svg` is not available or fails to execute
 /// - The output does not contain a recognizable `<body>` section
 #[must_use = "invocation errors should not be silently discarded"]
-pub fn invoke_abc2svg(abc_content: &str) -> Result<String, String> {
+pub fn invoke_abc2svg(abc_content: &str) -> Result<String, ExternalToolError> {
     let sanitized = sanitize_abc_content(abc_content);
 
     let tmp_path = unique_temp_path("chordsketch_abc", "abc");
@@ -183,16 +256,23 @@ pub fn invoke_abc2svg(abc_content: &str) -> Result<String, String> {
         .arg("tosvg.js")
         .arg(&tmp_path)
         .output()
-        .map_err(|e| format!("failed to invoke abc2svg: {e}"))?;
+        .map_err(|source| ExternalToolError::Launch {
+            tool: "abc2svg",
+            source,
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("abc2svg exited with error: {stderr}"));
+        return Err(ExternalToolError::Failed {
+            tool: "abc2svg",
+            stderr: stderr.into_owned(),
+        });
     }
 
     let html = String::from_utf8_lossy(&output.stdout);
-    extract_body_content(&html)
-        .ok_or_else(|| "failed to extract SVG from abc2svg output".to_string())
+    extract_body_content(&html).ok_or(ExternalToolError::NoOutput {
+        detail: "failed to extract SVG from abc2svg output",
+    })
 }
 
 /// Stylesheet directives (`%%name ...` or `I:name ...` lines) that are passed
@@ -527,12 +607,12 @@ fn extract_body_content(html: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// Returns an error string if:
+/// Returns an [`ExternalToolError`] if:
 /// - The temporary directory or file cannot be created
 /// - `lilypond` is not available or fails to execute
 /// - The output SVG file cannot be read
 #[must_use = "invocation errors should not be silently discarded"]
-pub fn invoke_lilypond(ly_content: &str) -> Result<String, String> {
+pub fn invoke_lilypond(ly_content: &str) -> Result<String, ExternalToolError> {
     let sanitized = sanitize_lilypond_content(ly_content);
 
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -541,7 +621,8 @@ pub fn invoke_lilypond(ly_content: &str) -> Result<String, String> {
 
     // Use create_dir (not create_dir_all) to fail if the directory already exists,
     // preventing symlink-based attacks on predictable paths.
-    std::fs::create_dir(&tmp_dir).map_err(|e| format!("failed to create temp directory: {e}"))?;
+    std::fs::create_dir(&tmp_dir)
+        .map_err(|e| ExternalToolError::io("failed to create temp directory", e))?;
     // Guard ensures the temp directory is removed on any exit path.
     let _guard = TempDirGuard {
         path: tmp_dir.clone(),
@@ -565,16 +646,22 @@ pub fn invoke_lilypond(ly_content: &str) -> Result<String, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .output()
-        .map_err(|e| format!("failed to invoke lilypond: {e}"))?;
+        .map_err(|source| ExternalToolError::Launch {
+            tool: "lilypond",
+            source,
+        })?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("lilypond exited with error: {stderr}"));
+        return Err(ExternalToolError::Failed {
+            tool: "lilypond",
+            stderr: stderr.into_owned(),
+        });
     }
 
     let svg_path = tmp_dir.join("output.svg");
     std::fs::read_to_string(&svg_path)
-        .map_err(|e| format!("failed to read lilypond SVG output: {e}"))
+        .map_err(|e| ExternalToolError::io("failed to read lilypond SVG output", e))
 }
 
 /// Returns the name of the MuseScore executable available on this system.
@@ -693,7 +780,7 @@ pub fn sanitize_musicxml_content(input: &str) -> String {
 /// Returns an empty string if no page files exist (the caller should treat
 /// this as an error). Returns an `Err` if any existing page file cannot be
 /// read.
-fn collect_musescore_pages(tmp_dir: &std::path::Path) -> Result<String, String> {
+fn collect_musescore_pages(tmp_dir: &std::path::Path) -> Result<String, ExternalToolError> {
     let mut pages = String::new();
     let mut page = 1u32;
     loop {
@@ -708,7 +795,10 @@ fn collect_musescore_pages(tmp_dir: &std::path::Path) -> Result<String, String> 
                 pages.push_str("</div>\n");
             }
             Err(e) => {
-                return Err(format!("failed to read MuseScore SVG page {page}: {e}"));
+                return Err(ExternalToolError::io(
+                    format!("failed to read MuseScore SVG page {page}"),
+                    e,
+                ));
             }
         }
         page += 1;
@@ -731,16 +821,15 @@ fn collect_musescore_pages(tmp_dir: &std::path::Path) -> Result<String, String> 
 ///
 /// # Errors
 ///
-/// Returns an error string if:
+/// Returns an [`ExternalToolError`] if:
 /// - The temporary file cannot be written
 /// - Neither `mscore` nor `musescore` is available or they fail to execute
 /// - No SVG output file can be found after a successful run
 #[must_use = "invocation errors should not be silently discarded"]
-pub fn invoke_musescore(musicxml_content: &str) -> Result<String, String> {
+pub fn invoke_musescore(musicxml_content: &str) -> Result<String, ExternalToolError> {
     // Check tool availability before creating any temp files so that a missing
     // tool never leaves an orphaned directory behind.
-    let cmd_name = musescore_cmd()
-        .ok_or_else(|| "MuseScore is not available (install mscore or musescore)".to_string())?;
+    let cmd_name = musescore_cmd().ok_or(ExternalToolError::MusescoreNotFound)?;
 
     let sanitized = sanitize_musicxml_content(musicxml_content);
 
@@ -748,7 +837,8 @@ pub fn invoke_musescore(musicxml_content: &str) -> Result<String, String> {
     let pid = std::process::id();
     let tmp_dir = std::env::temp_dir().join(format!("chordsketch_mxl_{pid}_{counter}"));
 
-    std::fs::create_dir(&tmp_dir).map_err(|e| format!("failed to create temp directory: {e}"))?;
+    std::fs::create_dir(&tmp_dir)
+        .map_err(|e| ExternalToolError::io("failed to create temp directory", e))?;
     // Guard ensures the temp directory is removed on any exit path.
     let _guard = TempDirGuard {
         path: tmp_dir.clone(),
@@ -768,11 +858,17 @@ pub fn invoke_musescore(musicxml_content: &str) -> Result<String, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .output()
-        .map_err(|e| format!("failed to invoke {cmd_name}: {e}"))?;
+        .map_err(|source| ExternalToolError::Launch {
+            tool: cmd_name,
+            source,
+        })?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("{cmd_name} exited with error: {stderr}"));
+        return Err(ExternalToolError::Failed {
+            tool: cmd_name,
+            stderr: stderr.into_owned(),
+        });
     }
 
     // MuseScore 4.x writes output.svg; MuseScore 3.x writes output-1.svg,
@@ -780,15 +876,14 @@ pub fn invoke_musescore(musicxml_content: &str) -> Result<String, String> {
     if output_svg.exists() {
         // MuseScore 4.x path: single file.
         std::fs::read_to_string(&output_svg)
-            .map_err(|e| format!("failed to read MuseScore SVG output: {e}"))
+            .map_err(|e| ExternalToolError::io("failed to read MuseScore SVG output", e))
     } else {
         // MuseScore 3.x path: collect output-1.svg, output-2.svg, …
         let pages = collect_musescore_pages(&tmp_dir)?;
         if pages.is_empty() {
-            return Err(
-                "MuseScore produced no SVG output (expected output.svg or output-1.svg)"
-                    .to_string(),
-            );
+            return Err(ExternalToolError::NoOutput {
+                detail: "MuseScore produced no SVG output (expected output.svg or output-1.svg)",
+            });
         }
         Ok(pages)
     }
@@ -831,8 +926,15 @@ mod tests {
         // Hold a guard so the file is cleaned up even if the assertion panics.
         let _guard = super::TempFileGuard { path: path.clone() };
         // Second write to same path must fail (O_EXCL semantics).
-        let result = super::write_temp_file_exclusive(&path, "world");
-        assert!(result.is_err());
+        let error = super::write_temp_file_exclusive(&path, "world").unwrap_err();
+        assert!(matches!(error, ExternalToolError::Io { .. }), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("failed to create temp file: "),
+            "{error}"
+        );
+        assert!(std::error::Error::source(&error).is_some());
     }
 
     #[test]
@@ -910,8 +1012,17 @@ mod tests {
             // Skip if abc2svg is available — this test is for the missing-tool path.
             return;
         }
-        let result = invoke_abc2svg("X:1\n");
-        assert!(result.is_err());
+        let error = invoke_abc2svg("X:1\n").unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ExternalToolError::Launch {
+                    tool: "abc2svg",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -935,8 +1046,17 @@ mod tests {
         if has_lilypond() {
             return;
         }
-        let result = invoke_lilypond("{ c4 }\n");
-        assert!(result.is_err());
+        let error = invoke_lilypond("{ c4 }\n").unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ExternalToolError::Launch {
+                    tool: "lilypond",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1400,8 +1520,11 @@ mod tests {
             return; // Skip if musescore is installed
         }
         let mxl = "<score-partwise/>";
-        let result = invoke_musescore(mxl);
-        assert!(result.is_err(), "should fail without musescore installed");
+        let error = invoke_musescore(mxl).unwrap_err();
+        assert!(
+            matches!(error, ExternalToolError::MusescoreNotFound),
+            "{error:?}"
+        );
     }
 
     #[test]

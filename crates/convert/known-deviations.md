@@ -1,7 +1,7 @@
 # `chordsketch-convert` known deviations
 
 Catalogues information dropped or approximated by each conversion
-direction. Every entry corresponds to a [`ConversionWarning`] the
+direction. Every entry corresponds to a [`Warning`] the
 converter emits at runtime; this document is the durable record of
 *why* each warning exists so a future contributor can reason about
 whether the loss is still load-bearing.
@@ -96,7 +96,7 @@ information.
 Implemented in `src/to_ireal.rs`. **Lossy** in this direction —
 iReal Pro has no lyrics surface and a much narrower metadata
 shape than ChordPro. Every drop surfaces as a
-[`ConversionWarning`] at runtime so the caller never silently
+[`Warning`] at runtime so the caller never silently
 loses data.
 
 ### Lyric text
@@ -118,6 +118,27 @@ time / tempo / transpose`; everything else surfaces as a separate
 `WarningKind::LossyDrop` warning per category. The composer
 field is filled from the *first* ChordPro composer if multiple
 are present.
+
+### Chords
+
+A chord is rewritten in iReal's notation (`m` → `-`, `maj7` → `^7`,
+`dim` → `o`, `aug` → `+`). A chord that iReal cannot write, including a
+name that is not a chord, is dropped with a
+`WarningKind::LossyDrop` warning that carries its position; it is never
+replaced by another chord. Annotations (`[*text]`) drop the same way.
+`N.C.` becomes a bar with iReal's no-chord mark.
+
+### Keys
+
+iReal stores one key, major or minor. A mode or a key with a bass note is
+reduced to major / minor with `WarningKind::Approximated`; a key that
+cannot be read, and every key after the first, drop with
+`WarningKind::LossyDrop`.
+
+### `=` in text
+
+`=` separates the fields of an iReal URL, so it is written as the
+full-width `＝` in the title, the composer, the style and the chart.
 
 ### Section labels
 
@@ -244,5 +265,24 @@ The bare-period form is uniquely ambiguous against ordinary
 punctuation, so consumers that need ending fidelity should keep
 the iReal AST and skip the ChordPro detour.
 
-[`ConversionWarning`]: https://docs.rs/chordsketch-convert/latest/chordsketch_convert/struct.ConversionWarning.html
-[`WarningKind::LossyDrop`]: https://docs.rs/chordsketch-convert/latest/chordsketch_convert/enum.WarningKind.html
+## ChordPro → MusicXML
+
+Implemented in `src/musicxml/export.rs`. MusicXML holds one song, so the
+songs after `{new_song}` are appended to the first (the CLI rejects such
+input instead). Each of these drops with a warning: a name that is not a
+chord, annotations, comments, tab / grid and other verbatim sections,
+chorus recalls, chord definitions, images, a non-zero `{transpose}`,
+subtitle, album, year, duration, tags and custom metadata, and a key, time
+signature, tempo or capo that cannot be written. A chord suffix with no
+MusicXML kind and degrees is kept as the `text` of `<kind>` and reported as
+approximated.
+
+## MusicXML → ChordPro
+
+Implemented in `src/musicxml/import.rs`. Staff notation and every part after
+the first are dropped. A `<harmony>` without a root, with a kind that has no
+chord name and no `text`, or with a microtonal alteration is dropped with a
+warning naming the measure.
+
+[`Warning`]: https://docs.rs/chordsketch-chordpro/latest/chordsketch_chordpro/warning/struct.Warning.html
+[`WarningKind::LossyDrop`]: https://docs.rs/chordsketch-chordpro/latest/chordsketch_chordpro/warning/enum.WarningKind.html

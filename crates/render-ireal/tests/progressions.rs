@@ -12,41 +12,40 @@
 //! and re-run without the env var to confirm parity.
 
 use chordsketch_ireal::{
-    Accidental, Bar, BarChord, BarChordKind, BeatPosition, Chord, ChordQuality, ChordRoot,
-    ChordSize, IrealSong, KeyMode, KeySignature, Section, SectionLabel,
+    Accidental, Bar, BarChord, BeatPosition, Chord, ChordQuality, ChordRoot, ChordSize, IrealSong,
+    KeyMode, KeySignature, Section, SectionLabel,
 };
 use chordsketch_render_ireal::{RenderOptions, render_svg};
 
 fn bar_with_chord(note: char, quality: ChordQuality) -> Bar {
-    let chord = Chord::triad(ChordRoot::natural(note), quality);
-    Bar {
-        chords: vec![BarChord {
+    let chord = Chord::triad(ChordRoot::natural(note).unwrap(), quality);
+    {
+        let mut built = Bar::new();
+        built.chords = vec![BarChord::played(
             chord,
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     }
 }
 
 fn bar_with_two_chords(c1: (char, ChordQuality), c2: (char, ChordQuality)) -> Bar {
-    Bar {
-        chords: vec![
-            BarChord {
-                chord: Chord::triad(ChordRoot::natural(c1.0), c1.1),
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            },
-            BarChord {
-                chord: Chord::triad(ChordRoot::natural(c2.0), c2.1),
-                position: BeatPosition::on_beat(3).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            },
-        ],
-        ..Bar::new()
+    {
+        let mut built = Bar::new();
+        built.chords = vec![
+            BarChord::played(
+                Chord::triad(ChordRoot::natural(c1.0).unwrap(), c1.1),
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            ),
+            BarChord::played(
+                Chord::triad(ChordRoot::natural(c2.0).unwrap(), c2.1),
+                BeatPosition::on_beat(3).unwrap(),
+                ChordSize::Default,
+            ),
+        ];
+        built
     }
 }
 
@@ -80,7 +79,7 @@ fn twelve_bar_blues() -> IrealSong {
     song.title = "12-Bar Blues in C".into();
     song.style = Some("Medium Blues".into());
     song.key_signature = KeySignature {
-        root: ChordRoot::natural('C'),
+        root: ChordRoot::natural('C').unwrap(),
         mode: KeyMode::Major,
     };
     let bars = vec![
@@ -97,9 +96,10 @@ fn twelve_bar_blues() -> IrealSong {
         bar_with_chord('C', ChordQuality::Dominant7), // I
         bar_with_chord('G', ChordQuality::Dominant7), // V (turnaround)
     ];
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     song
 }
@@ -122,7 +122,7 @@ fn aaba_32_bar() -> IrealSong {
     song.title = "AABA Standard".into();
     song.style = Some("Medium Swing".into());
     song.key_signature = KeySignature {
-        root: ChordRoot::natural('B'),
+        root: ChordRoot::natural('B').unwrap(),
         mode: KeyMode::Major,
     };
     let a_section = || -> Vec<Bar> {
@@ -147,21 +147,25 @@ fn aaba_32_bar() -> IrealSong {
         bar_with_chord('C', ChordQuality::Minor7),
         bar_with_chord('F', ChordQuality::Dominant7),
     ];
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: a_section(),
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = a_section();
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: a_section(),
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = a_section();
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Letter('B'),
-        bars: b_section,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('B'));
+        built.bars = b_section;
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: a_section(),
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = a_section();
+        built
     });
     song
 }
@@ -191,9 +195,10 @@ fn sixteen_bar_loop() -> IrealSong {
             }
         })
         .collect();
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     song
 }
@@ -233,17 +238,20 @@ fn section_break_irregular() -> IrealSong {
         bar_with_chord('C', ChordQuality::Major7),
         bar_with_chord('G', ChordQuality::Dominant7),
     ];
-    song.sections.push(Section {
-        label: SectionLabel::Intro,
-        bars: intro,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Intro);
+        built.bars = intro;
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Verse,
-        bars: verse,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Verse);
+        built.bars = verse;
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Custom("Outro".into()),
-        bars: coda,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Custom("Outro".into()));
+        built.bars = coda;
+        built
     });
     song
 }
@@ -271,9 +279,10 @@ fn multi_chord_bar() -> IrealSong {
         bar_with_chord('G', ChordQuality::Dominant7),
         bar_with_chord('C', ChordQuality::Major7),
     ];
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     song
 }
@@ -292,30 +301,30 @@ use chordsketch_ireal::{BarLine, Ending};
 /// Bar with explicit start/end barlines and chord. Shorthand for the
 /// repeats / final-barline fixtures below.
 fn marked_bar(start: BarLine, end: BarLine, note: char, q: ChordQuality) -> Bar {
-    Bar {
-        start,
-        end,
-        chords: vec![BarChord {
-            chord: Chord::triad(ChordRoot::natural(note), q),
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+    {
+        let mut built = Bar::new();
+        built.start = start;
+        built.end = end;
+        built.chords = vec![BarChord::played(
+            Chord::triad(ChordRoot::natural(note).unwrap(), q),
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     }
 }
 
 /// Bar with an N-th-ending tag plus a chord.
 fn ending_bar(n: u8, note: char, q: ChordQuality) -> Bar {
-    Bar {
-        ending: Ending::new(n),
-        chords: vec![BarChord {
-            chord: Chord::triad(ChordRoot::natural(note), q),
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+    {
+        let mut built = Bar::new();
+        built.ending = Ending::new(n);
+        built.chords = vec![BarChord::played(
+            Chord::triad(ChordRoot::natural(note).unwrap(), q),
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     }
 }
 
@@ -327,9 +336,9 @@ fn repeats_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "Repeats Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             marked_bar(
                 BarLine::OpenRepeat,
                 BarLine::Single,
@@ -344,7 +353,8 @@ fn repeats_demo() -> IrealSong {
                 'G',
                 ChordQuality::Dominant7,
             ),
-        ],
+        ];
+        built
     });
     song
 }
@@ -362,25 +372,26 @@ fn endings_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "Endings Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             // Bar 1 — common run.
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built
             },
             // Bars 2–3 — first ending.
             ending_bar(1, 'A', ChordQuality::Minor7),
             ending_bar(1, 'D', ChordQuality::Minor7),
             // Bar 4 — second ending (single bar).
             ending_bar(2, 'G', ChordQuality::Dominant7),
-        ],
+        ];
+        built
     });
     song
 }
@@ -406,43 +417,44 @@ fn n0_ending_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "N0 Ending Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             // Bar 1 — common run.
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built
             },
             // Bars 2–3 — untitled (N0) ending: label suppressed.
-            Bar {
-                ending: Some(Ending::Untitled),
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('A'), ChordQuality::Minor7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.ending = Some(Ending::Untitled);
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('A').unwrap(), ChordQuality::Minor7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built
             },
-            Bar {
-                ending: Some(Ending::Untitled),
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('D'), ChordQuality::Minor7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.ending = Some(Ending::Untitled);
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('D').unwrap(), ChordQuality::Minor7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built
             },
             // Bar 4 — numbered (N2) ending: "2." label restored.
             ending_bar(2, 'G', ChordQuality::Dominant7),
-        ],
+        ];
+        built
     });
     song
 }
@@ -461,35 +473,40 @@ fn section_markers_demo() -> IrealSong {
     song.title = "Section Markers Demo".into();
     song.style = Some("Medium Swing".into());
     let chord_bar = || -> Bar {
-        Bar {
-            chords: vec![BarChord {
-                chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major7),
-                position: BeatPosition::on_beat(1).unwrap(),
-                size: ChordSize::Default,
-                kind: BarChordKind::Played,
-            }],
-            ..Bar::new()
+        {
+            let mut built = Bar::new();
+            built.chords = vec![BarChord::played(
+                Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7),
+                BeatPosition::on_beat(1).unwrap(),
+                ChordSize::Default,
+            )];
+            built
         }
     };
-    song.sections.push(Section {
-        label: SectionLabel::Intro,
-        bars: vec![chord_bar()],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Intro);
+        built.bars = vec![chord_bar()];
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Verse,
-        bars: vec![chord_bar(), chord_bar()],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Verse);
+        built.bars = vec![chord_bar(), chord_bar()];
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Custom("Chorus".into()),
-        bars: vec![chord_bar(), chord_bar()],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Custom("Chorus".into()));
+        built.bars = vec![chord_bar(), chord_bar()];
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Letter('B'),
-        bars: vec![chord_bar()],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('B'));
+        built.bars = vec![chord_bar()];
+        built
     });
-    song.sections.push(Section {
-        label: SectionLabel::Custom("Outro".into()),
-        bars: vec![chord_bar()],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Custom("Outro".into()));
+        built.bars = vec![chord_bar()];
+        built
     });
     song
 }
@@ -507,9 +524,9 @@ fn final_barline_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "Final Barline Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             marked_bar(BarLine::Single, BarLine::Double, 'C', ChordQuality::Major7),
             marked_bar(BarLine::Double, BarLine::Single, 'F', ChordQuality::Major7),
             marked_bar(
@@ -519,7 +536,8 @@ fn final_barline_demo() -> IrealSong {
                 ChordQuality::Dominant7,
             ),
             marked_bar(BarLine::Single, BarLine::Final, 'C', ChordQuality::Major7),
-        ],
+        ];
+        built
     });
     song
 }
@@ -541,15 +559,15 @@ use chordsketch_ireal::MusicalSymbol;
 
 /// Bar with chord and a music symbol.
 fn symbol_bar(symbol: MusicalSymbol, note: char, q: ChordQuality) -> Bar {
-    Bar {
-        symbol: Some(symbol),
-        chords: vec![BarChord {
-            chord: Chord::triad(ChordRoot::natural(note), q),
-            position: BeatPosition::on_beat(1).unwrap(),
-            size: ChordSize::Default,
-            kind: BarChordKind::Played,
-        }],
-        ..Bar::new()
+    {
+        let mut built = Bar::new();
+        built.symbol = Some(symbol);
+        built.chords = vec![BarChord::played(
+            Chord::triad(ChordRoot::natural(note).unwrap(), q),
+            BeatPosition::on_beat(1).unwrap(),
+            ChordSize::Default,
+        )];
+        built
     }
 }
 
@@ -557,9 +575,9 @@ fn music_symbol_demo(symbol: MusicalSymbol, title: &str) -> IrealSong {
     let mut song = IrealSong::new();
     song.title = title.into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             // Bar 1 — plain.
             bar_with_chord('C', ChordQuality::Major7),
             // Bar 2 — carries the symbol.
@@ -568,7 +586,8 @@ fn music_symbol_demo(symbol: MusicalSymbol, title: &str) -> IrealSong {
             bar_with_chord('D', ChordQuality::Minor7),
             // Bar 4 — plain.
             bar_with_chord('G', ChordQuality::Dominant7),
-        ],
+        ];
+        built
     });
     song
 }
@@ -645,20 +664,22 @@ fn break_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "Break Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
             // Bar 1 — pickup: drum silence + chord silence.
-            Bar {
-                symbol: Some(MusicalSymbol::Break),
-                no_chord: true,
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.symbol = Some(MusicalSymbol::Break);
+                built.no_chord = true;
+                built
             },
             // Bars 2..=4 — form resumes with chord changes.
             bar_with_chord('C', ChordQuality::Major7),
             bar_with_chord('A', ChordQuality::Minor7),
             bar_with_chord('D', ChordQuality::Minor7),
-        ],
+        ];
+        built
     });
     song
 }
@@ -700,9 +721,10 @@ fn vertical_space_demo() -> IrealSong {
     bars[4].system_break_space = 1; // start of row 2 — small gap
     bars[8].system_break_space = 2; // start of row 3 — medium gap
     bars[12].system_break_space = 3; // start of row 4 — large gap
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars,
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = bars;
+        built
     });
     song
 }
@@ -729,12 +751,11 @@ fn render_vertical_space_demo() {
 // ---------------------------------------------------------------------------
 
 fn small_bar_chord(note: char, quality: ChordQuality, beat: u8) -> BarChord {
-    BarChord {
-        chord: Chord::triad(ChordRoot::natural(note), quality),
-        position: BeatPosition::on_beat(beat).unwrap(),
-        size: ChordSize::Small,
-        kind: BarChordKind::Played,
-    }
+    BarChord::played(
+        Chord::triad(ChordRoot::natural(note).unwrap(), quality),
+        BeatPosition::on_beat(beat).unwrap(),
+        ChordSize::Small,
+    )
 }
 
 /// Small chord with a flat accidental and a slash bass note.
@@ -744,29 +765,23 @@ fn small_bar_chord(note: char, quality: ChordQuality, beat: u8) -> BarChord {
 /// an Extension span precedes the Slash span so `current_dy != 0` at
 /// the point the Slash span is emitted) in `write_chord_spans`.
 fn small_flat_slash_chord(note: char, quality: ChordQuality, bass: char, beat: u8) -> BarChord {
-    BarChord {
-        chord: Chord {
-            root: ChordRoot {
-                note,
-                accidental: Accidental::Flat,
-            },
-            quality,
-            bass: Some(ChordRoot::natural(bass)),
-            alternate: None,
+    BarChord::played(
+        {
+            let mut built = Chord::triad(ChordRoot::new(note, Accidental::Flat).unwrap(), quality);
+            built.bass = Some(ChordRoot::natural(bass).unwrap());
+            built
         },
-        position: BeatPosition::on_beat(beat).unwrap(),
-        size: ChordSize::Small,
-        kind: BarChordKind::Played,
-    }
+        BeatPosition::on_beat(beat).unwrap(),
+        ChordSize::Small,
+    )
 }
 
 fn default_bar_chord(note: char, quality: ChordQuality, beat: u8) -> BarChord {
-    BarChord {
-        chord: Chord::triad(ChordRoot::natural(note), quality),
-        position: BeatPosition::on_beat(beat).unwrap(),
-        size: ChordSize::Default,
-        kind: BarChordKind::Played,
-    }
+    BarChord::played(
+        Chord::triad(ChordRoot::natural(note).unwrap(), quality),
+        BeatPosition::on_beat(beat).unwrap(),
+        ChordSize::Default,
+    )
 }
 
 fn chord_size_demo() -> IrealSong {
@@ -774,39 +789,44 @@ fn chord_size_demo() -> IrealSong {
     song.title = "A Walkin Thing".into();
     song.style = Some("Medium Swing".into());
     song.key_signature = KeySignature {
-        root: ChordRoot::natural('D'),
+        root: ChordRoot::natural('D').unwrap(),
         mode: KeyMode::Minor,
     };
     // Bar 1: `sEh,A7` — both Small, packed on beats 1 and 3.
-    let bar1 = Bar {
-        chords: vec![
+    let bar1 = {
+        let mut built = Bar::new();
+        built.chords = vec![
             small_bar_chord('E', ChordQuality::HalfDiminished, 1),
             small_bar_chord('A', ChordQuality::Dominant7, 3),
-        ],
-        ..Bar::new()
+        ];
+        built
     };
     // Bar 2: B♭7/D Small (covers Accidental + Slash restore paths),
     //        G- Small, D- restored to Default.
-    let bar2 = Bar {
-        chords: vec![
+    let bar2 = {
+        let mut built = Bar::new();
+        built.chords = vec![
             small_flat_slash_chord('B', ChordQuality::Dominant7, 'D', 1),
             small_bar_chord('G', ChordQuality::Minor, 2),
             default_bar_chord('D', ChordQuality::Minor, 4),
-        ],
-        ..Bar::new()
+        ];
+        built
     };
     // Bars 3 / 4: Default-size single chords confirm the state stuck.
-    let bar3 = Bar {
-        chords: vec![default_bar_chord('C', ChordQuality::Major7, 1)],
-        ..Bar::new()
+    let bar3 = {
+        let mut built = Bar::new();
+        built.chords = vec![default_bar_chord('C', ChordQuality::Major7, 1)];
+        built
     };
-    let bar4 = Bar {
-        chords: vec![default_bar_chord('G', ChordQuality::Dominant7, 1)],
-        ..Bar::new()
+    let bar4 = {
+        let mut built = Bar::new();
+        built.chords = vec![default_bar_chord('G', ChordQuality::Dominant7, 1)];
+        built
     };
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar1, bar2, bar3, bar4],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar1, bar2, bar3, bar4];
+        built
     });
     song
 }
@@ -827,10 +847,11 @@ fn render_chord_size_demo() {
 /// (`C7` text spans) instead of the slash glyph.
 #[test]
 fn render_slash_repeat_emits_slash_glyph() {
-    let c7 = Chord::triad(ChordRoot::natural('C'), ChordQuality::Dominant7);
-    let f7 = Chord::triad(ChordRoot::natural('F'), ChordQuality::Dominant7);
-    let bar = Bar {
-        chords: vec![
+    let c7 = Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Dominant7);
+    let f7 = Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Dominant7);
+    let bar = {
+        let mut built = Bar::new();
+        built.chords = vec![
             BarChord::played(
                 c7.clone(),
                 BeatPosition::on_beat(1).unwrap(),
@@ -843,23 +864,21 @@ fn render_slash_repeat_emits_slash_glyph() {
             ),
             BarChord::slash_repeat(c7, BeatPosition::on_beat(3).unwrap(), ChordSize::Default),
             BarChord::played(f7, BeatPosition::on_beat(4).unwrap(), ChordSize::Default),
-        ],
-        ..Bar::new()
+        ];
+        built
     };
     let mut song = IrealSong::new();
     song.title = "Slash Repeat".into();
     song.composer = Some("T".into());
     song.style = Some("Medium Swing".into());
     song.key_signature = KeySignature {
-        root: ChordRoot {
-            note: 'C',
-            accidental: Accidental::Natural,
-        },
+        root: ChordRoot::new('C', Accidental::Natural).unwrap(),
         mode: KeyMode::Major,
     };
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![bar],
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![bar];
+        built
     });
     let svg = render_svg(&song, &RenderOptions::default());
     let slash_count = svg.matches("class=\"chord slash-repeat\"").count();
@@ -898,53 +917,54 @@ fn staff_text_demo() -> IrealSong {
     let mut song = IrealSong::new();
     song.title = "Staff Text Demo".into();
     song.style = Some("Medium Swing".into());
-    song.sections.push(Section {
-        label: SectionLabel::Letter('A'),
-        bars: vec![
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::plain("solo break")],
-                ..Bar::new()
+    song.sections.push({
+        let mut built = Section::new(SectionLabel::Letter('A'));
+        built.bars = vec![
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::plain("solo break")];
+                built
             },
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('F'), ChordQuality::Major7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::raised("Solo Section:", 36)],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('F').unwrap(), ChordQuality::Major7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::raised("Solo Section:", 36)];
+                built
             },
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('G'), ChordQuality::Dominant7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('G').unwrap(), ChordQuality::Dominant7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![
                     StaffText::repeat_count(8).expect("8 is non-zero"),
                     StaffText::plain("Vamp till cue"),
-                ],
-                ..Bar::new()
+                ];
+                built
             },
-            Bar {
-                chords: vec![BarChord {
-                    chord: Chord::triad(ChordRoot::natural('C'), ChordQuality::Major7),
-                    position: BeatPosition::on_beat(1).unwrap(),
-                    size: ChordSize::Default,
-                    kind: BarChordKind::Played,
-                }],
-                staff_texts: vec![StaffText::raised("top", 74)],
-                ..Bar::new()
+            {
+                let mut built = Bar::new();
+                built.chords = vec![BarChord::played(
+                    Chord::triad(ChordRoot::natural('C').unwrap(), ChordQuality::Major7),
+                    BeatPosition::on_beat(1).unwrap(),
+                    ChordSize::Default,
+                )];
+                built.staff_texts = vec![StaffText::raised("top", 74)];
+                built
             },
-        ],
+        ];
+        built
     });
     song
 }

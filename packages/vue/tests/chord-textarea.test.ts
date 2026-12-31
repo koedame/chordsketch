@@ -147,7 +147,7 @@ describe('ChordTextarea', () => {
     });
     await flushPromises();
 
-    expect(stub.render_text_with_options).toHaveBeenCalledWith('[C]', {
+    expect(stub.renderText).toHaveBeenCalledWith('[C]', {
       transpose: 5,
       config: 'guitar',
     });
@@ -181,7 +181,7 @@ describe('ChordTextarea', () => {
 
   test('forwards the loading and error slots to the preview', async () => {
     const stub = makeRenderStub({
-      render_text_with_options: vi.fn(() => {
+      renderText: vi.fn(() => {
         throw new Error('bad source');
       }),
     });

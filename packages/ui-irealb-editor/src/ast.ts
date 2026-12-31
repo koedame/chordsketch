@@ -192,18 +192,17 @@ export interface Bar {
   chords: BarChord[];
   ending: number | null;
   symbol: MusicalSymbol | null;
+  /** Set on the bar where the time signature changes. */
+  time_signature?: TimeSignature;
 }
 
-/** Section label. The named variants (`verse`, `chorus`, …) carry no
+/** Section label. The named variants (`verse`, `intro`) carry no
  * payload; `letter` carries the single-letter label and `custom`
  * carries an arbitrary string. */
 export type SectionLabel =
   | { kind: 'letter'; value: string }
   | { kind: 'verse' }
-  | { kind: 'chorus' }
   | { kind: 'intro' }
-  | { kind: 'outro' }
-  | { kind: 'bridge' }
   | { kind: 'custom'; value: string };
 
 /** A labelled block of bars. */
@@ -223,6 +222,19 @@ export interface KeySignature {
 export interface TimeSignature {
   numerator: number;
   denominator: number;
+}
+
+/**
+ * The document `parseIrealb` returns and `serializeIrealb` accepts. A
+ * single chart is a document with one song; a playlist URL yields several.
+ * The format is described in `docs/json-format.md` of the ChordSketch
+ * repository.
+ */
+export interface IrealDocument {
+  formatVersion: 1;
+  /** Name of an `irealbook://` playlist, or `null`. */
+  name: string | null;
+  songs: IrealSong[];
 }
 
 /** A single iReal Pro chart. Mirrors the Rust `IrealSong` struct

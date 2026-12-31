@@ -11,7 +11,6 @@ export {
   TRANSPOSE_DEFAULT_MAX,
   TRANSPOSE_DEFAULT_MIN,
 } from './transpose';
-export { PdfExport, PDF_EXPORT_DEFAULT_LABEL } from './pdf-export';
 
 export {
   useChordRender,
@@ -22,18 +21,16 @@ export {
 } from './use-chord-render';
 export {
   useChordDiagram,
+  type ChordDefine,
   type ChordDiagramInstrument,
   type ChordDiagramOrientation,
   type ChordDiagramResult,
   type UseChordDiagramOptions,
 } from './use-chord-diagram';
 export {
-  usePdfExport,
-  type PdfExportOptions,
-  type UsePdfExportResult,
-} from './use-pdf-export';
-export {
   useTranspose,
+  TRANSPOSE_MAX,
+  TRANSPOSE_MIN,
   type UseTransposeOptions,
   type UseTransposeResult,
 } from './use-transpose';

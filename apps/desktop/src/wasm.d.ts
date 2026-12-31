@@ -10,30 +10,15 @@
 // surfaces parser diagnostics; add those declarations alongside the
 // import that needs them.)
 declare module '@chordsketch/wasm' {
-  export function render_html(input: string): string;
-  export function render_text(input: string): string;
-  export function render_pdf(input: string): Uint8Array;
-  export function render_html_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_text_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_pdf_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): Uint8Array;
-  export function render_html_body(input: string): string;
-  export function render_html_body_with_options(
-    input: string,
-    options: { transpose?: number; config?: string },
-  ): string;
-  export function render_html_css(): string;
-  export function render_html_css_with_options(
-    options: { transpose?: number; config?: string },
-  ): string;
+  export interface RenderOptions {
+    transpose?: number;
+    config?: string;
+  }
+  export function renderHtml(input: string, options?: RenderOptions): string;
+  export function renderText(input: string, options?: RenderOptions): string;
+  export function renderPdf(input: string, options?: RenderOptions): Uint8Array;
+  export function renderHtmlBody(input: string, options?: RenderOptions): string;
+  export function renderHtmlCss(options?: RenderOptions): string;
   // iReal Pro bindings — camelCased on the JS side via
   // `#[wasm_bindgen(js_name = ...)]`. `parseIrealb` / `serializeIrealb`
   // satisfy the `IrealbWasm` interface in `@chordsketch/ui-irealb-editor`

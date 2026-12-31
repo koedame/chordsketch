@@ -13,14 +13,15 @@ jobs:
     # Only the maintainer (unchidev) can start a run, and only from a pull
     # request: a comment on a plain issue does not start one, and opening or
     # assigning an issue is not a trigger at all. The `@claude` requests posted
-    # by claude-review.yml and auto-resolve-conflicts.yml go through CLAUDE_PAT,
-    # which belongs to unchidev, so they pass this check as well.
+    # by claude-review.yml go through CLAUDE_PAT, which belongs to unchidev, so
+    # they pass this check as well. The requests of auto-resolve-conflicts.yml
+    # are answered by resolve-conflicts.yml, not here.
     # What Claude reads is limited in the same way: see
     # `include_comments_by_actor` on the action below.
     if: |
       github.event.sender.login == 'unchidev' &&
       (
-        (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude') && !contains(github.event.comment.body, '<!-- auto-resolve-conflicts -->')) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
       )

@@ -83,7 +83,7 @@ export default defineConfig({
         here,
         '../../packages/ui-irealb-editor/src/index.ts',
       ),
-      // The desktop shell imports `render_pdf` / `render_pdf_with_options`
+      // The desktop shell imports `renderPdf`
       // synchronously from the wasm bundle (the "Save as PDF" command
       // wires them up). The `@chordsketch/wasm` npm package was split
       // in #2466 — the lean variant no longer ships those exports;

@@ -19,22 +19,28 @@ use chordsketch_chordpro::ast::{
 use chordsketch_chordpro::chord_diagram::canonical_chord_name;
 use chordsketch_chordpro::config::Config;
 use chordsketch_chordpro::inline_markup::TextSpan;
-use chordsketch_chordpro::internal::chord_diagram::resolve_diagrams_instrument;
+use chordsketch_chordpro::internal::chord_diagram::{
+    default_diagrams_instrument, resolve_diagrams_instrument,
+};
 use chordsketch_chordpro::internal::formatting::{
     BodySection, StyleProperty, StyleSheet, header_formatting, parse_font_size, style_target,
 };
+use chordsketch_chordpro::internal::grid::display_grid_row;
+use chordsketch_chordpro::internal::song_info::song_info;
 use chordsketch_chordpro::internal::song_walk::{
-    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, replay_chorus_body,
+    ChorusReplay, ChorusTracker, NotationSkip, SongTranspose, Transposition, replay_chorus_body,
+    transpose_walk, unclosed_sections,
 };
-use chordsketch_chordpro::internal::typography::{tempo_marking_for, unicode_accidentals};
+use chordsketch_chordpro::internal::typography::{
+    expand_tabs, tempo_marking_for, unicode_accidentals,
+};
 use chordsketch_chordpro::notation::NotationKind;
-use chordsketch_chordpro::transpose::{
-    canonical_key_for_display, transpose_chord_with_style, transposed_key_prefers_flat,
-};
+use chordsketch_chordpro::selector::apply_selectors;
+use chordsketch_chordpro::warning::{Warning, WarningKind};
 use chordsketch_chordpro::{
-    RenderResult,
+    Position, RenderError, RenderOptions, RenderResult,
     internal::render_result::{
-        push_warning, validate_ambiguous_chords, validate_capo, validate_keys,
+        push_warning, render_source, validate_ambiguous_chords, validate_capo, validate_keys,
         validate_multiple_capo, validate_strict_key,
     },
 };
@@ -42,8 +48,14 @@ use chordsketch_chordpro::{
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as IoRead, Write as IoWrite};
+use std::path::{Path, PathBuf};
+use unicode_width::UnicodeWidthChar;
+
+mod wrap;
+
+use wrap::{Metrics, Run, Segment, wrap, wrap_text};
 
 // ---------------------------------------------------------------------------
 // Unicode CID font support
@@ -85,6 +97,16 @@ static ACCIDENTALS_REGULAR_FONT_BYTES: &[u8] =
     include_bytes!("../assets/NotoSansJP-Accidentals-Regular.otf");
 static ACCIDENTALS_BOLD_FONT_BYTES: &[u8] =
     include_bytes!("../assets/NotoSansJP-Accidentals-Bold.otf");
+
+/// The bundled fonts that cover what a Latin text font lacks, in the order to
+/// try them: the bold `♭` `♮` `♯` subset, then the Noto Sans CJK JP subset.
+///
+/// Both are under the SIL Open Font License 1.1. A renderer that draws its own
+/// text can use them without carrying a second copy in the same binary.
+#[must_use]
+pub fn fallback_fonts() -> [&'static [u8]; 2] {
+    [ACCIDENTALS_BOLD_FONT_BYTES, CJK_FONT_BYTES]
+}
 
 /// The accidentals that chord names are typeset with (`♭`, `♮`, `♯`).
 fn is_accidental_symbol(c: char) -> bool {
@@ -376,7 +398,13 @@ struct PdfFormattingState(StyleSheet<PdfElementStyle>);
 
 impl PdfFormattingState {
     /// Apply a formatting directive, updating the appropriate style.
-    fn apply(&mut self, kind: &DirectiveKind, value: &Option<String>, warnings: &mut Vec<String>) {
+    fn apply(&mut self, directive: &Directive, warnings: &mut Vec<Warning>) {
+        let Directive {
+            kind,
+            value,
+            position,
+            ..
+        } = directive;
         let Some((element, property)) = style_target(kind) else {
             return;
         };
@@ -392,10 +420,14 @@ impl PdfFormattingState {
                 {
                     push_warning(
                         warnings,
-                        format!(
-                            "{{{}}}: unrecognised colour {name:?}; using black",
-                            kind.canonical_name()
-                        ),
+                        Warning::new(
+                            WarningKind::InvalidSetting,
+                            format!(
+                                "{{{}}}: unrecognised colour {name:?}; using black",
+                                kind.canonical_name()
+                            ),
+                        )
+                        .at(*position),
                     );
                 }
             }
@@ -496,8 +528,8 @@ const HORIZONTAL_DIAGRAM_TITLE_BUDGET: f32 = HORIZONTAL_DIAGRAM_TITLE_GAP + 10.0
 /// Per-character width as fraction of font size for Helvetica.
 ///
 /// Uses standard Helvetica AFM glyph widths (divided by 1000) for ASCII
-/// printable characters. Non-ASCII and control characters fall back to
-/// the average width of 0.52.
+/// printable characters. Other characters use the embedded font's advance or
+/// [`winansi_width`].
 #[must_use]
 fn char_width(c: char) -> f32 {
     // Helvetica AFM widths for ASCII 32–126, divided by 1000.
@@ -510,7 +542,7 @@ fn char_width(c: char) -> f32 {
         0.556, // $
         0.889, // %
         0.667, // &
-        0.222, // '
+        0.191, // '
         0.333, // (
         0.333, // )
         0.389, // *
@@ -608,7 +640,7 @@ fn char_width(c: char) -> f32 {
     if let Some(font) = cid_font_for(c, false) {
         return font.advance(c) / 1000.0;
     }
-    0.52 // WinAnsiEncoding non-ASCII (Latin-1 Supplement, WinAnsi 0x80–0x9F)
+    winansi_width(c, false)
 }
 
 #[must_use]
@@ -635,7 +667,47 @@ fn char_width_bold(c: char) -> f32 {
     if let Some(font) = cid_font_for(c, true) {
         return font.advance(c) / 1000.0;
     }
-    0.52
+    winansi_width(c, true)
+}
+
+/// Helvetica advances, in thousandths of the font size, of the WinAnsi
+/// characters above ASCII. Characters outside WinAnsi get an average width.
+#[must_use]
+fn winansi_width(c: char, bold: bool) -> f32 {
+    #[rustfmt::skip]
+    const LATIN_1: [[u16; 96]; 2] = [[
+        278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
+        400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
+        667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
+        722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
+        556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
+        556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
+    ], [
+        278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 333,
+        400, 584, 333, 333, 333, 611, 556, 278, 333, 333, 365, 556, 834, 834, 834, 611,
+        722, 722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
+        722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
+        556, 556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278,
+        611, 611, 611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
+    ]];
+    const EXTRAS: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+    #[rustfmt::skip]
+    const EXTRA_WIDTHS: [[u16; 27]; 2] = [[
+        556, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 611, 222, 222, 333,
+        333, 350, 556, 1000, 333, 1000, 500, 333, 944, 500, 667,
+    ], [
+        556, 278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 611, 278, 278, 500,
+        500, 350, 556, 1000, 333, 1000, 556, 333, 944, 500, 667,
+    ]];
+    let weight = usize::from(bold);
+    let thousandths = match u32::from(c) {
+        code @ 0xA0..=0xFF => LATIN_1[weight][(code - 0xA0) as usize],
+        _ => EXTRAS
+            .chars()
+            .position(|extra| extra == c)
+            .map_or(520, |i| EXTRA_WIDTHS[weight][i]),
+    };
+    f32::from(thousandths) / 1000.0
 }
 
 fn char_width_for(c: char, bold: bool) -> f32 {
@@ -653,7 +725,36 @@ fn text_width_bold(s: &str, font_size: f32, bold: bool) -> f32 {
 
 #[must_use]
 fn text_width_in(s: &str, font_size: f32, font: Font) -> f32 {
+    if matches!(font, Font::Courier) {
+        return s.chars().count() as f32 * COURIER_ADVANCE * font_size;
+    }
     text_width_bold(s, font_size, font.is_bold())
+}
+
+fn cid_run_width(cid_font: CidFont, text: &str, font: Font, font_size: f32) -> f32 {
+    let accidentals = matches!(
+        cid_font,
+        CidFont::AccidentalsRegular | CidFont::AccidentalsBold
+    );
+    if accidentals && matches!(font, Font::Courier) {
+        text_width_in(text, font_size, font)
+    } else {
+        cid_text_width(cid_font, text, font_size)
+    }
+}
+
+const COURIER_ADVANCE: f32 = 0.6;
+
+/// The width [`PdfDocument::text_at`] covers when it draws `text`.
+#[must_use]
+fn drawn_width(text: &str, font: Font, size: f32) -> f32 {
+    text_segments(text, font.is_bold())
+        .iter()
+        .map(|(cid_font, run)| match cid_font {
+            Some(cid_font) => cid_run_width(*cid_font, run, font, size),
+            None => text_width_in(run, size, font),
+        })
+        .sum()
 }
 
 #[must_use]
@@ -680,59 +781,53 @@ const MAX_IMAGE_PIXELS: u32 = 10_000;
 /// Prevents memory exhaustion from documents with many large image directives.
 const MAX_IMAGES: usize = 1_000;
 
-/// Maximum number of warnings the renderer accumulates per render pass.
-/// Re-exported from `chordsketch-chordpro::render_result` so callers can
-/// keep importing `chordsketch_render_pdf::MAX_WARNINGS` unchanged
-/// (issue #1874).
-pub use chordsketch_chordpro::internal::render_result::MAX_WARNINGS;
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Render a [`Song`] AST to PDF bytes.
+/// Render a ChordPro source to PDF bytes.
 ///
-/// Returns a complete PDF document as `Vec<u8>` using built-in Helvetica
-/// fonts. No external font files are required.
+/// Every song of the source (split at `{new_song}`) is rendered, as
+/// [`render_songs`] does. A line the parser cannot read is left out of the
+/// document, and the warnings start with one `parse-error` for each; see
+/// [`RenderResult::has_parse_errors`].
 ///
-/// The `{chorus}` directive recalls the most recently defined chorus section,
-/// re-rendering its content with a "Chorus" label.
+/// [`RenderOptions::image_dirs`] holds the folder of the source: its first
+/// entry is used for the `{image}` directives of every song.
 ///
-/// Long songs automatically flow across multiple pages. The `{new_page}` and
-/// `{new_physical_page}` directives trigger explicit page breaks.
-#[must_use]
-pub fn render_song(song: &Song) -> Vec<u8> {
-    render_song_with_transpose(song, 0, &Config::defaults())
+/// ```
+/// use chordsketch_chordpro::RenderOptions;
+///
+/// let result = chordsketch_render_pdf::render("[G]Hello", &RenderOptions::new())?;
+/// assert!(result.output.starts_with(b"%PDF"));
+/// # Ok::<(), chordsketch_chordpro::RenderError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`RenderError::InputTooLarge`] when the source is over the input size
+/// limit.
+#[must_use = "callers must handle the input size error"]
+pub fn render(input: &str, options: &RenderOptions) -> Result<RenderResult<Vec<u8>>, RenderError> {
+    render_source(input, |songs| match options.image_dirs.first() {
+        Some(dir) => render_songs(
+            songs,
+            &options
+                .clone()
+                .with_image_dirs(vec![dir.clone(); songs.len()]),
+        ),
+        None => render_songs(songs, options),
+    })
 }
 
-/// Render a [`Song`] AST to PDF bytes with an additional CLI transposition offset.
-///
-/// The `cli_transpose` parameter is added to any in-file `{transpose}` directive
-/// values, allowing the CLI `--transpose` flag to combine with in-file directives.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_song_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_song_with_transpose(song: &Song, cli_transpose: i8, config: &Config) -> Vec<u8> {
-    let result = render_song_with_warnings(song, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
-}
-
-/// Render a [`Song`] AST to PDF bytes, returning warnings programmatically.
-///
-/// This is the structured variant of [`render_song_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_song_with_warnings(
+fn render_one_song(
     song: &Song,
     cli_transpose: i8,
     config: &Config,
+    image_dir: Option<&Path>,
 ) -> RenderResult<Vec<u8>> {
     let mut warnings = Vec::new();
+    let song = &*apply_selectors(song, config);
     // Apply song-level config overrides before creating the document.
     let song_overrides = song.config_overrides();
     let song_config;
@@ -749,39 +844,10 @@ pub fn render_song_with_warnings(
     // {title}, if any. Whitespace-only and missing titles are normalised by
     // `set_doc_title` to "no /Info object emitted".
     doc.set_doc_title(song.metadata.title.as_deref());
-    render_song_into_doc(
-        song,
-        cli_transpose,
-        effective_config,
-        &mut doc,
-        &mut warnings,
-    );
+    let transpose = SongTranspose::new(song, config, cli_transpose, &mut warnings);
+    doc.image_dir = image_dir.map(Path::to_path_buf);
+    render_song_into_doc(song, transpose, effective_config, &mut doc, &mut warnings);
     RenderResult::with_warnings(doc.build_pdf(), warnings)
-}
-
-/// Render multiple [`Song`]s into a single multi-page PDF document.
-///
-/// Each song starts on a new page.
-#[must_use]
-pub fn render_songs(songs: &[Song]) -> Vec<u8> {
-    render_songs_with_transpose(songs, 0, &Config::defaults())
-}
-
-/// Render multiple [`Song`]s into a single PDF with transposition.
-///
-/// Each song starts on a new page (except the first). When there are two or
-/// more songs, a Table of Contents page is prepended with song titles and
-/// page numbers.
-///
-/// Warnings are printed to stderr via `eprintln!`. Use
-/// [`render_songs_with_warnings`] to capture them programmatically.
-#[must_use]
-pub fn render_songs_with_transpose(songs: &[Song], cli_transpose: i8, config: &Config) -> Vec<u8> {
-    let result = render_songs_with_warnings(songs, cli_transpose, config);
-    for w in &result.warnings {
-        eprintln!("warning: {w}");
-    }
-    result.output
 }
 
 /// Push a `(title, page)` tuple into the ToC entry list, skipping the
@@ -800,37 +866,35 @@ fn push_toc_entry(entries: &mut Vec<(String, usize)>, title: String, page: usize
     }
 }
 
-/// Render multiple [`Song`]s into a single PDF, returning warnings programmatically.
+/// Render parsed songs into one PDF document.
 ///
-/// This is the structured variant of [`render_songs_with_transpose`]. Instead
-/// of printing warnings to stderr, they are collected into
-/// [`RenderResult::warnings`].
+/// The fonts are built in or bundled; no external font files are needed. Long
+/// songs flow across pages, `{new_page}` and `{new_physical_page}` break
+/// them, and `{chorus}` draws the most recently defined chorus again. Each
+/// song starts on a new page, and two or more songs get a table of contents
+/// in front.
+///
+/// No songs give no bytes. Relative `{image}` sources are read from
+/// [`RenderOptions::image_dirs`].
 ///
 /// # PDF `/Title` metadata
 ///
-/// When `songs.len() >= 2`, the produced PDF intentionally omits the `/Info`
-/// dictionary. chordsketch has no songbook abstraction, so there is no
-/// aggregate title to embed, and defaulting `/Title` to the first song's
-/// `{title}` would silently lie in viewers' title bars (and would change
-/// when songs are reordered). Upstream ChordPro R6.101.0's "if any" clause
-/// authorises omission when no songbook title exists.
-///
-/// When `songs.len() == 1`, delegates to [`render_song_with_warnings`],
-/// which does emit `/Title` from the single song's `{title}`. When
-/// `songs.len() == 0`, returns an empty result with no PDF bytes (and
-/// therefore no `/Info` either).
-#[must_use = "caller must check warnings in the returned RenderResult"]
-pub fn render_songs_with_warnings(
-    songs: &[Song],
-    cli_transpose: i8,
-    config: &Config,
-) -> RenderResult<Vec<u8>> {
+/// A single song with a `{title}` sets the document's `/Title`. With two or
+/// more songs the `/Info` dictionary is left out: there is no songbook title
+/// to use, and the first song's title would be wrong in a viewer's title bar.
+/// Upstream ChordPro R6.101.0 allows leaving it out.
+pub fn render_songs(songs: &[Song], options: &RenderOptions) -> RenderResult<Vec<u8>> {
+    let (cli_transpose, config) = (options.transpose, &options.config);
+    let image_dirs = options.image_dirs.as_slice();
     let mut warnings = Vec::new();
 
     if songs.len() <= 1 {
         return songs
             .first()
-            .map(|s| render_song_with_warnings(s, cli_transpose, config))
+            .map(|s| {
+                let image_dir = image_dirs.first().map(PathBuf::as_path);
+                render_one_song(s, cli_transpose, config, image_dir)
+            })
             .unwrap_or_else(|| RenderResult::with_warnings(Vec::new(), warnings));
     }
 
@@ -839,6 +903,7 @@ pub fn render_songs_with_warnings(
     let mut toc_entries: Vec<(String, usize)> = Vec::new(); // (title, page_index)
 
     for (i, song) in songs.iter().enumerate() {
+        let song = &*apply_selectors(song, config);
         // Apply per-song config overrides (e.g. pdf.margins.*), always
         // resetting to the base-config margins first so that song N's
         // overrides do not bleed into song N+1. The margins are reset before
@@ -866,9 +931,11 @@ pub fn render_songs_with_warnings(
             .unwrap_or("Untitled")
             .to_string();
         push_toc_entry(&mut toc_entries, title, start_page);
+        let transpose = SongTranspose::new(song, config, cli_transpose, &mut warnings);
+        body_doc.image_dir = image_dirs.get(i).cloned();
         render_song_into_doc(
             song,
-            cli_transpose,
+            transpose,
             effective_config,
             &mut body_doc,
             &mut warnings,
@@ -904,20 +971,22 @@ pub fn render_songs_with_warnings(
         let x = toc_doc.margin_left();
         let y = toc_doc.y();
 
-        // Render title on the left
-        toc_doc.text_at(title, Font::Helvetica, TOC_ENTRY_SIZE, x, y);
-
         // Render page number right-aligned
         let num_str = page_num.to_string();
         let num_width = text_width(&num_str, TOC_ENTRY_SIZE);
         let right_x = PAGE_W - toc_doc.margin_right - num_width;
         toc_doc.text_at(&num_str, Font::Helvetica, TOC_ENTRY_SIZE, right_x, y);
 
-        toc_doc.newline(TOC_ENTRY_SIZE + LINE_GAP);
+        let title_width = right_x - x - TOC_ENTRY_SIZE;
+        for row in wrap_text(title, Font::Helvetica, TOC_ENTRY_SIZE, title_width) {
+            toc_doc.text(&row, Font::Helvetica, TOC_ENTRY_SIZE);
+            toc_doc.newline(TOC_ENTRY_SIZE + LINE_GAP);
+        }
     }
 
     // Phase 4: combine ToC pages + body pages.
     let mut combined = toc_doc;
+    combined.images = std::mem::take(&mut body_doc.images);
     // Merge CID glyph map from body into combined so build_pdf() can emit the full
     // ToUnicode CMap and FontDescriptor for all glyphs referenced in the document.
     for (font, glyphs) in body_doc.cid_glyphs.iter() {
@@ -935,20 +1004,18 @@ pub fn render_songs_with_warnings(
 
 /// Render a single song's content into an existing [`PdfDocument`].
 ///
-/// This is the shared implementation used by both [`render_song_with_transpose`]
-/// and [`render_songs_with_transpose`]. It does not call `build_pdf`; the caller
-/// is responsible for finalising the document.
+/// Shared by the single-song and the multi-song path of [`render_songs`]. It
+/// does not call `build_pdf`; the caller finalises the document.
 fn render_song_into_doc(
     song: &Song,
-    cli_transpose: i8,
+    mut transpose: SongTranspose,
     config: &Config,
     doc: &mut PdfDocument,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Capo subtracts from the effective transpose so the
     // displayed chord names match the shapes a guitarist holds at fret N.
-    // The base config transpose is already folded into cli_transpose by the caller.
-    let mut transpose = SongTranspose::new(song, cli_transpose, warnings);
+    let transpose_at_top = transpose.clone();
     let mut fmt_state = PdfFormattingState::default();
 
     // Read configurable frets_shown for chord diagrams.
@@ -969,50 +1036,55 @@ fn render_song_into_doc(
     {
         push_warning(
             warnings,
-            format!(
-                "diagrams.orientation: unrecognised value {s:?}; \
+            Warning::new(
+                WarningKind::InvalidSetting,
+                format!(
+                    "diagrams.orientation: unrecognised value {s:?}; \
                      using default (vertical)"
+                ),
             ),
         );
     }
     let diagram_orientation =
         chordsketch_chordpro::internal::chord_diagram::resolve_orientation(raw_orientation);
 
-    validate_capo(&song.metadata, warnings);
-    validate_keys(&song.metadata, warnings);
+    validate_capo(song, warnings);
+    validate_keys(song, warnings);
     validate_multiple_capo(song, warnings);
     validate_ambiguous_chords(song, warnings);
     validate_strict_key(&song.metadata, config, warnings);
 
     let mut header_fmt = PdfFormattingState::default();
     for directive in header_formatting(song) {
-        header_fmt.apply(&directive.kind, &directive.value, &mut Vec::new());
+        header_fmt.apply(directive, &mut Vec::new());
     }
 
     // Title
     if let Some(title) = &song.metadata.title {
         let size = header_fmt.0.title.size_or(TITLE_SIZE);
-        doc.start_line(size, TITLE_SIZE, size + LINE_GAP);
-        doc.in_colour(header_fmt.0.title.colour, |doc| {
-            doc.text(title, Font::HelveticaBold, size);
-        });
-        doc.newline(size + LINE_GAP);
+        doc.source_line = title_line(song);
+        for row in wrap_text(title, Font::HelveticaBold, size, doc.column_width()) {
+            doc.start_line(size, TITLE_SIZE, size + LINE_GAP);
+            doc.in_colour(header_fmt.0.title.colour, |doc| {
+                doc.text(&row, Font::HelveticaBold, size);
+            });
+            doc.newline(size + LINE_GAP);
+        }
+        doc.source_line = None;
     }
     // Subtitles
     for subtitle in &song.metadata.subtitles {
-        doc.text(subtitle, Font::Helvetica, SUBTITLE_SIZE);
-        doc.newline(SUBTITLE_SIZE + LINE_GAP);
+        doc.wrapped_text(subtitle, Font::Helvetica, SUBTITLE_SIZE);
+    }
+    for (label, value) in song_info(&song.metadata) {
+        doc.wrapped_text(&format!("{label}: {value}"), Font::Helvetica, COMMENT_SIZE);
     }
 
     // Controls whether chord diagrams are rendered. Set by {diagrams: off/on}.
     let mut show_diagrams = true;
 
     // Instrument for the auto-inject diagram block at end of song.
-    let default_instrument = config
-        .get_path("diagrams.instrument")
-        .as_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "guitar".to_string());
+    let default_instrument = default_diagrams_instrument(config);
     let mut auto_diagrams_instrument: Option<String> = None;
     // Canonical chord names (sharp form) that were actually rendered inline via
     // {define} while show_diagrams was true.  Used to exclude them from the
@@ -1048,24 +1120,23 @@ fn render_song_into_doc(
     // (#1825), so they don't need the same treatment here.
     let mut in_verbatim_section = false;
 
-    for line in &song.lines {
+    let ignored = unclosed_sections(song, warnings);
+
+    for (index, line) in song.lines.iter().enumerate() {
         // If we are inside a notation block, discard every line until
         // the matching `EndOf…` directive is seen. The section label
         // has already been emitted at StartOf…; the body cannot be
         // rendered (no SVG→PDF pipeline yet — see #1825), so spilling
         // the raw notation source into the PDF would just be noise.
-        if notation_skip.consume(line) {
+        if ignored.contains(&index) || notation_skip.consume(line) {
             continue;
         }
         match line {
             Line::Lyrics(lyrics) => {
                 chorus.record(line);
-                let transpose_offset = transpose.offset();
-                let prefer_flat = transposed_key_prefers_flat(&song.metadata, transpose_offset);
                 render_lyrics(
                     lyrics,
-                    transpose_offset,
-                    prefer_flat,
+                    transpose.at(&song.metadata),
                     &fmt_state,
                     section,
                     doc,
@@ -1117,15 +1188,10 @@ fn render_song_into_doc(
                             // input, canonical `Gm` / `G` / `C dorian` output,
                             // with the song-wide flat/sharp side applied under
                             // transpose. Verbatim fallback when not a key.
-                            let transpose_offset = transpose.offset();
-                            let prefer_flat =
-                                transposed_key_prefers_flat(&song.metadata, transpose_offset);
-                            let displayed = canonical_key_for_display(
-                                Some(value),
-                                transpose_offset,
-                                prefer_flat,
-                            )
-                            .unwrap_or_else(|| value.to_string());
+                            let displayed = transpose
+                                .at(&song.metadata)
+                                .key(value)
+                                .unwrap_or_else(|| value.to_string());
                             format!("Key: {}", unicode_accidentals(&displayed))
                         }
                         DirectiveKind::Tempo => {
@@ -1142,8 +1208,8 @@ fn render_song_into_doc(
                         DirectiveKind::Time => format!("Time: {value}"),
                         _ => unreachable!(),
                     };
-                    doc.text(&line, Font::HelveticaOblique, COMMENT_SIZE);
-                    doc.newline(COMMENT_SIZE + LINE_GAP);
+                    doc.source_line = d.position.map(|p| p.line);
+                    doc.wrapped_text(&line, Font::HelveticaOblique, COMMENT_SIZE);
                 }
             }
             Line::Directive(d) if !d.kind.is_metadata() => {
@@ -1160,12 +1226,12 @@ fn render_song_into_doc(
                     continue;
                 }
                 if d.kind == DirectiveKind::Transpose {
-                    transpose.apply_directive(d.value.as_deref(), warnings);
+                    transpose.apply_directive(d, warnings);
                     continue;
                 }
                 if d.kind.is_font_size_color() {
                     chorus.record(line);
-                    fmt_state.apply(&d.kind, &d.value, warnings);
+                    fmt_state.apply(d, warnings);
                     continue;
                 }
                 // #1825 — Notation blocks: emit the section label
@@ -1176,10 +1242,8 @@ fn render_song_into_doc(
                 // text.
                 if let Some(kind) = NotationKind::from_start_directive(&d.kind) {
                     render_section_label(d, fmt_state.0.label, doc);
-                    let placeholder = notation_skip.begin(kind, "PDF", warnings);
-                    doc.ensure_space(LYRICS_SIZE + LINE_GAP);
-                    doc.text(&placeholder, Font::HelveticaOblique, LYRICS_SIZE);
-                    doc.newline(LYRICS_SIZE + LINE_GAP);
+                    let placeholder = notation_skip.begin(kind, "PDF", d.position, warnings);
+                    doc.wrapped_text(&placeholder, Font::HelveticaOblique, LYRICS_SIZE);
                     continue;
                 }
                 match &d.kind {
@@ -1195,20 +1259,20 @@ fn render_song_into_doc(
                         }
                     }
                     DirectiveKind::Chorus => {
-                        if chorus.try_recall(warnings) {
-                            let transpose_offset = transpose.offset();
-                            let prefer_flat =
-                                transposed_key_prefers_flat(&song.metadata, transpose_offset);
+                        if chorus.try_recall(d.position, warnings) {
                             render_chorus_recall(
-                                &d.value,
+                                &d.label_value(),
                                 &ChorusRecallCtx {
                                     chorus_body: chorus.body(),
-                                    transpose_offset,
-                                    prefer_flat,
+                                    at: transpose.at(&song.metadata),
                                     fmt_state: &fmt_state,
                                     show_diagrams,
                                     diagram_frets,
                                     diagram_orientation,
+                                    song,
+                                    instrument: auto_diagrams_instrument
+                                        .as_deref()
+                                        .unwrap_or(&default_instrument),
                                 },
                                 doc,
                             );
@@ -1257,14 +1321,7 @@ fn render_song_into_doc(
                     | DirectiveKind::StartOfTextblock => {
                         chorus.record(line);
                         in_verbatim_section = true;
-                        render_directive(
-                            d,
-                            show_diagrams,
-                            diagram_frets,
-                            diagram_orientation,
-                            fmt_state.0.label,
-                            doc,
-                        );
+                        render_directive(d, fmt_state.0.label, doc);
                     }
                     DirectiveKind::EndOfTab
                     | DirectiveKind::EndOfGrid
@@ -1274,26 +1331,22 @@ fn render_song_into_doc(
                     }
                     _ => {
                         chorus.record(line);
-                        // Track {define} chords that are rendered inline so the
-                        // auto-inject grid can skip them (dedup for #1211/#1245/#1246).
-                        if d.kind == DirectiveKind::Define
-                            && show_diagrams
-                            && let Some(ref val) = d.value
-                        {
-                            let name =
-                                chordsketch_chordpro::ast::ChordDefinition::parse_value(val).name;
-                            if !name.is_empty() {
+                        if d.kind == DirectiveKind::Define && show_diagrams {
+                            let instrument = auto_diagrams_instrument
+                                .as_deref()
+                                .unwrap_or(&default_instrument);
+                            if let Some(name) = render_defined_diagram(
+                                song,
+                                d,
+                                instrument,
+                                diagram_frets,
+                                diagram_orientation,
+                                doc,
+                            ) {
                                 inline_defined.insert(canonical_chord_name(&name));
                             }
                         }
-                        render_directive(
-                            d,
-                            show_diagrams,
-                            diagram_frets,
-                            diagram_orientation,
-                            fmt_state.0.label,
-                            doc,
-                        );
+                        render_directive(d, fmt_state.0.label, doc);
                     }
                 }
             }
@@ -1301,6 +1354,7 @@ fn render_song_into_doc(
                 chorus.record(line);
                 render_comment(*style, text, fmt_state.body(section), doc);
             }
+            Line::SourceComment(_) => {}
             Line::Empty => {
                 chorus.record(line);
                 doc.newline(LINE_GAP * 2.0);
@@ -1310,20 +1364,38 @@ fn render_song_into_doc(
     }
 
     // Auto-inject diagram block when {diagrams} (or {diagrams: piano/guitar/ukulele/charango}) was seen.
+    doc.source_line = None;
     if let Some(ref instrument) = auto_diagrams_instrument {
+        let walked = transpose_walk(song, transpose_at_top, &mut Vec::new());
+        let fretted_defines = walked.song.fretted_defines();
+        let keyboard_defines = walked.song.keyboard_defines();
+        let diagrams_off = walked.song.diagrams_off();
         // Skip chords rendered inline via {define} while show_diagrams was true.
-        let chord_names: Vec<String> = song
+        let chord_names: Vec<String> = walked
             .used_chord_names()
             .into_iter()
-            .filter(|name| !inline_defined.contains(&canonical_chord_name(name)))
+            .filter(|name| {
+                let canonical = canonical_chord_name(name);
+                !inline_defined.contains(&canonical) && !diagrams_off.contains(&canonical)
+            })
             .collect();
+        for name in &chord_names {
+            if let Some(warning) = chordsketch_chordpro::diagram_warning(
+                name,
+                &fretted_defines,
+                &keyboard_defines,
+                instrument,
+                diagram_frets,
+            ) {
+                push_warning(warnings, warning);
+            }
+        }
 
         if instrument == "piano" {
-            let kbd_defines = song.keyboard_defines();
-            let displays = song.define_displays();
+            let displays = walked.song.define_displays();
             for name in chord_names {
                 if let Some(mut voicing) =
-                    chordsketch_chordpro::lookup_keyboard_voicing(&name, &kbd_defines)
+                    chordsketch_chordpro::lookup_keyboard_voicing(&name, &keyboard_defines)
                 {
                     if let Some(display) = displays.get(&name) {
                         voicing.display_name = Some(display.clone());
@@ -1332,12 +1404,14 @@ fn render_song_into_doc(
                 }
             }
         } else {
-            let defines = song.fretted_defines();
-            let displays = song.define_displays();
+            let displays = walked.song.define_displays();
             for name in chord_names {
-                if let Some(mut diagram) =
-                    chordsketch_chordpro::lookup_diagram(&name, &defines, instrument, diagram_frets)
-                {
+                if let Some(mut diagram) = chordsketch_chordpro::lookup_diagram(
+                    &name,
+                    &fretted_defines,
+                    instrument,
+                    diagram_frets,
+                ) {
                     if let Some(display) = displays.get(&name) {
                         diagram.display_name = Some(display.clone());
                     }
@@ -1346,150 +1420,138 @@ fn render_song_into_doc(
             }
         }
     }
-}
 
-/// Parse and render a ChordPro source string to PDF bytes.
-#[must_use = "parse errors should be handled"]
-pub fn try_render(input: &str) -> Result<Vec<u8>, chordsketch_chordpro::ParseError> {
-    let song = chordsketch_chordpro::parse(input)?;
-    Ok(render_song(&song))
+    // A replayed chorus draws the same lines again.
+    let mut drawing = doc.take_warnings();
+    let mut seen = Vec::new();
+    drawing.retain(|warning| {
+        let new = !seen.contains(warning);
+        seen.push(warning.clone());
+        new
+    });
+    for warning in drawing {
+        push_warning(warnings, warning);
+    }
+    doc.source_line = None;
 }
 
 // ---------------------------------------------------------------------------
 // Content builders
 // ---------------------------------------------------------------------------
 
+fn title_line(song: &Song) -> Option<usize> {
+    song.lines.iter().rev().find_map(|line| match line {
+        Line::Directive(d) if d.kind == DirectiveKind::Title => d.position.map(|p| p.line),
+        _ => None,
+    })
+}
+
 fn render_lyrics(
     lyrics: &LyricsLine,
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &PdfFormattingState,
     section: BodySection,
     doc: &mut PdfDocument,
     verbatim: bool,
 ) {
-    let has_markup = lyrics.segments.iter().any(|s| s.has_markup());
     let body = fmt_state.body(section);
     let lyrics_size = body.size_or(LYRICS_SIZE);
     let chord_size = fmt_state.0.chord.size_or(CHORD_SIZE);
+    let has_chords = lyrics.has_chords();
+    doc.source_line = lyrics
+        .segments
+        .first()
+        .and_then(|seg| seg.position)
+        .map(|p| p.line);
     // Verbatim sections (`{start_of_tab}`, `{start_of_grid}`,
     // `{start_of_textblock}`) carry whitespace-significant content where
     // column alignment matters; switch to Courier so fret diagrams and
     // chord-grid bars stay aligned in the rendered PDF.
-    let body_font = if verbatim {
+    let body_font = if verbatim && !has_chords {
         Font::Courier
     } else {
         Font::Helvetica
     };
 
-    if !lyrics.has_chords() {
-        doc.start_line(lyrics_size, LYRICS_SIZE, lyrics_size + LINE_GAP);
+    let mut column = 0;
+    let mut expand = |text: &str| {
+        let (expanded, next) = expand_tabs(text, column, |c| c.width().unwrap_or(0));
+        column = next;
+        expanded
+    };
+    let segments: Vec<Segment> = if !has_chords && section.is_grid() {
+        vec![Segment {
+            chord: None,
+            runs: vec![Run {
+                text: expand(&display_grid_row(&lyrics.text(), at)),
+                font: body_font,
+            }],
+        }]
+    } else {
+        lyrics
+            .segments
+            .iter()
+            .map(|seg| {
+                let mut runs = Vec::new();
+                if seg.has_markup() {
+                    collect_runs(seg.spans(), false, false, &mut runs);
+                } else {
+                    runs.push(Run {
+                        text: seg.text().to_string(),
+                        font: body_font,
+                    });
+                }
+                for run in &mut runs {
+                    run.text = expand(&run.text);
+                }
+                Segment {
+                    chord: seg.chord.as_ref().map(|c| at.chord(c).typeset_name()),
+                    runs,
+                }
+            })
+            .collect()
+    };
+
+    let metrics = Metrics {
+        lyrics_size,
+        chord_size,
+        width: doc.column_width(),
+    };
+    for row in wrap(&segments, &metrics) {
+        // A row with chords needs space for the chord row and the lyrics row.
+        let row_gap = (chord_size + 2.0).max(lyrics_size);
+        if row.chords.is_empty() {
+            doc.start_line(lyrics_size, LYRICS_SIZE, lyrics_size + LINE_GAP);
+        } else {
+            doc.start_line(chord_size, CHORD_SIZE, row_gap + lyrics_size + LINE_GAP);
+            let left = doc.margin_left();
+            let y = doc.y();
+            doc.in_colour(fmt_state.0.chord.colour, |doc| {
+                doc.in_column_clip(|doc| {
+                    for (x, name) in &row.chords {
+                        doc.text_at(name, Font::HelveticaBold, chord_size, left + x, y);
+                    }
+                });
+            });
+            doc.advance_y(row_gap);
+            doc.last_line_size = lyrics_size;
+        }
+        let left = doc.margin_left();
+        let y = doc.y();
         doc.in_colour(body.colour, |doc| {
-            if has_markup {
-                render_lyrics_spans(lyrics, lyrics_size, doc);
-            } else {
-                doc.text(&lyrics.text(), body_font, lyrics_size);
-            }
+            doc.in_column_clip(|doc| {
+                for (x, text, font) in &row.lyrics {
+                    doc.text_at(text, *font, lyrics_size, left + x, y);
+                }
+            });
         });
         doc.newline(lyrics_size + LINE_GAP);
-        return;
     }
-
-    // Need space for chord row + lyrics row
-    let row_gap = (chord_size + 2.0).max(lyrics_size);
-    doc.start_line(chord_size, CHORD_SIZE, row_gap + lyrics_size + LINE_GAP);
-
-    // Chord row
-    let mut x = doc.margin_left();
-    let start_y = doc.y();
-    for seg in &lyrics.segments {
-        // Compute the display name once per segment, reusing it for both
-        // rendering and width measurement to avoid duplicate transposition.
-        let chord_display: Option<String> = seg.chord.as_ref().map(|c| {
-            if transpose_offset != 0 {
-                unicode_accidentals(
-                    transpose_chord_with_style(c, transpose_offset, prefer_flat).display_name(),
-                )
-            } else {
-                unicode_accidentals(c.display_name())
-            }
-        });
-        if let Some(ref name) = chord_display {
-            doc.in_colour(fmt_state.0.chord.colour, |doc| {
-                doc.text_at(name, Font::HelveticaBold, chord_size, x, start_y);
-            });
-        }
-        let text_w = text_width(&seg.text, lyrics_size);
-        let chord_w = chord_display.as_ref().map_or(0.0, |name| {
-            text_width_in(name, chord_size, Font::HelveticaBold) + 2.0
-        });
-        x += text_w.max(chord_w);
-    }
-
-    // Lyrics row
-    doc.advance_y(row_gap);
-    doc.last_line_size = lyrics_size;
-    doc.in_colour(body.colour, |doc| {
-        if has_markup {
-            render_lyrics_spans(lyrics, lyrics_size, doc);
-        } else {
-            doc.text(&lyrics.text(), Font::Helvetica, lyrics_size);
-        }
-    });
-    doc.newline(lyrics_size + LINE_GAP);
+    doc.source_line = None;
 }
 
-/// Render lyrics line with inline markup using font changes.
-///
-/// Walks the span tree for each segment, switching between Helvetica,
-/// HelveticaBold, HelveticaOblique, and HelveticaBoldOblique as needed.
-fn render_lyrics_spans(lyrics: &LyricsLine, font_size: f32, doc: &mut PdfDocument) {
-    let clip = doc.num_columns > 1;
-    let col_right = if clip {
-        doc.margin_left() + doc.column_width()
-    } else {
-        0.0
-    };
-    let mut x = doc.margin_left();
-    let y = doc.y();
-    if clip {
-        let clip_w = (col_right - x).max(0.0);
-        let ops = doc.current_page_mut();
-        ops.push("q".to_string());
-        ops.push(format!(
-            "{} {} {} {} re W n",
-            fmt_f32(x),
-            fmt_f32(0.0),
-            fmt_f32(clip_w),
-            fmt_f32(PAGE_H)
-        ));
-    }
-    for seg in &lyrics.segments {
-        if seg.has_markup() {
-            x = render_span_list(&seg.spans, doc, x, y, font_size, false, false);
-        } else {
-            doc.text_at_raw(&seg.text, Font::Helvetica, font_size, x, y);
-            x += text_width(&seg.text, font_size);
-        }
-    }
-    if clip {
-        let ops = doc.current_page_mut();
-        ops.push("Q".to_string());
-    }
-}
-
-/// Recursively render a list of [`TextSpan`]s at the given (x, y) position.
-///
-/// Returns the new X position after all text has been emitted.
-fn render_span_list(
-    spans: &[TextSpan],
-    doc: &mut PdfDocument,
-    mut x: f32,
-    y: f32,
-    font_size: f32,
-    bold: bool,
-    italic: bool,
-) -> f32 {
+/// Flattens inline markup into runs of one font each.
+fn collect_runs(spans: &[TextSpan], bold: bool, italic: bool, runs: &mut Vec<Run>) {
     for span in spans {
         match span {
             TextSpan::Plain(text) => {
@@ -1499,22 +1561,18 @@ fn render_span_list(
                     (false, true) => Font::HelveticaOblique,
                     (false, false) => Font::Helvetica,
                 };
-                doc.text_at_raw(text, font, font_size, x, y);
-                x += text_width_in(text, font_size, font);
+                runs.push(Run {
+                    text: text.clone(),
+                    font,
+                });
             }
-            TextSpan::Bold(children) => {
-                x = render_span_list(children, doc, x, y, font_size, true, italic);
-            }
-            TextSpan::Italic(children) => {
-                x = render_span_list(children, doc, x, y, font_size, bold, true);
-            }
+            TextSpan::Bold(children) => collect_runs(children, true, italic, runs),
+            TextSpan::Italic(children) => collect_runs(children, bold, true, runs),
+            // Highlight/comment have no distinct visual in basic PDF.
             TextSpan::Highlight(children) | TextSpan::Comment(children) => {
-                // Highlight/comment: render children with current style
-                // (no distinct visual in basic PDF)
-                x = render_span_list(children, doc, x, y, font_size, bold, italic);
+                collect_runs(children, bold, italic, runs);
             }
             TextSpan::Span(attrs, children) => {
-                // Apply weight/style from span attributes
                 let span_bold = bold
                     || attrs
                         .weight
@@ -1525,11 +1583,14 @@ fn render_span_list(
                         .style
                         .as_deref()
                         .is_some_and(|s| s.eq_ignore_ascii_case("italic"));
-                x = render_span_list(children, doc, x, y, font_size, span_bold, span_italic);
+                collect_runs(children, span_bold, span_italic, runs);
+            }
+            _ => {
+                let plain = [TextSpan::Plain(span.plain_text())];
+                collect_runs(&plain, bold, italic, runs);
             }
         }
     }
-    x
 }
 
 /// Render the section label for a start-of-section directive.
@@ -1538,6 +1599,7 @@ fn render_section_label(
     style: PdfElementStyle,
     doc: &mut PdfDocument,
 ) {
+    doc.source_line = directive.position.map(|p| p.line);
     if let Some(heading) = directive.section_heading() {
         let text = match heading.value {
             Some(v) if !v.is_empty() => format!("{}: {v}", heading.label),
@@ -1549,71 +1611,54 @@ fn render_section_label(
 
 fn draw_label(text: &str, style: PdfElementStyle, doc: &mut PdfDocument) {
     let size = style.size_or(SECTION_SIZE);
-    doc.start_line(size, SECTION_SIZE, size + LINE_GAP);
-    doc.in_colour(style.colour, |doc| {
-        doc.text(text, Font::HelveticaBoldOblique, size);
-    });
-    doc.newline(size + LINE_GAP);
+    for row in wrap_text(text, Font::HelveticaBoldOblique, size, doc.column_width()) {
+        doc.start_line(size, SECTION_SIZE, size + LINE_GAP);
+        doc.in_colour(style.colour, |doc| {
+            doc.text(&row, Font::HelveticaBoldOblique, size);
+        });
+        doc.newline(size + LINE_GAP);
+    }
 }
 
 fn render_directive(
     directive: &chordsketch_chordpro::ast::Directive,
-    show_diagrams: bool,
-    diagram_frets: usize,
-    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
     label_style: PdfElementStyle,
     doc: &mut PdfDocument,
 ) {
-    if directive.kind == DirectiveKind::Define
-        && show_diagrams
-        && let Some(ref value) = directive.value
-    {
-        let def = chordsketch_chordpro::ast::ChordDefinition::parse_value(value);
-        // Keyboard defines: render a piano keyboard diagram.
-        if let Some(ref keys_raw) = def.keys {
-            let keys_u8: Vec<u8> = keys_raw
-                .iter()
-                .filter_map(|&k| {
-                    if (0i32..=127).contains(&k) {
-                        Some(k as u8)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            if !keys_u8.is_empty() {
-                let root = keys_u8[0];
-                let voicing = chordsketch_chordpro::chord_diagram::KeyboardVoicing {
-                    name: def.name.clone(),
-                    display_name: def.display.clone(),
-                    keys: keys_u8,
-                    root_key: root,
-                };
-                render_keyboard_diagram_pdf(&voicing, doc);
-                return;
-            }
-        }
-        // Fretted defines: render the standard fret-grid diagram.
-        if let Some(ref raw) = def.raw
-            && let Some(mut diagram) =
-                chordsketch_chordpro::chord_diagram::DiagramData::from_raw_infer_frets(
-                    &def.name,
-                    raw,
-                    diagram_frets,
-                )
-        {
-            diagram.display_name = def.display.clone();
-            render_chord_diagram_pdf(&diagram, doc, diagram_orientation);
-            return;
-        }
-    }
-
+    doc.source_line = directive.position.map(|p| p.line);
     if let DirectiveKind::Image(ref attrs) = directive.kind {
-        render_image(attrs, doc);
+        if let Err((kind, reason)) = render_image(attrs, doc) {
+            let warning = Warning::new(kind, format!("{{image}} {:?}: {reason}", attrs.src));
+            doc.warnings.push(warning.at(directive.position));
+        }
         return;
     }
 
     render_section_label(directive, label_style, doc);
+}
+
+/// Draws the diagram a `{define}` shows where it stands, returning the name of
+/// the chord it drew.
+fn render_defined_diagram(
+    song: &Song,
+    directive: &chordsketch_chordpro::ast::Directive,
+    instrument: &str,
+    diagram_frets: usize,
+    diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    doc: &mut PdfDocument,
+) -> Option<String> {
+    doc.source_line = directive.position.map(|p| p.line);
+    let value = directive.value.as_deref()?;
+    match chordsketch_chordpro::defined_directive_diagram(song, value, instrument, diagram_frets)? {
+        chordsketch_chordpro::DefinedDiagram::Fretted(diagram) => {
+            render_chord_diagram_pdf(&diagram, doc, diagram_orientation);
+            Some(diagram.name)
+        }
+        chordsketch_chordpro::DefinedDiagram::Keyboard(voicing) => {
+            render_keyboard_diagram_pdf(&voicing, doc);
+            Some(voicing.name)
+        }
+    }
 }
 
 /// Check whether an image path is safe to open.
@@ -1667,7 +1712,7 @@ fn is_safe_image_path(path: &str) -> bool {
 /// On non-Unix platforms, the function falls back to `symlink_metadata`
 /// followed by `std::fs::read`, which has a theoretical race window but is
 /// the best available option.
-fn read_image_file(path: &str) -> Option<Vec<u8>> {
+fn read_image_file(path: &Path) -> Option<Vec<u8>> {
     #[cfg(unix)]
     {
         use std::io::Read;
@@ -1716,74 +1761,85 @@ fn read_image_file(path: &str) -> Option<Vec<u8>> {
 
 /// Render an `{image}` directive by embedding an image file into the PDF.
 ///
-/// Supported formats: JPEG (`.jpg`/`.jpeg`) and PNG (`.png`).
-/// The image is read from disk, validated, and embedded as an XObject.
-/// If the file cannot be read, has no recognisable header, has an
-/// unsupported extension, is a symlink, or exceeds [`MAX_IMAGE_FILE_SIZE`],
-/// the directive is silently skipped.
+/// Supported formats: JPEG (`.jpg`/`.jpeg`) and PNG (`.png`). A source is read
+/// relative to the document's image directory.
 ///
 /// The `anchor` attribute controls horizontal alignment: `"line"` (default)
 /// places the image at the column margin, `"column"` centres it within the
 /// column, and `"paper"` centres it on the full page.
-fn render_image(attrs: &ImageAttributes, doc: &mut PdfDocument) {
+///
+/// # Errors
+///
+/// Returns why the image was left out: the source is refused, or the file
+/// cannot be read as a supported image.
+fn render_image(
+    attrs: &ImageAttributes,
+    doc: &mut PdfDocument,
+) -> Result<(), (WarningKind, &'static str)> {
+    let unreadable = |reason| (WarningKind::UnreadableImage, reason);
+    let rejected = |reason| (WarningKind::RejectedImage, reason);
+
     if !attrs.has_src() {
-        return;
+        return Err(unreadable("names no file"));
     }
 
     // Limit the number of embedded images to prevent memory exhaustion.
     if doc.images.len() >= MAX_IMAGES {
-        return;
+        return Err(unreadable("the document has too many images"));
     }
 
     // Apply the same allowlist the HTML and text renderers use, so a
     // single `.cho` cannot produce three different image-handling
-    // behaviours (issue #1832).
+    // behaviours.
     // `is_safe_image_src` blocks dangerous URI schemes (`javascript:`,
     // `file:`, `data:`, `blob:`, `vbscript:`, `mhtml:`) up front.
     if !chordsketch_chordpro::internal::image_path::is_safe_image_src(&attrs.src) {
-        return;
+        return Err(rejected("the source is not allowed"));
+    }
+    if attrs.src.contains("://") {
+        return Err(unreadable("remote images are not fetched"));
     }
 
     // Then the PDF-specific filesystem check — rejects absolute paths
     // and `..` traversal because the PDF renderer actually reads the
-    // file from disk. The HTTP(S) URLs allowed by `is_safe_image_src`
-    // fall through here harmlessly (they fail the subsequent extension
-    // check or the filesystem read).
+    // file from disk.
     if !is_safe_image_path(&attrs.src) {
-        return;
+        return Err(rejected("the source is not allowed"));
     }
 
     let src_lower = attrs.src.to_ascii_lowercase();
     let is_jpeg = src_lower.ends_with(".jpg") || src_lower.ends_with(".jpeg");
     let is_png = src_lower.ends_with(".png");
     if !is_jpeg && !is_png {
-        return;
+        return Err(unreadable("only JPEG and PNG images are supported"));
     }
 
     // Read the image file, rejecting symlinks and oversized files.
-    let data = match read_image_file(&attrs.src) {
-        Some(d) => d,
-        None => return,
+    let path = match &doc.image_dir {
+        Some(dir) => dir.join(&attrs.src),
+        None => PathBuf::from(&attrs.src),
     };
+    let data = read_image_file(&path).ok_or_else(|| unreadable("the file cannot be read"))?;
+    let invalid = || unreadable("the file is not a valid image");
 
     // Parse image dimensions and embed based on format.
     let (pixel_w, pixel_h, img_idx) = if is_jpeg {
         let (w, h, components) = match parse_jpeg_dimensions(&data) {
             Some(dims) => dims,
-            None => return,
+            None => return Err(invalid()),
         };
         if w == 0 || h == 0 {
-            return;
+            return Err(invalid());
         }
         let idx = doc.embed_jpeg(data, w, h, components);
         (w, h, idx)
     } else {
         let info = match parse_png(&data) {
             Some(info) => info,
-            None => return,
+            None => return Err(invalid()),
         };
         if info.width == 0 || info.height == 0 {
-            return;
+            return Err(invalid());
         }
         let w = info.width;
         let h = info.height;
@@ -1826,6 +1882,7 @@ fn render_image(attrs: &ImageAttributes, doc: &mut PdfDocument) {
     doc.draw_image(img_idx, x, y, render_w, render_h);
     doc.advance_y(render_h);
     doc.newline(LINE_GAP);
+    Ok(())
 }
 
 /// Clamp rendered image dimensions to fit within the printable area while
@@ -1896,11 +1953,7 @@ fn compute_image_dimensions(
         .height
         .as_deref()
         .and_then(|v| parse_dimension(v, native_h));
-    let parsed_scale = attrs
-        .scale
-        .as_deref()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .filter(|&v| v > 0.0 && v.is_finite());
+    let parsed_scale = attrs.scale.as_deref().and_then(|v| parse_dimension(v, 1.0));
 
     match (parsed_w, parsed_h) {
         (Some(w), Some(h)) => (w, h),
@@ -2203,10 +2256,12 @@ fn render_chord_diagram_pdf_vertical(
             let y = grid_top - (fret as f32 - 0.5) * cell_h;
             doc.filled_circle_at(x, y, 3.0);
             // Finger number inside the dot (if available and non-zero)
-            if let Some(&finger) = data.fingers.get(i)
-                && finger > 0
+            if let Some(label) = data
+                .fingers
+                .get(i)
+                .copied()
+                .and_then(chordsketch_chordpro::internal::chord_diagram::finger_label)
             {
-                let label = finger.to_string();
                 doc.white_text_at(&label, Font::Helvetica, 5.0, x - 1.5, y - 1.5);
             }
         }
@@ -2341,10 +2396,12 @@ fn render_chord_diagram_pdf_horizontal(
             // Fretted: filled dot at the centre of its fret cell.
             let x = nut_x + (fret as f32 - 0.5) * fret_pitch;
             doc.filled_circle_at(x, y, 3.0);
-            if let Some(&finger) = data.fingers.get(i)
-                && finger > 0
+            if let Some(label) = data
+                .fingers
+                .get(i)
+                .copied()
+                .and_then(chordsketch_chordpro::internal::chord_diagram::finger_label)
             {
-                let label = finger.to_string();
                 doc.white_text_at(&label, Font::Helvetica, 5.0, x - 1.5, y - 1.5);
             }
         }
@@ -2485,12 +2542,13 @@ fn render_keyboard_diagram_pdf(
 /// equivalent `ChorusRecallCtx` in `crates/render-html`.
 struct ChorusRecallCtx<'a> {
     chorus_body: &'a [Line],
-    transpose_offset: i8,
-    prefer_flat: bool,
+    at: Transposition,
     fmt_state: &'a PdfFormattingState,
     show_diagrams: bool,
     diagram_frets: usize,
     diagram_orientation: chordsketch_chordpro::chord_diagram::Orientation,
+    song: &'a Song,
+    instrument: &'a str,
 }
 
 fn render_chorus_recall(value: &Option<String>, ctx: &ChorusRecallCtx<'_>, doc: &mut PdfDocument) {
@@ -2526,8 +2584,7 @@ impl ChorusReplay for PdfReplay<'_, '_> {
     fn lyrics(&mut self, line: &LyricsLine) {
         render_lyrics(
             line,
-            self.ctx.transpose_offset,
-            self.ctx.prefer_flat,
+            self.ctx.at,
             &self.fmt_state,
             self.section,
             self.doc,
@@ -2546,18 +2603,21 @@ impl ChorusReplay for PdfReplay<'_, '_> {
     fn directive(&mut self, directive: &Directive) {
         self.section.apply(&directive.kind);
         if directive.kind.is_font_size_color() {
-            self.fmt_state
-                .apply(&directive.kind, &directive.value, &mut Vec::new());
+            self.fmt_state.apply(directive, &mut Vec::new());
             return;
         }
-        render_directive(
-            directive,
-            self.ctx.show_diagrams,
-            self.ctx.diagram_frets,
-            self.ctx.diagram_orientation,
-            self.fmt_state.0.label,
-            self.doc,
-        );
+        if directive.kind == DirectiveKind::Define && self.ctx.show_diagrams {
+            render_defined_diagram(
+                self.ctx.song,
+                directive,
+                self.ctx.instrument,
+                self.ctx.diagram_frets,
+                self.ctx.diagram_orientation,
+                self.doc,
+            );
+            return;
+        }
+        render_directive(directive, self.fmt_state.0.label, self.doc);
     }
 }
 
@@ -2571,7 +2631,11 @@ fn render_comment(style: CommentStyle, text: &str, body: PdfElementStyle, doc: &
         // Sister-site to `chordsketch-render-html`'s
         // `comment--highlight` class.
         CommentStyle::Highlight => Font::HelveticaBold,
+        _ => Font::Helvetica,
     };
+    let (text, _) = expand_tabs(text, 0, |c| c.width().unwrap_or(0));
+    // Comments carry no source position of their own.
+    doc.source_line = None;
     if style == CommentStyle::Boxed {
         let padding = 3.0_f32;
         // Approximate Helvetica metrics: cap-height ≈ 0.72 em, descent
@@ -2583,22 +2647,26 @@ fn render_comment(style: CommentStyle, text: &str, body: PdfElementStyle, doc: &
         let cap_height = size * 0.72;
         let descent = size * 0.21;
         let box_h = cap_height + descent + padding * 2.0;
-        doc.start_line(size, COMMENT_SIZE, box_h + LINE_GAP);
-        let x = doc.margin_left();
-        let text_y = doc.y();
-        // PDF rect y is bottom-left; text_y is the glyph baseline.
-        let rect_y = text_y - descent - padding;
-        let text_w = text_width(text, size);
-        let box_w = text_w + padding * 2.0;
-        doc.rect_stroke(x, rect_y, box_w, box_h, 0.5);
-        doc.in_colour(body.colour, |doc| {
-            doc.text_at(text, font, size, x + padding, text_y);
-        });
-        doc.newline(box_h + LINE_GAP);
+        let width = doc.column_width() - padding * 2.0;
+        for row in wrap_text(&text, font, size, width) {
+            doc.start_line(size, COMMENT_SIZE, box_h + LINE_GAP);
+            let x = doc.margin_left();
+            let text_y = doc.y();
+            // PDF rect y is bottom-left; text_y is the glyph baseline.
+            let rect_y = text_y - descent - padding;
+            let box_w = drawn_width(&row, font, size) + padding * 2.0;
+            doc.rect_stroke(x, rect_y, box_w, box_h, 0.5);
+            doc.in_colour(body.colour, |doc| {
+                doc.text_at(&row, font, size, x + padding, text_y);
+            });
+            doc.newline(box_h + LINE_GAP);
+        }
     } else {
-        doc.start_line(size, COMMENT_SIZE, size + LINE_GAP);
-        doc.in_colour(body.colour, |doc| doc.text(text, font, size));
-        doc.newline(size + LINE_GAP);
+        for row in wrap_text(&text, font, size, doc.column_width()) {
+            doc.start_line(size, COMMENT_SIZE, size + LINE_GAP);
+            doc.in_colour(body.colour, |doc| doc.text(&row, font, size));
+            doc.newline(size + LINE_GAP);
+        }
     }
 }
 
@@ -3199,6 +3267,16 @@ struct PdfDocument {
     doc_title: Option<String>,
     text_colour: Option<Colour>,
     last_line_size: f32,
+    /// The directory `{image}` sources are relative to; the working directory
+    /// when `None`.
+    image_dir: Option<PathBuf>,
+    /// The source line of what is being drawn, when it is known.
+    source_line: Option<usize>,
+    line_clipped: bool,
+    /// Characters no font has a glyph for, by source line.
+    missing_glyphs: BTreeMap<Option<usize>, BTreeSet<char>>,
+    /// Problems found while drawing, waiting for [`Self::take_warnings`].
+    warnings: Vec<Warning>,
 }
 
 impl PdfDocument {
@@ -3213,6 +3291,11 @@ impl PdfDocument {
         Self {
             text_colour: None,
             last_line_size: 0.0,
+            image_dir: None,
+            source_line: None,
+            line_clipped: false,
+            missing_glyphs: BTreeMap::new(),
+            warnings: Vec::new(),
             pages: vec![Vec::new()],
             y: PAGE_H - top,
             num_columns: 1,
@@ -3281,11 +3364,14 @@ impl PdfDocument {
     /// `MAX_WARNINGS + 1 + 4 * N` entries, where `N` is the number of
     /// `from_config_with_warnings` calls per render. The extra 4-per-N
     /// term came from this function bypassing the cap.
-    fn validate_margin(value: f32, default: f32, name: &str, warnings: &mut Vec<String>) -> f32 {
+    fn validate_margin(value: f32, default: f32, name: &str, warnings: &mut Vec<Warning>) -> f32 {
         if !value.is_finite() || !(0.0..=Self::MAX_MARGIN).contains(&value) {
             push_warning(
                 warnings,
-                format!("invalid pdf.margins.{name} value {value}, using default {default}"),
+                Warning::new(
+                    WarningKind::InvalidSetting,
+                    format!("invalid pdf.margins.{name} value {value}, using default {default}"),
+                ),
             );
             default
         } else {
@@ -3308,7 +3394,7 @@ impl PdfDocument {
     }
 
     /// Create a new document reading margins from config, collecting warnings.
-    fn from_config_with_warnings(config: &Config, warnings: &mut Vec<String>) -> Self {
+    fn from_config_with_warnings(config: &Config, warnings: &mut Vec<Warning>) -> Self {
         let top = config
             .get_path("pdf.margins.top")
             .as_f64()
@@ -3340,7 +3426,7 @@ impl PdfDocument {
     /// margin, so a song's first page honours its own `pdf.margins.top`. A
     /// page that already has content keeps its cursor; call this before
     /// [`new_page`](Self::new_page) to apply the margins to the next page.
-    fn reset_margins_from_config(&mut self, config: &Config, warnings: &mut Vec<String>) {
+    fn reset_margins_from_config(&mut self, config: &Config, warnings: &mut Vec<Warning>) {
         self.margin_top = config
             .get_path("pdf.margins.top")
             .as_f64()
@@ -3364,6 +3450,39 @@ impl PdfDocument {
         if self.pages.last().is_some_and(Vec::is_empty) {
             self.move_to_page_top();
         }
+    }
+
+    fn note_missing_glyphs(&mut self, font: CidFont, text: &str) {
+        let face = font.face();
+        for c in text
+            .chars()
+            .filter(|&c| !c.is_control() && face.glyph_index(c).is_none())
+        {
+            self.missing_glyphs
+                .entry(self.source_line)
+                .or_default()
+                .insert(c);
+        }
+    }
+
+    /// Returns what drawing has found wrong since the last call.
+    fn take_warnings(&mut self) -> Vec<Warning> {
+        let mut warnings = std::mem::take(&mut self.warnings);
+        for (line, characters) in std::mem::take(&mut self.missing_glyphs) {
+            let list: Vec<String> = characters
+                .iter()
+                .map(|&c| format!("{c} (U+{:04X})", u32::from(c)))
+                .collect();
+            let position = line.map(|line| Position::new(line, 1));
+            warnings.push(
+                Warning::new(
+                    WarningKind::MissingGlyph,
+                    format!("no font has a glyph for {}", list.join(", ")),
+                )
+                .at(position),
+            );
+        }
+        warnings
     }
 
     /// Returns the current Y position.
@@ -3481,60 +3600,20 @@ impl PdfDocument {
             .map(|(r, g, b)| format!("{} {} {} rg", fmt_f32(r), fmt_f32(g), fmt_f32(b)))
     }
 
+    /// Emit text at the column margin, wrapped at the column width, and move
+    /// below it.
+    fn wrapped_text(&mut self, text: &str, font: Font, size: f32) {
+        for row in wrap_text(text, font, size, self.column_width()) {
+            self.ensure_space(size + LINE_GAP);
+            self.text(&row, font, size);
+            self.newline(size + LINE_GAP);
+        }
+    }
+
     /// Emit text at the current column margin and Y position.
     fn text(&mut self, text: &str, font: Font, size: f32) {
         let x = self.margin_left();
         self.text_at(text, font, size, x, self.y);
-    }
-
-    /// Emit text at an explicit (x, y) position without clipping.
-    ///
-    /// Used by callers that manage their own clipping context (e.g.,
-    /// `render_lyrics_spans` which wraps the entire line in a single clip).
-    ///
-    /// Text is split into Latin-1 segments (rendered with the specified
-    /// Helvetica font) and non-Latin-1 segments (rendered with the embedded
-    /// CID Unicode font `/F5`). Each segment is its own BT…ET block so that
-    /// font switching works correctly.
-    fn text_at_raw(&mut self, text: &str, font: Font, size: f32, x: f32, y: f32) {
-        let segments = text_segments(text, font.is_bold());
-        // Collect CID mappings before mutably borrowing pages.
-        let mut cid_mappings: Vec<(CidFont, u16, char)> = Vec::new();
-        let mut ops_batch: Vec<String> = Vec::new();
-        let fill = self.fill_op();
-        let mut cur_x = x;
-        for (cid_font, seg) in &segments {
-            ops_batch.push("BT".to_string());
-            ops_batch.extend(fill.clone());
-            if let Some(cid_font) = *cid_font {
-                let (hex, mappings) = encode_cid_text(cid_font, seg);
-                cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
-                ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
-                ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
-                ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
-            } else {
-                ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
-                ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
-                ops_batch.push(format!("({}) Tj", pdf_escape(seg)));
-                cur_x += text_width_in(seg, size, font);
-            }
-            ops_batch.push("ET".to_string());
-            if fill.is_some() {
-                ops_batch.push("0 0 0 rg".to_string());
-            }
-        }
-        self.current_page_mut().extend(ops_batch);
-        for (cid_font, cid, ch) in cid_mappings {
-            // Record all CIDs (including CID 0 for .notdef) so that the font stays in
-            // the output whenever it was referenced in the content stream.
-            // CID 0 is filtered out of the ToUnicode CMap in build_to_unicode_cmap.
-            self.cid_glyphs
-                .entry(cid_font)
-                .or_default()
-                .entry(cid)
-                .or_insert(ch);
-        }
     }
 
     /// Emit text at an explicit (x, y) position.
@@ -3545,7 +3624,7 @@ impl PdfDocument {
     /// Text is split into Latin-1 and non-Latin-1 segments; non-Latin-1
     /// characters use the embedded CID font `/F5`.
     fn text_at(&mut self, text: &str, font: Font, size: f32, x: f32, y: f32) {
-        let clip = self.num_columns > 1;
+        let clip = self.num_columns > 1 && !self.line_clipped;
         let col_right = if clip {
             self.margin_left() + self.column_width()
         } else {
@@ -3571,12 +3650,13 @@ impl PdfDocument {
             ops_batch.push("BT".to_string());
             ops_batch.extend(fill.clone());
             if let Some(cid_font) = *cid_font {
+                self.note_missing_glyphs(cid_font, seg);
                 let (hex, mappings) = encode_cid_text(cid_font, seg);
                 cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
                 ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
+                cur_x += cid_run_width(cid_font, seg, font, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -3602,6 +3682,26 @@ impl PdfDocument {
                 .entry(cid)
                 .or_insert(ch);
         }
+    }
+
+    /// Draws one output line under a single clip when the page has columns.
+    fn in_column_clip(&mut self, draw: impl FnOnce(&mut Self)) {
+        if self.num_columns <= 1 {
+            draw(self);
+            return;
+        }
+        let clip = format!(
+            "{} {} {} {} re W n",
+            fmt_f32(self.margin_left()),
+            fmt_f32(0.0),
+            fmt_f32(self.column_width()),
+            fmt_f32(PAGE_H)
+        );
+        self.current_page_mut().extend(["q".to_string(), clip]);
+        self.line_clipped = true;
+        draw(self);
+        self.line_clipped = false;
+        self.current_page_mut().push("Q".to_string());
     }
 
     /// Emit a text string at absolute coordinates in white.
@@ -3637,12 +3737,13 @@ impl PdfDocument {
             ops_batch.push("BT".to_string());
             ops_batch.push("1 1 1 rg".to_string()); // white fill
             if let Some(cid_font) = *cid_font {
+                self.note_missing_glyphs(cid_font, seg);
                 let (hex, mappings) = encode_cid_text(cid_font, seg);
                 cid_mappings.extend(mappings.into_iter().map(|(cid, ch)| (cid_font, cid, ch)));
                 ops_batch.push(format!("{} {} Tf", cid_font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
                 ops_batch.push(format!("<{}> Tj", hex));
-                cur_x += cid_text_width(cid_font, seg, size);
+                cur_x += cid_run_width(cid_font, seg, font, size);
             } else {
                 ops_batch.push(format!("{} {} Tf", font.pdf_name(), fmt_f32(size)));
                 ops_batch.push(format!("{} {} Td", fmt_f32(cur_x), fmt_f32(y)));
@@ -4285,7 +4386,7 @@ impl PdfDocument {
 // ---------------------------------------------------------------------------
 
 /// Built-in PDF Type1 fonts (available in all conforming PDF readers).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Font {
     Helvetica,
     HelveticaBold,
@@ -4444,4034 +4545,49 @@ fn fmt_f32(v: f32) -> String {
 // ===========================================================================
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unrecognised_diagrams_orientation_emits_warning_in_pdf_renderer() {
-        // Sister test to render-html's
-        // `unrecognised_diagrams_orientation_emits_warning_and_falls_back_to_vertical`.
-        // PDF can't easily assert "no horizontal class" because the binary
-        // stream is opaque, but it can assert the warning surfaces — which
-        // is the user-visible signal that matters.
-        let song = chordsketch_chordpro::parse(
-            "{title: t}\n{+config.diagrams.orientation: horizonal}\n{diagrams}\n[Am]Hi",
-        )
-        .unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("diagrams.orientation")
-                    && w.contains("horizonal")
-                    && w.contains("default")),
-            "expected a warning naming the bad value; got: {:?}",
-            result.warnings,
-        );
-    }
-
-    #[test]
-    fn empty_diagrams_orientation_emits_no_warning_in_pdf_renderer() {
-        // Sister test to render-html's
-        // `empty_diagrams_orientation_emits_no_warning`. The lenient
-        // resolver treats `Some("")` the same as `None`; an explicit
-        // empty config value must not produce a noisy warning in the
-        // PDF renderer either.
-        let song = chordsketch_chordpro::parse(
-            "{title: t}\n{+config.diagrams.orientation: }\n{diagrams}\n[Am]Hi",
-        )
-        .unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            !result
-                .warnings
-                .iter()
-                .any(|w| w.contains("diagrams.orientation")),
-            "empty value must not warn; got: {:?}",
-            result.warnings,
-        );
-    }
-
-    #[test]
-    fn horizontal_string_order_config_key_is_ignored_in_pdf_renderer() {
-        // Sister test to render-html's
-        // `horizontal_string_order_config_key_is_ignored`. The
-        // `diagrams.horizontal_string_order` key was retired together
-        // with the player-view alternative. The PDF
-        // renderer must therefore NOT warn on the unknown key.
-        let song = chordsketch_chordpro::parse(
-            "{title: t}\n{+config.diagrams.orientation: horizontal}\n\
-             {+config.diagrams.horizontal_string_order: anything}\n{diagrams}\n[Am]Hi",
-        )
-        .unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            !result
-                .warnings
-                .iter()
-                .any(|w| w.contains("diagrams.horizontal_string_order")),
-            "horizontal_string_order key must not emit a warning; got: {:?}",
-            result.warnings,
-        );
-    }
-
-    #[test]
-    fn test_produces_valid_pdf() {
-        let song = chordsketch_chordpro::parse("{title: Test}\n[Am]Hello [G]world").unwrap();
-        let bytes = render_song(&song);
-        assert!(!bytes.is_empty());
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_empty_song() {
-        let song = chordsketch_chordpro::parse("").unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-    }
-
-    #[test]
-    fn test_try_render_success() {
-        let result = try_render("{title: Test}\n[G]Hello");
-        assert!(result.is_ok());
-        assert!(result.unwrap().starts_with(b"%PDF"));
-    }
-
-    #[test]
-    fn test_try_render_error() {
-        let result = try_render("{unclosed");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_full_song() {
-        let input = "\
-{title: Amazing Grace}
-{subtitle: Traditional}
-
-{start_of_verse}
-[G]Amazing [G7]grace
-{end_of_verse}
-
-{comment: Repeat}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        // Should contain the title text in the content stream
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Amazing Grace"));
-    }
-
-    #[test]
-    fn test_stream_length_matches_content() {
-        let song = chordsketch_chordpro::parse("{title: Test}\n[Am]Hello").unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-
-        // Find all /Length N declarations and verify they match the actual
-        // stream content between "stream\n" and "\nendstream".
-        for length_match in content.match_indices("/Length ") {
-            let after = &content[length_match.0 + 8..];
-            let end = after.find(' ').or_else(|| after.find('>')).unwrap();
-            let declared_len: usize = after[..end].trim().parse().unwrap();
-
-            // Find the stream start after this /Length
-            let stream_start_offset =
-                length_match.0 + content[length_match.0..].find("stream\n").unwrap() + 7;
-            let endstream_offset =
-                length_match.0 + content[length_match.0..].find("\nendstream").unwrap();
-            let actual_len = endstream_offset - stream_start_offset;
-            assert_eq!(
-                declared_len, actual_len,
-                "/Length {declared_len} does not match actual stream size {actual_len}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_pdf_escape() {
-        assert_eq!(pdf_escape("hello"), "hello");
-        assert_eq!(pdf_escape("a(b)c"), "a\\(b\\)c");
-        assert_eq!(pdf_escape("back\\slash"), "back\\\\slash");
-    }
-
-    #[test]
-    fn test_pdf_escape_latin1_accented() {
-        // é (U+00E9) → octal 351
-        assert_eq!(pdf_escape("café"), "caf\\351");
-        // ü (U+00FC) → octal 374
-        assert_eq!(pdf_escape("über"), "\\374ber");
-        // ñ (U+00F1) → octal 361
-        assert_eq!(pdf_escape("España"), "Espa\\361a");
-        // ß (U+00DF) → octal 337
-        assert_eq!(pdf_escape("Straße"), "Stra\\337e");
-    }
-
-    #[test]
-    fn test_pdf_escape_non_latin1_replaced() {
-        // pdf_escape() handles WinAnsiEncoding only; CJK characters that arrive
-        // here are replaced with '?'. In practice, `text_at*` methods route
-        // non-Latin-1 characters to the CID font path (encode_cid_text) and
-        // never call pdf_escape() on them.
-        assert_eq!(pdf_escape("日本語"), "???");
-        assert_eq!(pdf_escape("hello 世界"), "hello ??");
-    }
-
-    /// CJK characters in song titles and lyrics must appear in the PDF via the
-    /// CID composite font (/F5), not as '?' placeholders.
-    #[test]
-    fn test_cjk_renders_via_cid_font() {
-        let song = chordsketch_chordpro::parse("{title: 桜}\n日本語の歌詞").unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"), "must produce a PDF");
-
-        let text = String::from_utf8_lossy(&bytes);
-        // The CID composite font object must be present.
-        assert!(
-            text.contains("/Subtype /CIDFontType0"),
-            "CIDFontType0 object must appear when CJK glyphs are used"
-        );
-        assert!(
-            text.contains("/Subtype /Type0"),
-            "Type0 composite font wrapper must be present"
-        );
-        assert!(
-            text.contains("/Encoding /Identity-H"),
-            "Identity-H encoding must be specified for the CID font"
-        );
-        // CJK text is encoded as hex CID sequences, never as '?' literals.
-        // The title '桜' is a single kanji; verify at least one <CCCC> sequence
-        // appears (4 uppercase hex digits enclosed in angle brackets).
-        assert!(
-            bytes.windows(6).any(|w| {
-                w[0] == b'<' && w[1..5].iter().all(|b| b.is_ascii_hexdigit()) && w[5] == b'>'
-            }),
-            "CID hex glyph sequence must appear in content stream"
-        );
-    }
-
-    #[test]
-    fn test_cid_text_written_as_cids_when_the_font_is_cid_keyed() {
-        // In the bundled CJK subset glyph IDs and CIDs differ; U+3042 is
-        // CID 1461 (Adobe-Japan1), a content stream must name that CID.
-        let (hex, mappings) = encode_cid_text(CidFont::Cjk, "\u{3042}");
-        assert_eq!(hex, format!("{:04X}", 1461));
-        assert_eq!(mappings, vec![(1461, '\u{3042}')]);
-        assert_ne!(CidFont::Cjk.glyph_id('\u{3042}').0, 1461);
-    }
-
-    #[test]
-    fn test_accidentals_route_to_the_accidentals_font_of_the_same_weight() {
-        assert_eq!(cid_font_for('♭', false), Some(CidFont::AccidentalsRegular));
-        assert_eq!(cid_font_for('♮', true), Some(CidFont::AccidentalsBold));
-        assert_eq!(cid_font_for('♯', true), Some(CidFont::AccidentalsBold));
-        assert_eq!(cid_font_for('\u{3042}', true), Some(CidFont::Cjk));
-        assert_eq!(cid_font_for('b', true), None);
-        assert_eq!(cid_font_for('é', true), None);
-    }
-
-    #[test]
-    fn test_accidentals_fonts_cover_the_three_symbols() {
-        for font in [CidFont::AccidentalsRegular, CidFont::AccidentalsBold] {
-            for c in ['♭', '♮', '♯'] {
-                assert_ne!(font.glyph_id(c).0, 0, "{font:?} lacks {c}");
-                assert_ne!(font.cid(c), 0, "{font:?} has no CID for {c}");
-            }
-        }
-    }
-
-    #[test]
-    fn test_chord_accidentals_are_drawn_without_pulling_in_the_cjk_font() {
-        let song = chordsketch_chordpro::parse("[Bb]Hello [F#m7b5]world").unwrap();
-        let bytes = render_song(&song);
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(
-            text.contains("/BaseFont /NotoSansJP-Bold-Accidentals"),
-            "chord names are bold, so the bold accidentals font must be embedded"
-        );
-        assert!(
-            !text.contains("NotoSansCJK"),
-            "a song with only accidentals must not embed the CJK font"
-        );
-        assert!(
-            bytes.len() < 50_000,
-            "accidentals-only PDF is {} bytes",
-            bytes.len()
-        );
-        // ToUnicode maps the CIDs back to ♭ (U+266D) and ♯ (U+266F) so the
-        // chord names stay searchable and copyable.
-        assert!(text.contains("<266D>"), "ToUnicode must map to U+266D");
-        assert!(text.contains("<266F>"), "ToUnicode must map to U+266F");
-    }
-
-    #[test]
-    fn test_chord_accidentals_and_cjk_lyrics_share_a_document() {
-        let song = chordsketch_chordpro::parse("[Bb]\u{65E5}\u{672C}\u{8A9E} [Eb]lyrics").unwrap();
-        let bytes = render_song(&song);
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("/BaseFont /NotoSansCJK-Regular-Subset"));
-        assert!(text.contains("/BaseFont /NotoSansJP-Bold-Accidentals"));
-        let objects = text.matches(" 0 obj\n").count();
-        let xref_entries = text
-            .split("xref\n0 ")
-            .nth(1)
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|n| n.parse::<usize>().ok())
-            .unwrap();
-        assert_eq!(xref_entries, objects + 1, "xref must count every object");
-    }
-
-    /// Mixed ASCII and CJK in the same song must produce a valid PDF that
-    /// contains both Helvetica segments and CID font segments.
-    #[test]
-    fn test_mixed_ascii_and_cjk() {
-        let song =
-            chordsketch_chordpro::parse("{title: Sakura 桜}\n[Am]Hello [G]世界\nEnd of song")
-                .unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let text = String::from_utf8_lossy(&bytes);
-        // Both Latin-1 and CID fonts must be present.
-        assert!(
-            text.contains("Helvetica"),
-            "Helvetica Type1 font must be present"
-        );
-        assert!(
-            text.contains("CIDFontType0"),
-            "CID font must be present for kanji"
-        );
-    }
-
-    /// A song with only ASCII content must NOT include the CID font objects —
-    /// the CID font chain is a conditional overhead.
-    #[test]
-    fn test_ascii_only_has_no_cid_font() {
-        let song = chordsketch_chordpro::parse("{title: Test}\n[G]Hello world").unwrap();
-        let bytes = render_song(&song);
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(
-            !text.contains("CIDFontType0"),
-            "CID font must not appear in ASCII-only PDFs"
-        );
-    }
-
-    #[test]
-    fn test_missing_glyph_gid0_not_in_to_unicode_cmap() {
-        // Regression test for #1676: characters absent from the bundled font map to
-        // GID 0 (.notdef) in the content stream. GID 0 must NOT appear in the
-        // ToUnicode CMap (PDF spec §9.10.3).
-        //
-        // U+1F600 (😀) and U+1F601 (😁) are emoji not present in the Noto Sans CJK
-        // subset, so both produce GID 0 in the hex string. The CID font chain MUST
-        // still be emitted (cid_needed=true) because /F5 was referenced in the
-        // content stream — even though no non-GID-0 mappings exist.
-        let song = chordsketch_chordpro::parse("{title: T}\n\u{1F600}\u{1F601}").unwrap();
-        let bytes = render_song(&song);
-        let text = String::from_utf8_lossy(&bytes);
-        // The hex content stream should encode both characters as GID 0.
-        assert!(
-            text.contains("<00000000>"),
-            "both missing glyphs should emit GID 0"
-        );
-        // GID 0 must not appear as a source entry in the ToUnicode CMap.
-        assert!(
-            !text.contains("<0000> <"),
-            "GID 0 (.notdef) must not appear as a CMap source entry"
-        );
-        // The CID font chain must still be present because /F5 was used in the
-        // content stream. Absence would produce an invalid PDF referencing an
-        // undeclared font resource (PDF spec §7.8.3).
-        assert!(
-            text.contains("CIDFontType0"),
-            "CID font chain must be emitted even when all glyphs map to GID 0"
-        );
-    }
-
-    #[test]
-    fn test_pdf_escape_mixed_ascii_latin1() {
-        assert_eq!(pdf_escape("résumé"), "r\\351sum\\351");
-        // Non-breaking space (U+00A0) → octal 240
-        assert_eq!(pdf_escape("a\u{00A0}b"), "a\\240b");
-    }
-
-    #[test]
-    fn test_pdf_escape_winansi_0x80_range() {
-        // Euro sign (U+20AC → 0x80)
-        assert_eq!(pdf_escape("\u{20AC}"), "\\200");
-        // Left single quotation mark (U+2018 → 0x91)
-        assert_eq!(pdf_escape("\u{2018}"), "\\221");
-        // Right single quotation mark (U+2019 → 0x92)
-        assert_eq!(pdf_escape("\u{2019}"), "\\222");
-        // Left double quotation mark (U+201C → 0x93)
-        assert_eq!(pdf_escape("\u{201C}"), "\\223");
-        // Right double quotation mark (U+201D → 0x94)
-        assert_eq!(pdf_escape("\u{201D}"), "\\224");
-        // En dash (U+2013 → 0x96)
-        assert_eq!(pdf_escape("\u{2013}"), "\\226");
-        // Em dash (U+2014 → 0x97)
-        assert_eq!(pdf_escape("\u{2014}"), "\\227");
-        // Horizontal ellipsis (U+2026 → 0x85)
-        assert_eq!(pdf_escape("\u{2026}"), "\\205");
-        // Trade mark sign (U+2122 → 0x99)
-        assert_eq!(pdf_escape("\u{2122}"), "\\231");
-        // Bullet (U+2022 → 0x95)
-        assert_eq!(pdf_escape("\u{2022}"), "\\225");
-    }
-
-    #[test]
-    fn test_pdf_escape_winansi_mixed() {
-        // Smart quotes in lyrics: "Don't stop"
-        assert_eq!(
-            pdf_escape("\u{201C}Don\u{2019}t stop\u{201D}"),
-            "\\223Don\\222t stop\\224"
-        );
-        // Price with Euro sign: €50
-        assert_eq!(pdf_escape("\u{20AC}50"), "\\20050");
-    }
-
-    #[test]
-    fn test_render_grid_section() {
-        let input = "{start_of_grid}\n| Am . | C . |\n{end_of_grid}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Grid"));
-    }
-
-    // --- Custom sections (#108) ---
-
-    #[test]
-    fn test_custom_section_in_pdf() {
-        let input = "\
-{title: Test}
-
-{start_of_intro: Guitar}
-[Am]Intro line
-{end_of_intro}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Intro: Guitar"));
-    }
-
-    // --- Issue #109: {chorus} recall ---
-
-    #[test]
-    fn test_chorus_recall_produces_valid_pdf() {
-        let input = "\
-{start_of_chorus}
-[G]La la la
-{end_of_chorus}
-
-{chorus}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-        // "Chorus" label should appear at least twice in the content stream
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.matches("Chorus").count() >= 2);
-    }
-
-    #[test]
-    fn test_chorus_recall_with_label() {
-        let input = "\
-{start_of_chorus}
-Sing along
-{end_of_chorus}
-
-{chorus: Repeat}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Chorus: Repeat"));
-    }
-
-    #[test]
-    fn test_chorus_recall_no_chorus_defined() {
-        let input = "{chorus}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Chorus"));
-    }
-
-    #[test]
-    fn test_chorus_recall_limit_exceeded() {
-        let mut input = String::from("{start_of_chorus}\nChorus line\n{end_of_chorus}\n");
-        for _ in 0..1005 {
-            input.push_str("{chorus}\n");
-        }
-        let song = chordsketch_chordpro::parse(&input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.output.starts_with(b"%PDF"));
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("chorus recall limit")),
-            "should warn when chorus recall limit is exceeded"
-        );
-    }
-
-    #[test]
-    fn test_chorus_recall_respects_diagrams_off() {
-        // When {diagrams: off} is active, chorus recall should not render
-        // chord diagrams from {define} directives inside the chorus body.
-        let input = "\
-{diagrams: off}
-{start_of_chorus}
-{define: Am base-fret 1 frets x 0 2 2 1 0}
-[Am]Chorus line
-{end_of_chorus}
-{chorus}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Chord diagrams use Bezier curves for finger dots. When diagrams are
-        // off, no circle drawing operations should appear from the diagram renderer.
-        // Compare against a render with diagrams on to ensure the assertion is meaningful.
-        let input_on = "\
-{start_of_chorus}
-{define: Am base-fret 1 frets x 0 2 2 1 0}
-[Am]Chorus line
-{end_of_chorus}
-{chorus}";
-        let song_on = chordsketch_chordpro::parse(input_on).unwrap();
-        let bytes_on = render_song(&song_on);
-        let content_on = String::from_utf8_lossy(&bytes_on);
-        // "re f" counts PDF rectangle-fill operations emitted by
-        // render_chord_diagram_pdf for the fret grid (nut, strings, frets are
-        // filled rects). The two inputs differ only by the diagram, so the
-        // delta is the grid.
-        let diagram_lines_off = content.matches("re f").count();
-        let diagram_lines_on = content_on.matches("re f").count();
-        assert!(
-            diagram_lines_on > diagram_lines_off,
-            "diagrams=on should produce more grid-rect ops than diagrams=off"
-        );
-    }
-
-    // --- Case-insensitive {diagrams} directive (#652) ---
-
-    #[test]
-    fn test_diagrams_off_case_insensitive_pdf() {
-        let input = "{diagrams: Off}\n{define: Am base-fret 1 frets x 0 2 2 1 0}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // When diagrams are suppressed the chord-name title ("Am") written by
-        // render_chord_diagram_pdf must not appear in the PDF content stream.
-        // This input has no lyrics, so "Am" would only appear as the diagram title.
-        assert!(
-            !content.contains("Am"),
-            "diagrams=Off should suppress diagrams in PDF (case-insensitive)"
-        );
-    }
-
-    #[test]
-    fn test_diagrams_off_uppercase_pdf() {
-        let input = "{diagrams: OFF}\n{define: Am base-fret 1 frets x 0 2 2 1 0}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // When diagrams are suppressed the chord-name title ("Am") written by
-        // render_chord_diagram_pdf must not appear in the PDF content stream.
-        // This input has no lyrics, so "Am" would only appear as the diagram title.
-        assert!(
-            !content.contains("Am"),
-            "diagrams=OFF should suppress diagrams in PDF (case-insensitive)"
-        );
-    }
-
-    #[test]
-    fn test_custom_section_solo_in_pdf() {
-        let input = "{start_of_solo}\n[Em]Solo\n{end_of_solo}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Solo"));
-    }
-
-    #[test]
-    fn test_render_grid_section_with_label() {
-        let input = "{start_of_grid: Intro}\n| Am |\n{end_of_grid}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Grid: Intro"));
-    }
-
-    #[test]
-    fn test_define_display_name_in_pdf_output() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"A minor\"}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("A minor"),
-            "display name should appear in rendered PDF output"
-        );
-    }
-
-    #[test]
-    fn test_define_display_name_in_pdf_auto_diagram_title() {
-        // `{diagrams: off}` keeps the define from drawing inline, so the
-        // chord's diagram comes from the end-of-song block. The display name
-        // then appears twice: once as the chord above the lyric, once as the
-        // diagram's title.
-        let input = "{diagrams: off}\n{define: Am base-fret 1 frets x 0 2 2 1 0 display=\"Aminor\"}\n\
-                     {diagrams: guitar}\n[Am]Hi";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert_eq!(
-            content.matches("Aminor").count(),
-            2,
-            "the auto diagram's title must use the define's display name"
-        );
-    }
-
-    #[test]
-    fn test_define_with_fingers_in_pdf_output() {
-        let input = "{define: C base-fret 1 frets x 3 2 0 1 0 fingers 0 3 2 0 1 0}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // PDF text streams should contain finger numbers
-        assert!(
-            content.contains("(3)"),
-            "finger numbers should appear in rendered PDF output"
-        );
-    }
-}
+mod test_support;
 
 #[cfg(test)]
-mod comment_style_tests {
-    use super::*;
-
-    #[test]
-    fn test_comment_normal_renders_text() {
-        let input = "{comment: This is normal}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("This is normal"),
-            "normal comment text should appear in PDF"
-        );
-    }
-
-    #[test]
-    fn test_comment_italic_renders_text() {
-        let input = "{comment_italic: Italic note}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("Italic note"),
-            "italic comment text should appear in PDF"
-        );
-    }
-
-    #[test]
-    fn test_comment_box_renders_with_rect() {
-        let input = "{comment_box: Boxed note}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("Boxed note"),
-            "boxed comment text should appear in PDF"
-        );
-        // Boxed comments use "re S" (rect stroke) PDF operator.
-        assert!(
-            content.contains("re S"),
-            "boxed comment should draw a rectangle border"
-        );
-    }
-
-    #[test]
-    fn test_comment_normal_no_rect() {
-        let input = "{comment: No box here}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            !content.contains("re S"),
-            "normal comment should not draw a rectangle"
-        );
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod transpose_tests {
-    use super::*;
-
-    #[test]
-    fn test_transpose_directive_produces_pdf() {
-        let input = "{transpose: 2}\n[G]Hello [C]world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        // Transposed chords should appear in the PDF content: G+2=A, C+2=D
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("(A)"));
-        assert!(content.contains("(D)"));
-    }
-
-    #[test]
-    fn test_transpose_with_cli_offset() {
-        let input = "{transpose: 2}\n[C]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song_with_transpose(&song, 3, &Config::defaults());
-        // 2+3=5, C+5=F
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("(F)"));
-    }
-
-    /// Closes #2522 (sister-site to render-text + render-html): the
-    /// `Key:` inline marker in the PDF body MUST follow the active
-    /// transpose offset so it agrees with the chord lines. Tested via
-    /// substring search on the PDF content-stream bytes (the same
-    /// trick `test_transpose_with_cli_offset` uses one test up).
-    #[test]
-    fn test_inline_key_marker_follows_transpose() {
-        let input = "{key: G}\n[G]hi [D]world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-
-        // No transpose: authored value preserved, canonicalised.
-        let zero = render_song_with_transpose(&song, 0, &Config::defaults());
-        let zero_content = String::from_utf8_lossy(&zero);
-        assert!(
-            zero_content.contains("Key: G major"),
-            "no-transpose case must preserve authored `Key: G major`"
-        );
-
-        // +2 semitones: G → A.
-        let up_two = render_song_with_transpose(&song, 2, &Config::defaults());
-        let up_two_content = String::from_utf8_lossy(&up_two);
-        assert!(
-            up_two_content.contains("Key: A major"),
-            "+2 transpose must surface `Key: A major` in PDF stream"
-        );
-        assert!(
-            !up_two_content.contains("Key: G major"),
-            "+2 transpose must NOT leave authored `Key: G major` in PDF stream"
-        );
-
-        // −3 semitones: G → E. Negative offsets must work
-        // symmetrically with positive ones (all ASCII, safe to search
-        // in the raw PDF stream).
-        let down_three = render_song_with_transpose(&song, -3, &Config::defaults());
-        let down_three_content = String::from_utf8_lossy(&down_three);
-        assert!(
-            down_three_content.contains("Key: E major"),
-            "-3 transpose must surface `Key: E major` in PDF stream"
-        );
-
-        // Unparseable key falls back to the authored value. The PDF
-        // builder embeds the full text "Key: Hidden" in the content
-        // stream as ASCII, so a substring search is reliable here.
-        let nonchord = chordsketch_chordpro::parse("{key: Hidden}\n[C]hi").unwrap();
-        let nonchord_bytes = render_song_with_transpose(&nonchord, 2, &Config::defaults());
-        let nonchord_content = String::from_utf8_lossy(&nonchord_bytes);
-        assert!(
-            nonchord_content.contains("Key: Hidden"),
-            "unparseable key must fall back to authored value in PDF stream"
-        );
-    }
-
-    /// Closes #2522 HIGH-2 (silent-failure audit): modal qualifiers and
-    /// slash-bass notes MUST be preserved when the inline `Key:` marker is
-    /// transposed. Per issue #2665 a malformed key (spelled-out `minor`, a
-    /// chord extension) is instead rendered verbatim and untransposed.
-    /// Sister-site to render-text and render-html.
-    #[test]
-    fn test_inline_key_marker_preserves_modal_extension_and_bass() {
-        // Modal qualifier preserved.
-        let modal = chordsketch_chordpro::parse("{key: C dorian}\n[C]hi").unwrap();
-        let modal_out = render_song_with_transpose(&modal, 2, &Config::defaults());
-        let modal_content = String::from_utf8_lossy(&modal_out);
-        assert!(
-            modal_content.contains("D dorian"),
-            "modal qualifier must round-trip"
-        );
-
-        // Lenient: word `minor` is accepted and rendered in the
-        // spelled-out canonical form, transposed — `Bb minor` at +2
-        // → `C minor`. The authored verbatim `Bb minor` must NOT survive: the
-        // transposed root is `C`, so the canonical-vs-verbatim distinction is
-        // the root, not the word `minor` (which the canonical form now carries
-        // too).
-        let bb_minor = chordsketch_chordpro::parse("{key: Bb minor}\n[Bb]hi").unwrap();
-        let bb_minor_out = render_song_with_transpose(&bb_minor, 2, &Config::defaults());
-        let bb_minor_content = String::from_utf8_lossy(&bb_minor_out);
-        assert!(
-            bb_minor_content.contains("C minor") && !bb_minor_content.contains("Bb minor"),
-            "lenient `Bb minor` must render canonical transposed `C minor` (not verbatim `Bb minor`)"
-        );
-
-        // Malformed: an extension on a key (`G7`) is rejected — renders verbatim.
-        let seventh = chordsketch_chordpro::parse("{key: G7}\n[G]hi").unwrap();
-        let seventh_out = render_song_with_transpose(&seventh, 2, &Config::defaults());
-        let seventh_content = String::from_utf8_lossy(&seventh_out);
-        assert!(
-            seventh_content.contains("G7"),
-            "extension-key `G7` must render verbatim, untransposed"
-        );
-    }
-
-    #[test]
-    fn test_transpose_out_of_i8_range_emits_warning() {
-        // 999 cannot be represented as i8; should fall back to 0 with a warning
-        let input = "{transpose: 999}\n[G]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        // G + 0 transposition = G
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("(G)"), "chord should be untransposed");
-        assert!(
-            result.warnings.iter().any(|w| w.contains("\"999\"")),
-            "expected warning about out-of-range value, got: {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_capo_subtracts_in_composition_with_cli_transpose() {
-        // Composition rule: file + cli - capo. cli=+4 and
-        // {capo: 2} compose to effective +2, so [C] renders as D.
-        // Sister-site to render-text / render-html.
-        let input = "{key: C}\n{capo: 2}\n[C]Hi";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song_with_transpose(&song, 4, &Config::defaults());
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("(D)"),
-            "cli=+4, capo=2 must net +2 so [C] shifts to D, got PDF text stream"
-        );
-    }
-
-    #[test]
-    fn test_capo_top_level_saturation_emits_warning() {
-        // Sister-site to render-text / render-html. Top-level
-        // `effective_transpose` saturation must surface a warning
-        // (Finding 1).
-        let input = "{capo: 5}\n[C]Hi";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, i8::MIN, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo")),
-            "expected top-level saturation warning citing capo, got: {:?}",
-            result.warnings,
-        );
-    }
-
-    #[test]
-    fn test_transpose_directive_with_capo_saturation_emits_warning() {
-        // `file + cli - capo` overflows i8 — the
-        // saturation arm rewired through `effective_transpose` must
-        // surface a warning that cites the capo value alongside
-        // the {transpose} value.
-        let input = "{capo: 5}\n{transpose: 120}\n[C]Hi";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 20, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("exceeds i8 range") && w.contains("capo") && w.contains("120")),
-            "expected saturation warning citing capo and 120, got: {:?}",
-            result.warnings,
-        );
-    }
-
-    #[test]
-    fn test_transpose_no_value_treated_as_zero() {
-        // {transpose} with no value should silently reset to 0, no warning.
-        let input = "{transpose}\n[G]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("(G)"), "chord should be untransposed");
-        assert!(
-            result.warnings.is_empty(),
-            "missing {{transpose}} value should not emit a warning; got: {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_transpose_whitespace_value_treated_as_zero() {
-        // {transpose:   } with whitespace-only value should silently reset to 0,
-        // no warning emitted. The parser trims whitespace → Some(""), which the
-        // Some("") arm converts to 0.
-        let input = "{transpose:   }\n[G]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("(G)"), "chord should be untransposed");
-        assert!(
-            result.warnings.is_empty(),
-            "whitespace-only {{transpose}} value should not emit a warning; got: {:?}",
-            result.warnings
-        );
-    }
-}
+mod comment_style_tests;
 
 #[cfg(test)]
-mod delegate_tests {
-    use super::*;
-
-    #[test]
-    fn test_abc_section_in_pdf() {
-        let input = "{start_of_abc: Melody}\nX:1\n{end_of_abc}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("ABC: Melody"));
-    }
-
-    #[test]
-    fn test_ly_section_in_pdf() {
-        let input = "{start_of_ly}\nnotes\n{end_of_ly}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Lilypond"));
-    }
-
-    #[test]
-    fn test_svg_section_in_pdf() {
-        let input = "{start_of_svg}\n<svg/>\n{end_of_svg}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("SVG"));
-    }
-
-    #[test]
-    fn test_textblock_section_in_pdf() {
-        let input = "{start_of_textblock}\nText\n{end_of_textblock}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Textblock"));
-    }
-
-    #[test]
-    fn test_musicxml_section_in_pdf() {
-        let input = "{start_of_musicxml: Score}\n<score-partwise/>\n{end_of_musicxml}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("MusicXML"));
-    }
-
-    // #1825 — Notation blocks emit a structured warning AND skip the
-    // body source so it does not land in the PDF as plain text.
-
-    #[test]
-    fn test_abc_block_emits_warning_and_skips_body() {
-        let input = "{start_of_abc: Melody}\nX:1\nK:C\nCDEF\n{end_of_abc}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
-            "expected at least one warning mentioning `ABC` and `omitted`; got {:?}",
-            result.warnings,
-        );
-        let content = String::from_utf8_lossy(&result.output);
-        // The section label must still appear (so readers see where
-        // the block was), but the notation source must not.
-        assert!(content.contains("ABC: Melody"));
-        assert!(
-            !content.contains("CDEF"),
-            "ABC body content must not leak into the PDF as plain text",
-        );
-        // The explanatory placeholder line must reach the output.
-        assert!(content.contains("[ABC block omitted"));
-    }
-
-    #[test]
-    fn test_ly_block_emits_warning_and_skips_body() {
-        let input = "{start_of_ly}\n\\relative c' { c4 d }\n{end_of_ly}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("Lilypond")));
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("[Lilypond block omitted"));
-        assert!(
-            !content.contains("\\relative"),
-            "Lilypond body content must not leak into the PDF"
-        );
-    }
-
-    #[test]
-    fn test_svg_block_emits_warning_and_skips_body() {
-        let input = "{start_of_svg}\n<svg><circle r=\"10\"/></svg>\n{end_of_svg}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("SVG")));
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("[SVG block omitted"));
-        assert!(
-            !content.contains("<circle"),
-            "SVG body content must not leak into the PDF"
-        );
-    }
-
-    #[test]
-    fn test_musicxml_block_emits_warning_and_skips_body() {
-        let input =
-            "{start_of_musicxml: Score}\n<score-partwise>notes</score-partwise>\n{end_of_musicxml}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("MusicXML")));
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("[MusicXML block omitted"));
-        assert!(
-            !content.contains("<score-partwise"),
-            "MusicXML body content must not leak into the PDF",
-        );
-    }
-
-    #[test]
-    fn test_content_after_notation_block_still_renders() {
-        // The skip-until-end window must close at the matching
-        // `EndOf…` directive. Content after the block is rendered
-        // normally.
-        let input = "{title: T}\n{start_of_abc}\nbody\n{end_of_abc}\n[C]Hello world\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(result.warnings.iter().any(|w| w.contains("ABC")));
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("Hello world"));
-        assert!(!content.contains("body"));
-    }
-
-    // #1969 — edge-case coverage for the notation-block skip window.
-
-    #[test]
-    fn test_notation_block_inside_chorus_is_excluded_from_recall() {
-        // A notation block INSIDE a chorus body must:
-        //   (a) still produce its structured warning at the initial
-        //       render, and
-        //   (b) NOT be replayed by a subsequent `{chorus}` recall —
-        //       lines are only appended to the chorus buffer from the
-        //       default match arm, which the notation-block
-        //       short-circuit bypasses. A recall after this source
-        //       therefore only replays the surrounding lyrics, not
-        //       the placeholder.
-        let input = "{start_of_chorus}\n\
-                     [G]Sing along\n\
-                     {start_of_abc}\n\
-                     X:1\n\
-                     {end_of_abc}\n\
-                     [C]another line\n\
-                     {end_of_chorus}\n\
-                     {chorus}\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        // One ABC block seen once → at most one ABC warning. The
-        // recall must NOT produce a second.
-        let abc_warnings = result.warnings.iter().filter(|w| w.contains("ABC")).count();
-        assert_eq!(
-            abc_warnings, 1,
-            "exactly one ABC warning expected (recall must not re-emit); got {:?}",
-            result.warnings,
-        );
-        let content = String::from_utf8_lossy(&result.output);
-        // The surrounding chorus lyrics are recalled normally.
-        assert!(content.contains("Sing along"));
-        assert!(content.contains("another line"));
-    }
-
-    #[test]
-    fn test_unterminated_notation_block_renders_without_panic() {
-        // A file that enters a notation block and ends before the
-        // matching `end_of_<tag>` must not panic. The section label,
-        // warning, and placeholder all land; any content after the
-        // unterminated StartOf is simply swallowed by the skip
-        // window.
-        let input = "{title: T}\n[C]Before\n{start_of_abc}\nX:1\nK:C\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result.warnings.iter().any(|w| w.contains("ABC")),
-            "unterminated ABC block should still emit the warning; got {:?}",
-            result.warnings,
-        );
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("Before"));
-        assert!(content.contains("[ABC block omitted"));
-        // Body must not leak even though no EndOf was seen.
-        assert!(!content.contains("X:1"));
-        assert!(!content.contains("K:C"));
-    }
-
-    #[test]
-    fn test_stray_end_of_notation_is_silently_ignored() {
-        // A stray `{end_of_abc}` outside any notation block must not
-        // panic and must not produce a spurious warning. The skip
-        // state is `None` at that point, so the End directive flows
-        // through the default match arm (which treats it like any
-        // other unknown directive — rendered via `render_directive`
-        // but with no special behaviour for EndOf variants).
-        let input = "{title: T}\n[C]Hello\n{end_of_abc}\n[D]World\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            !result
-                .warnings
-                .iter()
-                .any(|w| w.contains("ABC") && w.contains("omitted")),
-            "stray `end_of_abc` must not trigger the notation-block warning; got {:?}",
-            result.warnings,
-        );
-        let content = String::from_utf8_lossy(&result.output);
-        assert!(content.contains("Hello"));
-        assert!(content.contains("World"));
-    }
-}
+mod transpose_tests;
 
 #[cfg(test)]
-mod inline_markup_tests {
-    use super::*;
-
-    #[test]
-    fn test_bold_markup_uses_bold_font() {
-        let input = "Hello <b>bold</b> world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // PDF should contain both Helvetica (regular) and HelveticaBold
-        assert!(content.contains("/F1"));
-        assert!(content.contains("/F2"));
-        assert!(content.contains("bold"));
-    }
-
-    #[test]
-    fn test_italic_markup_uses_oblique_font() {
-        let input = "Hello <i>italic</i> text";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/F3")); // HelveticaOblique
-        assert!(content.contains("italic"));
-    }
-
-    #[test]
-    fn test_bold_italic_markup_uses_bold_oblique_font() {
-        let input = "<b><i>bold italic</i></b>";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/F4")); // HelveticaBoldOblique
-        assert!(content.contains("bold italic"));
-    }
-
-    #[test]
-    fn test_markup_with_chords_produces_valid_pdf() {
-        let input = "[Am]Hello <b>bold</b> world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Am"));
-        assert!(content.contains("bold"));
-    }
-
-    fn td_x_of(content: &str, literal: &str) -> f32 {
-        let tj = format!("({literal}) Tj");
-        let lines: Vec<&str> = content.lines().collect();
-        let idx = lines
-            .iter()
-            .position(|l| *l == tj)
-            .unwrap_or_else(|| panic!("no `{tj}` in content stream"));
-        let td = lines[idx - 1];
-        assert!(
-            td.ends_with(" Td"),
-            "expected a Td before `{tj}`, got `{td}`"
-        );
-        td.split_whitespace().next().unwrap().parse().unwrap()
-    }
-
-    #[test]
-    fn test_bold_span_advances_by_helvetica_bold_width() {
-        let song = chordsketch_chordpro::parse("<b>Wonderful</b> day").unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        let left = td_x_of(&content, "Wonderful");
-        let afm: [f32; 9] = [
-            944.0, 611.0, 611.0, 611.0, 556.0, 389.0, 333.0, 611.0, 278.0,
-        ];
-        let expected = left + afm.iter().sum::<f32>() * LYRICS_SIZE / 1000.0;
-        let actual = td_x_of(&content, " day");
-        assert!(
-            (actual - expected).abs() <= 0.011,
-            "text after a bold span starts at {actual}, expected {expected} (Helvetica-Bold widths)"
-        );
-    }
-
-    #[test]
-    fn test_bold_char_width_differs_from_regular() {
-        assert!((char_width_bold('W') - 0.944).abs() < 1e-6);
-        assert!((char_width_bold('a') - 0.556).abs() < 1e-6);
-        assert!((char_width_bold('i') - 0.278).abs() < 1e-6);
-        assert!(char_width_bold('A') > char_width('A'));
-    }
-
-    #[test]
-    fn test_chord_name_width_uses_bold_metrics() {
-        let song = chordsketch_chordpro::parse("[Gsus4]a[D]b").unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        let first = td_x_of(&content, "Gsus4");
-        let next = td_x_of(&content, "D");
-        let afm: [f32; 5] = [778.0, 556.0, 611.0, 556.0, 556.0];
-        let expected = first + afm.iter().sum::<f32>() * CHORD_SIZE / 1000.0 + 2.0;
-        assert!(
-            (next - expected).abs() <= 0.011,
-            "next chord starts at {next}, expected {expected} (Helvetica-Bold widths)"
-        );
-    }
-
-    #[test]
-    fn test_span_weight_bold_uses_bold_font() {
-        let input = r#"<span weight="bold">weighted</span>"#;
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/F2")); // HelveticaBold
-        assert!(content.contains("weighted"));
-    }
-}
+mod delegate_tests;
 
 #[cfg(test)]
-mod formatting_directive_tests {
-    use super::*;
-
-    #[test]
-    fn test_textsize_directive_changes_font_size() {
-        let input = "{textsize: 14}\nHello world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // The PDF should use 14pt for lyrics text
-        assert!(content.contains("14"));
-        assert!(content.contains("Hello world"));
-    }
-
-    #[test]
-    fn test_chordsize_directive_changes_chord_size() {
-        let input = "{chordsize: 16}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Am"));
-    }
-
-    #[test]
-    fn test_formatting_directive_produces_valid_pdf() {
-        let input = "{textsize: 14}\n{chordsize: 12}\n[Am]Hello <b>bold</b> world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-    }
-
-    #[test]
-    fn test_textsize_clamped_to_max() {
-        let input = "{textsize: 99999}\nHello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Font size must be clamped to MAX_FONT_SIZE (200), not 99999.
-        assert!(!content.contains("99999"));
-        assert!(content.contains("200"));
-    }
-
-    #[test]
-    fn test_textsize_clamped_to_min() {
-        let input = "{textsize: -5}\nHello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Negative size must be clamped to MIN_FONT_SIZE (0.5).
-        assert!(content.contains("0.5"));
-    }
-
-    #[test]
-    fn test_nan_textsize_is_ignored_like_any_non_numeric_size() {
-        let song = chordsketch_chordpro::parse("{textsize: NaN}\nHello").unwrap();
-        let default = render_song(&chordsketch_chordpro::parse("Hello").unwrap());
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(!content.contains("NaN"), "NaN must not reach the page");
-        assert_eq!(
-            content.matches(" Tf").count(),
-            String::from_utf8_lossy(&default).matches(" Tf").count(),
-            "a NaN size leaves the default font size in force"
-        );
-    }
-
-    #[test]
-    fn test_chordsize_clamped_to_max() {
-        let input = "{chordsize: 500}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(!content.contains("500"));
-        assert!(content.contains("200"));
-    }
-
-    fn text_runs(input: &str) -> Vec<(String, String, String)> {
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let content = String::from_utf8_lossy(&render_song(&song)).into_owned();
-        let mut runs = Vec::new();
-        let (mut colour, mut size) = (String::new(), String::new());
-        for line in content.lines() {
-            if line == "BT" {
-                colour.clear();
-            } else if let Some(rgb) = line.strip_suffix(" rg") {
-                colour = rgb.to_string();
-            } else if let Some(font) = line.strip_suffix(" Tf") {
-                size = font
-                    .split_once(' ')
-                    .map(|(_, s)| s.to_string())
-                    .unwrap_or_default();
-            } else if let Some(text) = line.strip_suffix(") Tj") {
-                let text = text.trim_start_matches('(').to_string();
-                runs.push((text, size.clone(), colour.clone()));
-            }
-        }
-        runs
-    }
-
-    fn run_of(input: &str, text: &str) -> (String, String) {
-        text_runs(input)
-            .into_iter()
-            .find(|(t, _, _)| t == text)
-            .map(|(_, size, colour)| (size, colour))
-            .unwrap_or_else(|| panic!("no text run {text:?} in {input:?}"))
-    }
-
-    fn styled(size: &str, colour: &str) -> (String, String) {
-        (size.to_string(), colour.to_string())
-    }
-
-    #[test]
-    fn test_each_element_takes_its_own_size_and_colour() {
-        let red = "1 0 0";
-        for (input, text) in [
-            (
-                "{title: Song}\n{titlesize: 30}\n{titlecolour: red}\nla",
-                "Song",
-            ),
-            (
-                "{chorussize: 30}\n{choruscolour: red}\n{soc}\nla\n{eoc}",
-                "la",
-            ),
-            ("{tabsize: 30}\n{tabcolour: red}\n{sot}\nla\n{eot}", "la"),
-            ("{gridsize: 30}\n{gridcolour: red}\n{sog}\nla\n{eog}", "la"),
-            (
-                "{labelsize: 30}\n{labelcolour: red}\n{sov: Verse 1}\nla\n{eov}",
-                "Verse: Verse 1",
-            ),
-            ("{chordsize: 30}\n{chordcolour: red}\n[Am]la", "Am"),
-            ("{textsize: 30}\n{textcolour: red}\n{comment: note}", "note"),
-            (
-                "{textsize: 30}\n{textcolour: red}\n{comment_box: note}",
-                "note",
-            ),
-        ] {
-            assert_eq!(run_of(input, text), styled("30", red), "{input:?}");
-        }
-    }
-
-    #[test]
-    fn test_section_style_falls_back_to_text_style_per_property() {
-        let input =
-            "{textsize: 20}\n{textcolour: blue}\n{tabcolour: red}\n{sot}\ntab\n{eot}\nplain";
-        assert_eq!(run_of(input, "tab"), styled("20", "1 0 0"));
-        assert_eq!(run_of(input, "plain"), styled("20", "0 0 1"));
-    }
-
-    #[test]
-    fn test_section_style_does_not_reach_outside_the_section() {
-        let input = "{choruscolour: red}\n{soc}\nin\n{eoc}\nout";
-        assert_eq!(run_of(input, "out"), styled("11", ""));
-    }
-
-    #[test]
-    fn test_chorus_recall_keeps_directives_set_inside_the_chorus() {
-        let input = "{soc}\n{textcolour: red}\nla\n{eoc}\n{chorus}\nafter";
-        let colours: Vec<String> = text_runs(input)
-            .into_iter()
-            .filter(|(text, _, _)| text == "la")
-            .map(|(_, _, colour)| colour)
-            .collect();
-        assert_eq!(colours, ["1 0 0", "1 0 0"]);
-        assert_eq!(run_of(input, "after"), styled("11", ""));
-    }
-
-    #[test]
-    fn test_hex_and_named_colours_are_parsed() {
-        for (value, expected) in [
-            ("#f00", Some((1.0, 0.0, 0.0))),
-            ("#0000FF", Some((0.0, 0.0, 1.0))),
-            ("White", Some((1.0, 1.0, 1.0))),
-            ("#12345", None),
-            ("#+ff", None),
-            ("rgb(1,2,3)", None),
-        ] {
-            assert_eq!(parse_colour(value), expected, "{value:?}");
-        }
-    }
-
-    #[test]
-    fn test_unrecognised_colour_warns_and_draws_black() {
-        let song = chordsketch_chordpro::parse("{textcolour: blurple}\nla").unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result.warnings.iter().any(|w| w.contains("blurple")),
-            "{:?}",
-            result.warnings
-        );
-        assert_eq!(run_of("{textcolour: blurple}\nla", "la"), styled("11", ""));
-    }
-
-    fn baselines(input: &str) -> Vec<(String, f32)> {
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let content = String::from_utf8_lossy(&render_song(&song)).into_owned();
-        let mut y = 0.0;
-        let mut out = Vec::new();
-        for line in content.lines() {
-            if let Some(position) = line.strip_suffix(" Td") {
-                y = position.split(' ').nth(1).unwrap().parse().unwrap();
-            } else if let Some(text) = line.strip_suffix(") Tj") {
-                out.push((text.trim_start_matches('(').to_string(), y));
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn test_enlarged_text_does_not_overlap_the_line_above_it() {
-        for (input, above, below, size) in [
-            ("small\n{textsize: 30}\nbig", "small", "big", 30.0),
-            ("[Am]big", "Am", "big", 11.0),
-            ("{textsize: 30}\n[Am]big", "Am", "big", 30.0),
-            ("{chordsize: 30}\nsmall\n[Am]la", "small", "Am", 30.0),
-            ("{chorussize: 30}\n{soc}\nbig\n{eoc}", "Chorus", "big", 30.0),
-            (
-                "small\n{labelsize: 30}\n{soc}\nla\n{eoc}",
-                "small",
-                "Chorus",
-                30.0,
-            ),
-            (
-                "small\n{textsize: 30}\n{comment: big}",
-                "small",
-                "big",
-                30.0,
-            ),
-        ] {
-            let lines = baselines(input);
-            let y = |text: &str| lines.iter().find(|(t, _)| t == text).unwrap().1;
-            assert!(
-                y(above) - y(below) >= size * CAP_HEIGHT,
-                "{input:?}: {above} at {}, {below} at {}",
-                y(above),
-                y(below)
-            );
-        }
-    }
-}
+mod inline_markup_tests;
 
 #[cfg(test)]
-mod multipage_tests {
-    use super::*;
-
-    #[test]
-    fn test_new_page_directive_creates_two_pages() {
-        let input = "{title: Test}\nPage one\n{new_page}\nPage two";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        // Should have /Count 2 in the Pages object
-        assert!(content.contains("/Count 2"));
-        assert!(content.contains("Page one"));
-        assert!(content.contains("Page two"));
-    }
-
-    #[test]
-    fn test_new_physical_page_from_recto_inserts_blank() {
-        // Page 1 (recto) -> {npp} -> blank page 2 (verso) -> page 3 (recto)
-        let input = "Page one\n{new_physical_page}\nPage two";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("/Count 3"),
-            "new_physical_page from recto should insert blank page to reach next recto"
-        );
-    }
-
-    #[test]
-    fn test_new_physical_page_from_verso_no_extra_blank() {
-        // Page 1 (recto) -> {np} -> page 2 (verso) -> {npp} -> page 3 (recto)
-        let input = "Page one\n{new_page}\nPage two\n{new_physical_page}\nPage three";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            content.contains("/Count 3"),
-            "new_physical_page from verso should go directly to next recto (no extra blank)"
-        );
-    }
-
-    #[test]
-    fn test_single_page_has_count_one() {
-        let input = "{title: Short Song}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/Count 1"));
-    }
-
-    #[test]
-    fn test_automatic_page_break_for_long_content() {
-        // Generate enough lines to overflow a single A4 page
-        let mut lines = vec!["{title: Long Song}".to_string()];
-        for i in 0..80 {
-            lines.push(format!("[Am]Line number {i}"));
-        }
-        let input = lines.join("\n");
-        let song = chordsketch_chordpro::parse(&input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Should have more than one page
-        assert!(
-            !content.contains("/Count 1"),
-            "80 chord-lyrics lines should overflow one page"
-        );
-    }
-
-    #[test]
-    fn test_multiple_new_page_directives() {
-        let input = "Page 1\n{new_page}\nPage 2\n{new_page}\nPage 3";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/Count 3"));
-    }
-
-    #[test]
-    fn test_multipage_pdf_structure_valid() {
-        let input = "First page\n{new_page}\nSecond page";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-        // Verify both pages have content
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("First page"));
-        assert!(content.contains("Second page"));
-    }
-
-    #[test]
-    fn test_page_count_method() {
-        let mut doc = PdfDocument::new();
-        assert_eq!(doc.page_count(), 1);
-        doc.new_page();
-        assert_eq!(doc.page_count(), 2);
-        doc.new_page();
-        assert_eq!(doc.page_count(), 3);
-    }
-
-    #[test]
-    fn test_new_page_respects_max_limit() {
-        let mut doc = PdfDocument::new();
-        // Already has 1 page; add MAX_PAGES more attempts.
-        for _ in 0..MAX_PAGES {
-            doc.new_page();
-        }
-        assert_eq!(doc.page_count(), MAX_PAGES);
-    }
-
-    #[test]
-    fn test_take_pages_preserves_invariant() {
-        let mut doc = PdfDocument::new();
-        doc.new_page();
-        assert_eq!(doc.page_count(), 2);
-
-        let taken = doc.take_pages();
-        assert_eq!(taken.len(), 2);
-        // Document is usable after take — invariant preserved.
-        assert_eq!(doc.page_count(), 1);
-        // current_page_mut must not panic.
-        let _ = doc.current_page_mut();
-    }
-
-    #[test]
-    fn test_new_page_works_after_take_pages() {
-        let mut doc = PdfDocument::new();
-        let _ = doc.take_pages();
-        doc.new_page();
-        assert_eq!(doc.page_count(), 2);
-    }
-
-    #[test]
-    fn test_push_page_respects_max_limit() {
-        let mut doc = PdfDocument::new();
-        // Fill to MAX_PAGES via new_page.
-        for _ in 1..MAX_PAGES {
-            doc.new_page();
-        }
-        assert_eq!(doc.page_count(), MAX_PAGES);
-
-        // push_page should be silently dropped.
-        doc.push_page(vec!["BT (overflow) Tj ET".to_string()]);
-        assert_eq!(doc.page_count(), MAX_PAGES);
-    }
-
-    #[test]
-    fn test_combined_toc_and_body_respects_max_limit() {
-        let mut toc_doc = PdfDocument::new();
-        // Simulate ToC with a few pages.
-        for _ in 1..5 {
-            toc_doc.new_page();
-        }
-        assert_eq!(toc_doc.page_count(), 5);
-
-        let mut body_doc = PdfDocument::new();
-        // Fill body to MAX_PAGES.
-        for _ in 1..MAX_PAGES {
-            body_doc.new_page();
-        }
-        assert_eq!(body_doc.page_count(), MAX_PAGES);
-
-        // Combine: push body pages into toc_doc.
-        for page_ops in body_doc.take_pages() {
-            toc_doc.push_page(page_ops);
-        }
-        // Combined must not exceed MAX_PAGES.
-        assert_eq!(toc_doc.page_count(), MAX_PAGES);
-    }
-
-    #[test]
-    fn test_page_control_not_replayed_in_chorus_recall() {
-        // {new_page} inside a chorus must NOT create an extra page on {chorus} recall.
-        let input = "\
-{start_of_chorus}\n\
-{new_page}\n\
-[G]La la la\n\
-{end_of_chorus}\n\
-Verse text\n\
-{chorus}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // The initial chorus {new_page} creates page 2.
-        // The chorus recall should NOT create another page break.
-        // Expected: exactly 2 pages (initial page + one {new_page}).
-        assert!(
-            content.contains("/Count 2"),
-            "chorus recall must not replay page breaks"
-        );
-    }
-}
+mod formatting_directive_tests;
 
 #[cfg(test)]
-mod column_tests {
-    use super::*;
-
-    #[test]
-    fn test_columns_directive_produces_valid_pdf() {
-        let input = "{columns: 2}\nColumn one\n{column_break}\nColumn two";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Column one"));
-        assert!(content.contains("Column two"));
-    }
-
-    #[test]
-    fn test_column_break_in_single_column_creates_new_page() {
-        let input = "Page one\n{column_break}\nPage two";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("/Count 2"));
-    }
-
-    #[test]
-    fn test_columns_reset_to_one() {
-        let input = "{columns: 2}\nTwo cols\n{columns: 1}\nOne col";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Two cols"));
-        assert!(content.contains("One col"));
-    }
-
-    #[test]
-    fn test_margin_left_single_column() {
-        let doc = PdfDocument::new();
-        assert!((doc.margin_left() - MARGIN_LEFT).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_margin_left_multi_column() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(2);
-        // First column should start at MARGIN_LEFT
-        assert!((doc.margin_left() - MARGIN_LEFT).abs() < 0.01);
-        // Second column should be offset
-        doc.current_column = 1;
-        assert!(doc.margin_left() > MARGIN_LEFT);
-    }
-
-    #[test]
-    fn test_margin_left_all_column_counts_positive() {
-        for n in 1..=MAX_COLUMNS {
-            let mut doc = PdfDocument::new();
-            doc.set_columns(n);
-            for col in 0..n {
-                doc.current_column = col;
-                let m = doc.margin_left();
-                assert!(
-                    m >= 0.0 && m.is_finite(),
-                    "margin_left() must be non-negative and finite for columns={n}, col={col}, got {m}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_column_break_advances_column() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(2);
-        assert_eq!(doc.current_column, 0);
-        doc.column_break();
-        assert_eq!(doc.current_column, 1);
-    }
-
-    #[test]
-    fn test_set_columns_clamps_to_max() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(999);
-        assert_eq!(doc.num_columns, MAX_COLUMNS);
-    }
-
-    #[test]
-    fn test_set_columns_clamps_zero_to_one() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(0);
-        assert_eq!(doc.num_columns, 1);
-    }
-
-    #[test]
-    fn test_margin_left_at_max_columns_no_overflow() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(MAX_COLUMNS);
-        // Verify margin_left produces a finite, non-negative value for every column.
-        for col in 0..MAX_COLUMNS {
-            doc.current_column = col;
-            let m = doc.margin_left();
-            assert!(m.is_finite(), "margin_left must be finite for column {col}");
-            assert!(
-                m >= 0.0,
-                "margin_left must be non-negative for column {col}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_column_break_last_column_new_page() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(2);
-        doc.column_break(); // → column 1
-        assert_eq!(doc.page_count(), 1);
-        doc.column_break(); // → new page, column 0
-        assert_eq!(doc.page_count(), 2);
-        assert_eq!(doc.current_column, 0);
-    }
-
-    fn text_positions(input: &str) -> std::collections::HashMap<String, (f32, f32)> {
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = content.lines().collect();
-        lines
-            .windows(2)
-            .filter_map(|pair| {
-                let (x, y) = pair[0].strip_suffix(" Td")?.split_once(' ')?;
-                let text = pair[1].strip_prefix('(')?.strip_suffix(") Tj")?;
-                Some((text.to_string(), (x.parse().ok()?, y.parse().ok()?)))
-            })
-            .collect()
-    }
-
-    #[test]
-    fn test_columns_set_mid_page_start_every_column_below_the_text_above() {
-        let at = text_positions("{title: T}\nIntro\n{columns: 2}\nLeft\n{column_break}\nRight");
-        assert!(at["Right"].0 > at["Left"].0, "{at:?}");
-        assert_eq!(at["Right"].1, at["Left"].1, "{at:?}");
-        assert!(at["Left"].1 < at["Intro"].1, "{at:?}");
-    }
-
-    #[test]
-    fn test_text_after_columns_end_starts_below_the_longest_column() {
-        let at = text_positions(
-            "{columns: 2}\nL1\nL2\nL3\n{column_break}\nR1\n{columns: 1}\nAfter one\n\
-             {columns: 2}\nL4\n{column_break}\nR4\nR5\n{columns: 1}\nAfter two",
-        );
-        assert!(at["After one"].1 < at["L3"].1, "{at:?}");
-        assert_eq!(at["R4"].1, at["L4"].1, "{at:?}");
-        assert!(at["L4"].1 < at["After one"].1, "{at:?}");
-        assert!(at["After two"].1 < at["R5"].1, "{at:?}");
-    }
-
-    #[test]
-    fn test_columns_on_a_new_page_start_at_the_top_margin() {
-        let at = text_positions(
-            "{title: T}\nIntro\n{columns: 2}\nLeft\n{new_page}\nNext\n{column_break}\nRight",
-        );
-        assert_eq!(at["Next"].1, PAGE_H - MARGIN_TOP, "{at:?}");
-        assert_eq!(at["Right"].1, PAGE_H - MARGIN_TOP, "{at:?}");
-    }
-
-    #[test]
-    fn test_ensure_space_starts_a_new_page_when_no_column_has_room() {
-        let mut doc = PdfDocument::new();
-        doc.advance_y(doc.y() - doc.margin_bottom - 50.0);
-        doc.set_columns(2);
-        doc.ensure_space(100.0);
-        assert_eq!(doc.page_count(), 2);
-        assert_eq!(doc.current_column, 0);
-        assert_eq!(doc.y(), PAGE_H - doc.margin_top);
-    }
-
-    #[test]
-    fn test_columns_non_numeric_defaults_to_one() {
-        let input = "{columns: abc}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Non-numeric value defaults to 1 column — should still render.
-        assert!(content.contains("Am"));
-        assert!(content.contains("Hello"));
-    }
-
-    #[test]
-    fn test_columns_out_of_range_clamped() {
-        // An absurdly large {columns} value must not cause a panic or degenerate
-        // layout — it is clamped to MAX_COLUMNS at the directive call site.
-        let input = "{columns: 4294967295}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Am"));
-        assert!(content.contains("Hello"));
-    }
-
-    #[test]
-    fn test_multi_column_text_clipped() {
-        // In a 2-column layout, text_at should emit clipping operators
-        // (q/re W n/Q) to prevent overflow into adjacent columns.
-        let input = "{columns: 2}\n[Am]Hello world this is a very long line of lyrics";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        // Multi-column layout should include clipping rectangle operator.
-        assert!(
-            content.contains("re W n"),
-            "multi-column PDF should contain clipping rectangle operator"
-        );
-        // Verify clipping rectangle has reasonable column width.
-        // Default 2-column: usable = 595 - 56 - 56 = 483, col_w = (483-20)/2 = 231.5
-        // The clip rect should contain a width value around 231.
-        let clip_line = content
-            .lines()
-            .find(|l| l.contains("re W n"))
-            .expect("should find clip rect line");
-        let parts: Vec<&str> = clip_line.split_whitespace().collect();
-        // Format: "{x} {y} {w} {h} re W n"
-        assert!(parts.len() >= 6, "clip rect should have x y w h re W n");
-        let w: f32 = parts[2].parse().expect("width should be a number");
-        assert!(
-            w > 100.0 && w < 300.0,
-            "clip width {w} should be a reasonable column width"
-        );
-    }
-
-    #[test]
-    fn test_single_column_no_clipping() {
-        // Single-column layout should NOT emit clipping operators.
-        let input = "[Am]Hello world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(
-            !content.contains("re W n"),
-            "single-column PDF should not contain clipping operator"
-        );
-    }
-
-    #[test]
-    fn test_multi_column_inline_markup_single_clip_per_line() {
-        // A lyrics line with inline markup (no chords) in 2-column mode
-        // should produce exactly 1 clip rect from render_lyrics_spans,
-        // not one per markup segment.
-        let input = "{columns: 2}\nHello <b>bold</b> and <i>italic</i> text";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        let clip_count = content.matches("re W n").count();
-        assert_eq!(
-            clip_count, 1,
-            "inline markup line should produce exactly 1 clip rect (got {clip_count})"
-        );
-    }
-
-    // --- Multi-song rendering ---
-
-    #[test]
-    fn test_render_songs_single() {
-        let songs = chordsketch_chordpro::parse_multi("{title: Only}\n[Am]Hello").unwrap();
-        let bytes = render_songs(&songs);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-        // Single song: output should match render_song
-        assert_eq!(bytes, render_song(&songs[0]));
-    }
-
-    #[test]
-    fn test_render_songs_two_songs_multi_page() {
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: Song A}\n[Am]Hello\n{new_song}\n{title: Song B}\n[G]World",
-        )
-        .unwrap();
-        let bytes = render_songs(&songs);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-        let content = String::from_utf8_lossy(&bytes);
-        // Both songs should be present
-        assert!(content.contains("Song A"));
-        assert!(content.contains("Song B"));
-        // ToC page + 2 song pages = 3 pages
-        assert!(content.contains("/Count 3"));
-        // Should contain "Table of Contents"
-        assert!(content.contains("Table of Contents"));
-    }
-
-    #[test]
-    fn test_render_songs_with_transpose() {
-        let songs =
-            chordsketch_chordpro::parse_multi("{title: S1}\n[C]Do\n{new_song}\n{title: S2}\n[G]Re")
-                .unwrap();
-        let bytes = render_songs_with_transpose(&songs, 2, &Config::defaults());
-        let content = String::from_utf8_lossy(&bytes);
-        // C+2=D, G+2=A — both transposed chords should appear
-        assert!(content.contains("(D)"));
-        assert!(content.contains("(A)"));
-    }
-
-    #[test]
-    fn test_render_song_into_doc_helper() {
-        let song = chordsketch_chordpro::parse("{title: Test}\n[Am]Hello").unwrap();
-        let mut doc = PdfDocument::new();
-        let mut warnings = Vec::new();
-        render_song_into_doc(&song, 0, &Config::defaults(), &mut doc, &mut warnings);
-        // Document should have 1 page with content
-        assert_eq!(doc.page_count(), 1);
-        let pdf = doc.build_pdf();
-        assert!(pdf.starts_with(b"%PDF-1.4"));
-        let content = String::from_utf8_lossy(&pdf);
-        assert!(content.contains("Test"));
-    }
-}
+mod multipage_tests;
 
 #[cfg(test)]
-mod toc_tests {
-    use super::*;
-
-    #[test]
-    fn test_toc_generated_for_multi_song() {
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: First}\nLyrics 1\n{new_song}\n{title: Second}\nLyrics 2",
-        )
-        .unwrap();
-        let bytes = render_songs(&songs);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Table of Contents"));
-        assert!(content.contains("First"));
-        assert!(content.contains("Second"));
-    }
-
-    #[test]
-    fn test_toc_not_generated_for_single_song() {
-        let song = chordsketch_chordpro::parse("{title: Only Song}\nLyrics").unwrap();
-        let bytes = render_song(&song);
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(!content.contains("Table of Contents"));
-    }
-
-    #[test]
-    fn test_toc_page_numbers_present() {
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: Song A}\nA\n{new_song}\n{title: Song B}\nB\n{new_song}\n{title: Song C}\nC",
-        )
-        .unwrap();
-        let bytes = render_songs(&songs);
-        let content = String::from_utf8_lossy(&bytes);
-        // ToC is 1 page, then Song A=page 2, Song B=page 3, Song C=page 4
-        assert!(content.contains("/Count 4"));
-        assert!(content.contains("Table of Contents"));
-    }
-
-    #[test]
-    fn test_toc_valid_pdf_structure() {
-        let songs =
-            chordsketch_chordpro::parse_multi("{title: A}\nText\n{new_song}\n{title: B}\nText")
-                .unwrap();
-        let bytes = render_songs(&songs);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_toc_with_custom_margins_produces_valid_pdf() {
-        use chordsketch_chordpro::config::Config;
-        let songs =
-            chordsketch_chordpro::parse_multi("{title: Song A}\nA\n{new_song}\n{title: Song B}\nB")
-                .unwrap();
-        // Use large custom margins to exercise the from_config path in the ToC rebuild.
-        let config = Config::parse(
-            r#"{ "pdf": { "margintop": 100, "marginbottom": 100, "marginleft": 100, "marginright": 100 } }"#,
-        )
-        .unwrap();
-        let bytes = render_songs_with_transpose(&songs, 0, &config);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("Table of Contents"));
-    }
-
-    // -- adjacent dedup (R6.100.0, upstream commit 55398859, #2294) -------
-
-    #[test]
-    fn test_push_toc_entry_skips_adjacent_duplicate() {
-        let mut entries = vec![("Song A".to_string(), 1)];
-        push_toc_entry(&mut entries, "Song A".to_string(), 1);
-        assert_eq!(entries, vec![("Song A".to_string(), 1)]);
-    }
-
-    #[test]
-    fn test_push_toc_entry_keeps_different_page() {
-        let mut entries = vec![("Song A".to_string(), 1)];
-        push_toc_entry(&mut entries, "Song A".to_string(), 2);
-        assert_eq!(
-            entries,
-            vec![("Song A".to_string(), 1), ("Song A".to_string(), 2)]
-        );
-    }
-
-    #[test]
-    fn test_push_toc_entry_keeps_different_title() {
-        let mut entries = vec![("Song A".to_string(), 1)];
-        push_toc_entry(&mut entries, "Song B".to_string(), 1);
-        assert_eq!(
-            entries,
-            vec![("Song A".to_string(), 1), ("Song B".to_string(), 1)]
-        );
-    }
-
-    #[test]
-    fn test_push_toc_entry_dedup_is_adjacent_only() {
-        // Upstream uses `%prev = ()` reset on section breaks and only stores
-        // the immediately preceding entry. Non-adjacent repeats MUST NOT be
-        // deduped.
-        let mut entries = vec![("Song A".to_string(), 1), ("Song B".to_string(), 2)];
-        push_toc_entry(&mut entries, "Song A".to_string(), 1);
-        assert_eq!(
-            entries,
-            vec![
-                ("Song A".to_string(), 1),
-                ("Song B".to_string(), 2),
-                ("Song A".to_string(), 1),
-            ],
-            "adjacent-only dedup must keep non-adjacent repeats"
-        );
-    }
-
-    #[test]
-    fn test_push_toc_entry_into_empty() {
-        let mut entries: Vec<(String, usize)> = Vec::new();
-        push_toc_entry(&mut entries, "Song A".to_string(), 1);
-        assert_eq!(entries, vec![("Song A".to_string(), 1)]);
-    }
-
-    #[test]
-    fn test_toc_multi_song_cjk_includes_cid_font() {
-        // Regression test for the HIGH finding: when CJK characters appear in body
-        // pages of a multi-song document, render_songs_with_warnings must merge
-        // body_doc.cid_glyphs into combined.cid_glyphs so that build_pdf() emits
-        // the CID font objects. Without the merge, body pages reference /F5 but no
-        // CID font dictionary is written, producing a corrupt PDF.
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: Song A}\nこんにちは\n{new_song}\n{title: Song B}\n日本語",
-        )
-        .unwrap();
-        let bytes = render_songs(&songs);
-        let content = String::from_utf8_lossy(&bytes);
-        // CID font chain must be present.
-        assert!(
-            content.contains("/Type /Font") && content.contains("/Subtype /Type0"),
-            "multi-song CJK PDF must contain a Type0 CID font"
-        );
-        assert!(
-            content.contains("Identity-H"),
-            "multi-song CJK PDF must use Identity-H encoding"
-        );
-        assert!(
-            content.contains("/ToUnicode"),
-            "multi-song CJK PDF must contain a ToUnicode CMap"
-        );
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-}
+mod column_tests;
 
 #[cfg(test)]
-mod chord_diagram_pdf_tests {
-    use super::*;
-
-    #[test]
-    fn test_define_renders_diagram_in_pdf() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        // Should contain the chord name
-        assert!(content.contains("Am"));
-        // Should contain circle drawing operations (Bezier curves)
-        assert!(content.contains(" c "));
-    }
-
-    #[test]
-    fn diagram_pdf_renders_full_fret_number_axis_and_drops_legacy_label() {
-        // #2602/#2616: a high-position barre (base-fret 7, 5 visible frets)
-        // labels each fret CELL with its press-position fret number 7..=11, in
-        // both orientations. There is no `6` (the wire behind the window is not
-        // a press position), and the legacy "{N}fr" single label is gone (the
-        // axis subsumes it). The PDF content stream is uncompressed, so the
-        // `(N) Tj` text operators are directly assertable.
-        for cfg in ["", "{+config.diagrams.orientation: horizontal}\n"] {
-            let input =
-                format!("{cfg}{{define: Bm base-fret 7 frets x 1 3 3 2 1}}\n{{diagrams}}\n[Bm]Hi");
-            let song = chordsketch_chordpro::parse(&input).unwrap();
-            let bytes = render_song(&song);
-            let content = String::from_utf8_lossy(&bytes);
-            for n in 7..=11 {
-                assert!(
-                    content.contains(&format!("({n}) Tj")),
-                    "expected fret-axis label {n} for cfg={cfg:?}"
-                );
-            }
-            assert!(
-                !content.contains("(6) Tj"),
-                "wire-behind-window 6 is not a press position for cfg={cfg:?}"
-            );
-            assert!(
-                !content.contains("fr) Tj"),
-                "legacy '{{N}}fr' base-fret label must be gone for cfg={cfg:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn pdf_diagram_rejects_out_of_range_base_fret() {
-        // Sister to the SVG renderer's `render_rejects_out_of_range_base_fret`.
-        // `base_fret` is a public field; an out-of-range value must draw
-        // nothing (early return) rather than emit a negative/absurd fret-axis
-        // label. The cursor y is the observable: the guard returns before
-        // `advance_y`, so it stays put.
-        use chordsketch_chordpro::{
-            chord_diagram::{DiagramData, Orientation},
-            internal::chord_diagram::MAX_BASE_FRET,
-        };
-        let make = |base_fret: u32| DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: 5,
-            base_fret,
-            frets: vec![-1, 0, 2, 2, 1, 0],
-            fingers: vec![],
-        };
-        for bad in [0u32, MAX_BASE_FRET + 1] {
-            for orientation in [Orientation::Vertical, Orientation::Horizontal] {
-                let mut doc = PdfDocument::new();
-                let y_before = doc.y();
-                render_chord_diagram_pdf(&make(bad), &mut doc, orientation);
-                assert_eq!(
-                    doc.y(),
-                    y_before,
-                    "out-of-range base_fret {bad} must draw nothing ({orientation:?})"
-                );
-            }
-        }
-        // Sanity: a valid base_fret DOES advance the cursor.
-        let mut doc = PdfDocument::new();
-        let y_before = doc.y();
-        render_chord_diagram_pdf(&make(1), &mut doc, Orientation::Vertical);
-        assert_ne!(doc.y(), y_before, "valid diagram must advance the cursor");
-    }
-
-    #[test]
-    fn test_define_keyboard_renders_in_pdf() {
-        // {define: Am keys 0 3 7} should produce a valid PDF (keyboard diagram rendered).
-        let input = "{define: Am keys 0 3 7}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_define_keyboard_absolute_midi_pdf() {
-        let input = "{define: Cmaj7 keys 60 64 67 71}\n[Cmaj7]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_diagrams_charango_directive_draws_charango_diagrams_pdf() {
-        let render_with = |input: &str, config: &Config| {
-            render_song_with_transpose(&chordsketch_chordpro::parse(input).unwrap(), 0, config)
-        };
-        let defaults = Config::defaults();
-        let from_directive = render_with("{diagrams: charango}\n[Am]Hello", &defaults);
-        let from_config = render_with(
-            "{diagrams}\n[Am]Hello",
-            &Config::defaults()
-                .with_define("diagrams.instrument=charango")
-                .unwrap(),
-        );
-        assert!(from_directive.starts_with(b"%PDF-1.4"));
-        assert_eq!(from_directive, from_config);
-        assert_ne!(
-            from_directive,
-            render_with("{diagrams: guitar}\n[Am]Hello", &defaults)
-        );
-        assert_ne!(
-            from_directive,
-            render_with("{diagrams: ukulele}\n[Am]Hello", &defaults)
-        );
-    }
-
-    #[test]
-    fn test_diagrams_piano_auto_inject_pdf() {
-        let input = "{diagrams: piano}\n[Am]Hello [C]world";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_define_diagram_valid_pdf() {
-        let input = "{define: F base-fret 1 frets 1 1 2 3 3 1}\n[F]Lyrics";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_define_ukulele_diagram_in_pdf() {
-        let input = "{define: C frets 0 0 0 3}\n[C]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-        let content = String::from_utf8_lossy(&bytes);
-        assert!(content.contains("C"));
-    }
-
-    #[test]
-    fn test_define_banjo_diagram_in_pdf() {
-        let input = "{define: G frets 0 0 0 0 0}\n[G]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF"));
-    }
-
-    #[test]
-    fn test_diagrams_frets_config_affects_pdf_output() {
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0}\n[Am]Hello";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let config_4 = chordsketch_chordpro::config::Config::defaults()
-            .with_define("diagrams.frets=4")
-            .unwrap();
-        let config_7 = chordsketch_chordpro::config::Config::defaults()
-            .with_define("diagrams.frets=7")
-            .unwrap();
-        let bytes_4 = render_song_with_transpose(&song, 0, &config_4);
-        let bytes_7 = render_song_with_transpose(&song, 0, &config_7);
-        let content_4 = String::from_utf8_lossy(&bytes_4);
-        let content_7 = String::from_utf8_lossy(&bytes_7);
-        // Each grid line is a filled rect emitting "re f". Count grid-rect ops:
-        // frets=4 → 5 horizontal + 6 vertical + 1 nut = 12 rects
-        // frets=7 → 8 horizontal + 6 vertical + 1 nut = 15 rects
-        // The difference of 3 corresponds to the 3 extra fret lines.
-        let lines_4 = content_4.matches("re f").count();
-        let lines_7 = content_7.matches("re f").count();
-        assert!(
-            lines_7 >= lines_4,
-            "frets=7 ({lines_7}) should have at least as many grid-rect ops as frets=4 ({lines_4})"
-        );
-        assert_eq!(
-            lines_7 - lines_4,
-            3,
-            "frets=7 should produce exactly 3 more grid-rect ops than frets=4 \
-             (got {lines_7} vs {lines_4})"
-        );
-    }
-
-    #[test]
-    fn test_render_chord_diagram_pdf_single_string_no_panic() {
-        // Direct construction with strings=1 (below MIN_STRINGS) should
-        // return early without panicking.
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 1,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![0],
-            fingers: vec![],
-        };
-        let mut doc = PdfDocument::new();
-        render_chord_diagram_pdf(
-            &data,
-            &mut doc,
-            chordsketch_chordpro::chord_diagram::Orientation::Vertical,
-        );
-        // No panic = pass. The guard returned early.
-    }
-
-    #[test]
-    fn test_render_chord_diagram_pdf_zero_strings_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 0,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![],
-            fingers: vec![],
-        };
-        let mut doc = PdfDocument::new();
-        render_chord_diagram_pdf(
-            &data,
-            &mut doc,
-            chordsketch_chordpro::chord_diagram::Orientation::Vertical,
-        );
-        // No panic = pass. The guard returned early.
-    }
-
-    #[test]
-    fn test_render_chord_diagram_pdf_exceeding_max_strings_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1,
-            frets_shown: 5,
-            base_fret: 1,
-            frets: vec![0; chordsketch_chordpro::internal::chord_diagram::MAX_STRINGS + 1],
-            fingers: vec![],
-        };
-        let mut doc = PdfDocument::new();
-        render_chord_diagram_pdf(
-            &data,
-            &mut doc,
-            chordsketch_chordpro::chord_diagram::Orientation::Vertical,
-        );
-        // No panic = pass. The guard returned early.
-    }
-
-    #[test]
-    fn test_render_chord_diagram_pdf_zero_frets_shown_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: 0,
-            base_fret: 1,
-            frets: vec![0; 6],
-            fingers: vec![],
-        };
-        let mut doc = PdfDocument::new();
-        render_chord_diagram_pdf(
-            &data,
-            &mut doc,
-            chordsketch_chordpro::chord_diagram::Orientation::Vertical,
-        );
-        // No panic = pass. The guard returned early.
-    }
-
-    #[test]
-    fn test_render_chord_diagram_pdf_exceeding_max_frets_shown_no_panic() {
-        let data = chordsketch_chordpro::chord_diagram::DiagramData {
-            name: "X".to_string(),
-            display_name: None,
-            strings: 6,
-            frets_shown: chordsketch_chordpro::internal::chord_diagram::MAX_FRETS_SHOWN + 1,
-            base_fret: 1,
-            frets: vec![0; 6],
-            fingers: vec![],
-        };
-        let mut doc = PdfDocument::new();
-        render_chord_diagram_pdf(
-            &data,
-            &mut doc,
-            chordsketch_chordpro::chord_diagram::Orientation::Vertical,
-        );
-        // No panic = pass. The guard returned early.
-    }
-
-    #[test]
-    fn test_define_chord_not_duplicated_in_auto_inject_grid() {
-        // Regression test for #1211/#1247: a chord with a {define} entry rendered
-        // inline must NOT appear a second time in the auto-inject grid.
-        //
-        // Strategy: render with {define: Am} + {diagrams} + [Am] lyrics and a
-        // non-defined chord [G].  Count occurrences of "Am" in the PDF content
-        // stream:
-        //  - chord-over-lyrics text: 1 occurrence
-        //  - inline diagram title at {define}: 1 occurrence
-        //  - auto-inject grid (should be absent due to dedup): 0
-        // Without the fix there would be 3 occurrences.
-        let input = "{define: Am base-fret 1 frets x 0 2 2 1 0}\n{diagrams}\n[Am]Hello [G]world\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"), "must produce a valid PDF");
-        let content = String::from_utf8_lossy(&bytes);
-        // G has no {define} and should appear in the auto-inject grid.
-        assert!(content.contains("G"), "G should appear (auto-inject grid)");
-        // Am should appear at most twice (chord label + inline diagram).
-        // A third occurrence would mean it was also added to the auto-inject grid.
-        let am_count = content.matches("Am").count();
-        assert!(
-            am_count <= 2,
-            "Am should appear at most twice (chord label + inline diagram), got {am_count}"
-        );
-    }
-
-    #[test]
-    fn test_define_after_nodiagrams_appears_in_grid() {
-        // {define} encountered while show_diagrams=false must NOT be tracked as
-        // inline-rendered; the chord should appear in the auto-inject grid.
-        // Regression test for #1245 / parity with HTML renderer (#1251).
-        let input =
-            "{no_diagrams}\n{define: Am base-fret 1 frets x 0 2 2 1 0}\n{diagrams}\n[Am]Hello\n";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"), "must produce a valid PDF");
-        let content = String::from_utf8_lossy(&bytes);
-        // Am was NOT rendered inline ({no_diagrams} was active at {define} time).
-        // It should appear in the auto-inject grid.
-        // Count occurrences: chord-over-lyrics label (1) + auto-inject grid title (1) = 2.
-        // If the bug is reintroduced, Am would be excluded from the grid (count = 1).
-        let am_count = content.matches("Am").count();
-        assert!(
-            am_count >= 2,
-            "Am should appear in the auto-inject grid (found {am_count} occurrences, expected ≥ 2)"
-        );
-    }
-}
+mod toc_tests;
 
 #[cfg(test)]
-mod jpeg_tests {
-    use super::*;
-
-    /// Build a minimal valid JPEG byte sequence with a SOF0 marker.
-    ///
-    /// This is not a displayable image but contains a structurally correct
-    /// JPEG header that `parse_jpeg_dimensions` can parse.
-    /// Uses 3 color components (RGB) by default.
-    fn minimal_jpeg(width: u16, height: u16) -> Vec<u8> {
-        minimal_jpeg_with_components(width, height, 3)
-    }
-
-    /// Build a minimal JPEG with a specific number of color components.
-    fn minimal_jpeg_with_components(width: u16, height: u16, components: u8) -> Vec<u8> {
-        let mut data = Vec::new();
-        // SOI marker
-        data.extend_from_slice(&[0xFF, 0xD8]);
-        // APP0 marker (minimal, 2-byte length = 2 means no payload beyond length)
-        data.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x02]);
-        // SOF0 marker
-        data.extend_from_slice(&[0xFF, 0xC0]);
-        // Length: 8 bytes (length field itself + precision + height + width + components)
-        data.extend_from_slice(&[0x00, 0x08]);
-        // Precision: 8 bits
-        data.push(0x08);
-        // Height (big-endian)
-        data.extend_from_slice(&height.to_be_bytes());
-        // Width (big-endian)
-        data.extend_from_slice(&width.to_be_bytes());
-        // Number of components
-        data.push(components);
-        data
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_basic() {
-        let jpeg = minimal_jpeg(640, 480);
-        let dims = parse_jpeg_dimensions(&jpeg);
-        assert_eq!(dims, Some((640, 480, 3)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_square() {
-        let jpeg = minimal_jpeg(100, 100);
-        let dims = parse_jpeg_dimensions(&jpeg);
-        assert_eq!(dims, Some((100, 100, 3)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_too_short() {
-        assert_eq!(parse_jpeg_dimensions(&[0xFF]), None);
-        assert_eq!(parse_jpeg_dimensions(&[]), None);
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_not_jpeg() {
-        // PNG signature
-        assert_eq!(
-            parse_jpeg_dimensions(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]),
-            None
-        );
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_exceeds_scan_limit() {
-        // Build a JPEG with valid SOI, then >64 KB of padding before the SOF.
-        // The parser should bail out before reaching the SOF marker.
-        let mut data = vec![0xFF, 0xD8]; // SOI
-        // Fill with non-marker bytes (not 0xFF) to force byte-by-byte scanning
-        data.resize(70_000, 0x00);
-        // Append a valid SOF0 marker well past the 64 KB scan limit
-        data.extend_from_slice(&[0xFF, 0xC0]);
-        data.extend_from_slice(&[0x00, 0x08]);
-        data.push(0x08);
-        data.extend_from_slice(&100_u16.to_be_bytes());
-        data.extend_from_slice(&200_u16.to_be_bytes());
-        data.push(3);
-        assert_eq!(
-            parse_jpeg_dimensions(&data),
-            None,
-            "SOF beyond scan limit should not be found"
-        );
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof2_progressive() {
-        let mut data = Vec::new();
-        // SOI
-        data.extend_from_slice(&[0xFF, 0xD8]);
-        // APP0 with minimal length
-        data.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x02]);
-        // SOF2 (progressive DCT)
-        data.extend_from_slice(&[0xFF, 0xC2]);
-        data.extend_from_slice(&[0x00, 0x08]);
-        data.push(0x08);
-        data.extend_from_slice(&300_u16.to_be_bytes()); // height
-        data.extend_from_slice(&400_u16.to_be_bytes()); // width
-        data.push(0x00); // components
-        let dims = parse_jpeg_dimensions(&data);
-        assert_eq!(dims, Some((400, 300, 0)));
-    }
-
-    /// Build a minimal valid JPEG byte sequence with an arbitrary SOF marker.
-    fn minimal_jpeg_with_sof(sof_marker: u8, width: u16, height: u16) -> Vec<u8> {
-        let mut data = Vec::new();
-        data.extend_from_slice(&[0xFF, 0xD8]); // SOI
-        data.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x02]); // APP0
-        data.extend_from_slice(&[0xFF, sof_marker]); // SOF marker
-        data.extend_from_slice(&[0x00, 0x08]); // length
-        data.push(0x08); // precision
-        data.extend_from_slice(&height.to_be_bytes());
-        data.extend_from_slice(&width.to_be_bytes());
-        data.push(0x00); // components
-        data
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof1_extended_sequential() {
-        let data = minimal_jpeg_with_sof(0xC1, 800, 600);
-        assert_eq!(parse_jpeg_dimensions(&data), Some((800, 600, 0)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof3_lossless() {
-        let data = minimal_jpeg_with_sof(0xC3, 1024, 768);
-        assert_eq!(parse_jpeg_dimensions(&data), Some((1024, 768, 0)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof9_arithmetic_sequential() {
-        let data = minimal_jpeg_with_sof(0xC9, 320, 240);
-        assert_eq!(parse_jpeg_dimensions(&data), Some((320, 240, 0)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof10_arithmetic_progressive() {
-        let data = minimal_jpeg_with_sof(0xCA, 1920, 1080);
-        assert_eq!(parse_jpeg_dimensions(&data), Some((1920, 1080, 0)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_sof11_arithmetic_lossless() {
-        let data = minimal_jpeg_with_sof(0xCB, 256, 256);
-        assert_eq!(parse_jpeg_dimensions(&data), Some((256, 256, 0)));
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_all_sof_markers() {
-        let sof_markers = [
-            0xC0, 0xC1, 0xC2, 0xC3, // SOF0–SOF3
-            0xC5, 0xC6, 0xC7, // SOF5–SOF7
-            0xC9, 0xCA, 0xCB, // SOF9–SOF11
-            0xCD, 0xCE, 0xCF, // SOF13–SOF15
-        ];
-        for marker in sof_markers {
-            let data = minimal_jpeg_with_sof(marker, 500, 400);
-            assert_eq!(
-                parse_jpeg_dimensions(&data),
-                Some((500, 400, 0)),
-                "SOF marker 0x{marker:02X} should be recognized"
-            );
-        }
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_non_sof_markers_not_matched() {
-        // 0xC4 (DHT), 0xC8 (reserved), 0xCC (DAC) must NOT be treated as SOF.
-        for marker in [0xC4, 0xC8, 0xCC] {
-            let data = minimal_jpeg_with_sof(marker, 500, 400);
-            assert_eq!(
-                parse_jpeg_dimensions(&data),
-                None,
-                "Marker 0x{marker:02X} should NOT be recognized as SOF"
-            );
-        }
-    }
-
-    #[test]
-    fn test_image_directive_nonexistent_file_no_crash() {
-        let input = "{image: src=nonexistent_file_that_does_not_exist.jpg}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        // Should produce a valid PDF without crashing
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_image_directive_non_jpeg_skipped() {
-        let input = "{image: src=photo.png}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.ends_with(b"%%EOF\n"));
-    }
-
-    #[test]
-    fn test_image_directive_dangerous_scheme_rejected() {
-        // #1832: PDF must reject the same URI schemes the HTML / text
-        // renderers reject via `is_safe_image_src`.
-        let input = "{image: src=\"javascript:alert(1)\"}";
-        let song = chordsketch_chordpro::parse(input).unwrap();
-        let bytes = render_song(&song);
-        // No crash, no embedded image, no JS literal in the PDF stream.
-        assert!(bytes.starts_with(b"%PDF-1.4"));
-        let as_str = String::from_utf8_lossy(&bytes);
-        assert!(
-            !as_str.contains("javascript:"),
-            "javascript: URI must not appear in PDF output"
-        );
-    }
-
-    // -- {capo} validation parity (#1834) ---------------------------------
-
-    #[test]
-    fn test_capo_out_of_range_emits_warning() {
-        let song = chordsketch_chordpro::parse("{title: T}\n{capo: 999}").unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("capo") && w.contains("999")),
-            "expected out-of-range {{capo}} warning; got {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_capo_non_numeric_emits_warning() {
-        let song = chordsketch_chordpro::parse("{title: T}\n{capo: foo}").unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("capo") && w.contains("foo")),
-            "expected non-integer {{capo}} warning; got {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_capo_in_range_is_silent() {
-        let song = chordsketch_chordpro::parse("{title: T}\n{capo: 5}").unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            !result.warnings.iter().any(|w| w.contains("capo")),
-            "valid {{capo: 5}} should not warn; got {:?}",
-            result.warnings
-        );
-    }
-
-    // -- settings.strict missing-{key} warning (R6.100.0, #2291) ----------
-
-    #[test]
-    fn test_strict_off_with_missing_key_is_silent() {
-        let song = chordsketch_chordpro::parse("{title: T}").unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert!(
-            !result
-                .warnings
-                .iter()
-                .any(|w| w.contains("settings.strict")),
-            "default settings.strict=false must not warn on missing {{key}}; got {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_strict_on_with_missing_key_warns() {
-        let song = chordsketch_chordpro::parse("{title: T}").unwrap();
-        let cfg = Config::defaults()
-            .with_define("settings.strict=true")
-            .unwrap();
-        let result = render_song_with_warnings(&song, 0, &cfg);
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("{key}") && w.contains("settings.strict")),
-            "expected missing-{{key}} warning under settings.strict; got {:?}",
-            result.warnings
-        );
-    }
-
-    #[test]
-    fn test_strict_on_with_present_key_is_silent() {
-        let song = chordsketch_chordpro::parse("{title: T}\n{key: G}").unwrap();
-        let cfg = Config::defaults()
-            .with_define("settings.strict=true")
-            .unwrap();
-        let result = render_song_with_warnings(&song, 0, &cfg);
-        assert!(
-            !result
-                .warnings
-                .iter()
-                .any(|w| w.contains("settings.strict")),
-            "settings.strict warning must not fire when {{key}} is present; got {:?}",
-            result.warnings
-        );
-    }
-
-    // -- MAX_WARNINGS cap (#1833) -----------------------------------------
-
-    #[test]
-    fn test_max_warnings_truncates() {
-        let mut input = String::from("{title: T}\n");
-        for _ in 0..(MAX_WARNINGS + 50) {
-            input.push_str("{transpose: not-a-number}\n");
-        }
-        let song = chordsketch_chordpro::parse(&input).unwrap();
-        let result = render_song_with_warnings(&song, 0, &Config::defaults());
-        assert_eq!(
-            result.warnings.len(),
-            MAX_WARNINGS + 1,
-            "expected exactly MAX_WARNINGS warnings plus one truncation marker"
-        );
-        assert!(
-            result.warnings.last().unwrap().contains("MAX_WARNINGS"),
-            "last entry must be the truncation marker; got {:?}",
-            result.warnings.last()
-        );
-    }
-
-    #[test]
-    fn test_validate_margin_respects_max_warnings_cap() {
-        // #1899: `validate_margin` previously called `warnings.push` directly
-        // and bypassed the `MAX_WARNINGS` cap. Regression guard: fill the
-        // vector to exactly MAX_WARNINGS via the canonical `push_warning`
-        // path (which appends the truncation marker on the first overflow),
-        // then hit the margin validator with an invalid value. If the
-        // function ever reverts to bypassing the cap, the vector will grow
-        // past MAX_WARNINGS + 1 and this assertion will fire.
-        let mut warnings: Vec<String> = Vec::new();
-        for i in 0..MAX_WARNINGS {
-            push_warning(&mut warnings, format!("filler warning {i}"));
-        }
-        // The cap helper appends a single truncation marker on the first
-        // overflow and then short-circuits; future pushes must not grow
-        // the vector further.
-        push_warning(&mut warnings, "overflow warning".to_string());
-        assert_eq!(
-            warnings.len(),
-            MAX_WARNINGS + 1,
-            "precondition: vector is at MAX_WARNINGS + 1 after first overflow",
-        );
-
-        // Now ask the margin validator for a value that would emit a
-        // warning. Because the vector is already at the truncation point,
-        // nothing must be appended.
-        let _ = PdfDocument::validate_margin(-100.0, MARGIN_TOP, "top", &mut warnings);
-        assert_eq!(
-            warnings.len(),
-            MAX_WARNINGS + 1,
-            "validate_margin must route through push_warning and respect the cap",
-        );
-    }
-
-    #[test]
-    fn test_embed_jpeg_produces_xobject() {
-        let jpeg = minimal_jpeg(320, 240);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, 320, 240, 3);
-        assert_eq!(idx, 0);
-        doc.draw_image(idx, 56.0, 700.0, 320.0, 240.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        // The PDF should contain image XObject references
-        assert!(content.contains("/XObject"));
-        assert!(content.contains("/Im1"));
-        assert!(content.contains("/DCTDecode"));
-        assert!(content.contains("/Subtype /Image"));
-    }
-
-    #[test]
-    fn test_xobject_uses_actual_pixel_dimensions() {
-        // Even if pixel dimensions exceed MAX_IMAGE_PIXELS, the XObject
-        // /Width and /Height must reflect the actual JPEG stream data.
-        let large_w: u32 = 20_000;
-        let large_h: u32 = 15_000;
-        let jpeg = minimal_jpeg_with_components(large_w as u16, large_h as u16, 3);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, large_w, large_h, 3);
-        doc.draw_image(idx, 56.0, 700.0, 100.0, 75.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        let width_str = format!("/Width {large_w}");
-        let height_str = format!("/Height {large_h}");
-        assert!(
-            content.contains(&width_str),
-            "XObject must contain actual width {large_w}"
-        );
-        assert!(
-            content.contains(&height_str),
-            "XObject must contain actual height {large_h}"
-        );
-    }
-
-    #[test]
-    fn test_embed_multiple_jpegs() {
-        let jpeg1 = minimal_jpeg(100, 50);
-        let jpeg2 = minimal_jpeg(200, 150);
-        let mut doc = PdfDocument::new();
-        let idx1 = doc.embed_jpeg(jpeg1, 100, 50, 3);
-        let idx2 = doc.embed_jpeg(jpeg2, 200, 150, 3);
-        assert_eq!(idx1, 0);
-        assert_eq!(idx2, 1);
-        doc.draw_image(idx1, 56.0, 700.0, 100.0, 50.0);
-        doc.draw_image(idx2, 56.0, 600.0, 200.0, 150.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        assert!(content.contains("/Im1"));
-        assert!(content.contains("/Im2"));
-    }
-
-    #[test]
-    fn test_embed_jpeg_grayscale_uses_device_gray() {
-        let jpeg = minimal_jpeg_with_components(100, 100, 1);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, 100, 100, 1);
-        doc.draw_image(idx, 56.0, 700.0, 100.0, 100.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        assert!(
-            content.contains("/ColorSpace /DeviceGray"),
-            "grayscale JPEG should use /DeviceGray"
-        );
-        assert!(
-            !content.contains("/ColorSpace /DeviceRGB"),
-            "grayscale JPEG should not use /DeviceRGB"
-        );
-    }
-
-    #[test]
-    fn test_embed_jpeg_rgb_uses_device_rgb() {
-        let jpeg = minimal_jpeg_with_components(100, 100, 3);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, 100, 100, 3);
-        doc.draw_image(idx, 56.0, 700.0, 100.0, 100.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        assert!(
-            content.contains("/ColorSpace /DeviceRGB"),
-            "RGB JPEG should use /DeviceRGB"
-        );
-    }
-
-    #[test]
-    fn test_embed_jpeg_cmyk_uses_device_cmyk() {
-        let jpeg = minimal_jpeg_with_components(100, 100, 4);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, 100, 100, 4);
-        doc.draw_image(idx, 56.0, 700.0, 100.0, 100.0);
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        assert!(
-            content.contains("/ColorSpace /DeviceCMYK"),
-            "CMYK JPEG should use /DeviceCMYK"
-        );
-    }
-
-    #[test]
-    fn test_parse_jpeg_dimensions_grayscale_component_count() {
-        let jpeg = minimal_jpeg_with_components(200, 150, 1);
-        let dims = parse_jpeg_dimensions(&jpeg);
-        assert_eq!(dims, Some((200, 150, 1)));
-    }
-
-    #[test]
-    fn test_no_images_no_xobject_dict() {
-        let doc = PdfDocument::new();
-        let pdf = doc.build_pdf();
-        let content = String::from_utf8_lossy(&pdf);
-        // Without images, there should be no XObject dictionary
-        assert!(!content.contains("/XObject"));
-    }
-
-    #[test]
-    fn test_draw_image_emits_cm_do_operators() {
-        let jpeg = minimal_jpeg(50, 50);
-        let mut doc = PdfDocument::new();
-        let idx = doc.embed_jpeg(jpeg, 50, 50, 3);
-        doc.draw_image(idx, 100.0, 200.0, 50.0, 50.0);
-        let ops = &doc.pages[0];
-        assert!(ops.iter().any(|op| op == "q"));
-        assert!(ops.iter().any(|op| op.contains("cm")));
-        assert!(ops.iter().any(|op| op.contains("/Im1 Do")));
-        assert!(ops.iter().any(|op| op == "Q"));
-    }
-
-    #[test]
-    fn test_anchor_line_uses_margin_left() {
-        // anchor=line (default) should place image at margin_left.
-        let mut doc = PdfDocument::new();
-        let jpeg = minimal_jpeg(100, 100);
-        let idx = doc.embed_jpeg(jpeg, 100, 100, 3);
-        let x = doc.margin_left();
-        doc.draw_image(idx, x, 500.0, 100.0, 100.0);
-        let cm_op = doc.pages[0]
-            .iter()
-            .find(|op| op.contains("cm"))
-            .expect("cm operator");
-        // The cm matrix puts tx at position 5 (0-indexed): "w 0 0 h tx ty cm"
-        let tx: f32 = cm_op.split_whitespace().nth(4).unwrap().parse().unwrap();
-        assert!(
-            (tx - MARGIN_LEFT).abs() < 0.01,
-            "expected tx ~{MARGIN_LEFT}, got {tx}"
-        );
-    }
-
-    #[test]
-    fn test_anchor_paper_centers_on_page() {
-        // anchor=paper should place image centered on the full page width.
-        let render_w: f32 = 200.0;
-        let expected_x = (PAGE_W - render_w) / 2.0;
-        let mut doc = PdfDocument::new();
-        let jpeg = minimal_jpeg(200, 100);
-        let idx = doc.embed_jpeg(jpeg, 200, 100, 3);
-        doc.draw_image(idx, expected_x, 500.0, render_w, 100.0);
-        let cm_op = doc.pages[0]
-            .iter()
-            .find(|op| op.contains("cm"))
-            .expect("cm operator");
-        let tx: f32 = cm_op.split_whitespace().nth(4).unwrap().parse().unwrap();
-        assert!(
-            (tx - expected_x).abs() < 0.01,
-            "expected tx ~{expected_x}, got {tx}"
-        );
-    }
-
-    #[test]
-    fn test_anchor_column_centers_in_column_multicolumn() {
-        // In a 2-column layout, anchor=column should center the image within
-        // the column width that accounts for COLUMN_GAP, matching the formula
-        // used by margin_left() and column_width().
-        let mut doc = PdfDocument::new();
-        doc.set_columns(2);
-        // Column 0
-        let col_w = doc.column_width();
-        let col_left = doc.margin_left();
-
-        let render_w: f32 = 100.0;
-        let expected_x = col_left + (col_w - render_w) / 2.0;
-
-        let jpeg = minimal_jpeg(100, 100);
-        let idx = doc.embed_jpeg(jpeg, 100, 100, 3);
-        doc.draw_image(idx, expected_x, 500.0, render_w, 100.0);
-        let cm_op = doc.pages[0]
-            .iter()
-            .find(|op| op.contains("cm"))
-            .expect("cm operator");
-        let tx: f32 = cm_op.split_whitespace().nth(4).unwrap().parse().unwrap();
-        assert!(
-            (tx - expected_x).abs() < 0.01,
-            "expected tx ~{expected_x}, got {tx}"
-        );
-    }
-
-    #[test]
-    fn test_column_width_single_column() {
-        let doc = PdfDocument::new();
-        let expected = PAGE_W - doc.margin_left - doc.margin_right;
-        assert!((doc.column_width() - expected).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_column_width_multi_column() {
-        let mut doc = PdfDocument::new();
-        doc.set_columns(2);
-        let usable = PAGE_W - doc.margin_left - doc.margin_right;
-        let expected = (usable - COLUMN_GAP) / 2.0;
-        assert!((doc.column_width() - expected).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_explicit_width() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: Some("200".to_string()),
-            height: None,
-            scale: None,
-            title: None,
-            anchor: None,
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01); // preserves aspect ratio
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_explicit_height() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: None,
-            height: Some("100".to_string()),
-            scale: None,
-            title: None,
-            anchor: None,
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 200.0, 2.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 100.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_scale() {
-        let attrs = ImageAttributes {
-            src: "test.jpg".to_string(),
-            width: None,
-            height: None,
-            scale: Some("0.5".to_string()),
-            title: None,
-            anchor: None,
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_native() {
-        let attrs = ImageAttributes::default();
-        let (w, h) = compute_image_dimensions(&attrs, 800.0, 600.0, 800.0 / 600.0);
-        assert!((w - 800.0).abs() < 0.01);
-        assert!((h - 600.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_percentage_width() {
-        let attrs = ImageAttributes {
-            width: Some("50%".to_string()),
-            ..Default::default()
-        };
-        // 50% of 400 = 200, height derived from aspect ratio.
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_percentage_height() {
-        let attrs = ImageAttributes {
-            height: Some("50%".to_string()),
-            ..Default::default()
-        };
-        // 50% of 300 = 150, width derived from aspect ratio.
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_percentage_both() {
-        let attrs = ImageAttributes {
-            width: Some("75%".to_string()),
-            height: Some("50%".to_string()),
-            ..Default::default()
-        };
-        // 75% of 400 = 300, 50% of 300 = 150
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 300.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_parse_dimension_absolute() {
-        assert!((parse_dimension("200", 400.0).unwrap() - 200.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_parse_dimension_percentage() {
-        assert!((parse_dimension("50%", 400.0).unwrap() - 200.0).abs() < 0.01);
-        assert!((parse_dimension(" 25% ", 800.0).unwrap() - 200.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_parse_dimension_invalid() {
-        assert!(parse_dimension("", 400.0).is_none());
-        assert!(parse_dimension("abc", 400.0).is_none());
-        assert!(parse_dimension("-10", 400.0).is_none());
-        assert!(parse_dimension("0%", 400.0).is_none());
-        assert!(parse_dimension("-5%", 400.0).is_none());
-    }
-
-    #[test]
-    fn test_parse_dimension_rejects_non_finite() {
-        // Infinity via str::parse::<f32>
-        assert!(parse_dimension("inf", 400.0).is_none());
-        assert!(parse_dimension("infinity", 400.0).is_none());
-        assert!(parse_dimension("Infinity", 400.0).is_none());
-        // NaN
-        assert!(parse_dimension("NaN", 400.0).is_none());
-        // Infinity percentage
-        assert!(parse_dimension("inf%", 400.0).is_none());
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_infinite_scale_rejected() {
-        let attrs = ImageAttributes {
-            src: String::new(),
-            width: None,
-            height: None,
-            scale: Some("inf".to_string()),
-            title: None,
-            anchor: None,
-        };
-        // With infinite scale rejected, should fall back to native dimensions.
-        let (w, h) = compute_image_dimensions(&attrs, 100.0, 200.0, 0.5);
-        assert!((w - 100.0).abs() < 0.01);
-        assert!((h - 200.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_compute_image_dimensions_nan_scale_rejected() {
-        let attrs = ImageAttributes {
-            src: String::new(),
-            width: None,
-            height: None,
-            scale: Some("NaN".to_string()),
-            title: None,
-            anchor: None,
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 100.0, 200.0, 0.5);
-        assert!((w - 100.0).abs() < 0.01);
-        assert!((h - 200.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_oversized_image_file_is_skipped() {
-        // Create a sparse file that exceeds MAX_IMAGE_FILE_SIZE using a
-        // relative path so that is_safe_image_path() passes and the size
-        // limit code path is actually exercised.
-        //
-        // Use a unique subdirectory name (PID + thread name) so parallel
-        // test threads never collide on the same directory.
-        let thread_name = std::thread::current()
-            .name()
-            .unwrap_or("main")
-            .replace("::", "_");
-        let subdir = format!("_test_oversized_img_{}_{}", std::process::id(), thread_name);
-        let _ = std::fs::remove_dir_all(&subdir);
-        std::fs::create_dir_all(&subdir).expect("create test dir");
-        let rel_path = format!("{subdir}/huge.jpg");
-
-        // Write a file that is exactly 1 byte over the limit.
-        let f = std::fs::File::create(&rel_path).unwrap();
-        f.set_len(MAX_IMAGE_FILE_SIZE + 1).unwrap();
-        drop(f);
-
-        let input = format!("{{image: src={rel_path}}}");
-        let song = chordsketch_chordpro::parse(&input).unwrap();
-        // Should not panic or crash — the oversized image is silently skipped.
-        let pdf = render_song(&song);
-        let content = String::from_utf8_lossy(&pdf);
-        // The PDF must not contain an image XObject.
-        assert!(
-            !content.contains("/Subtype /Image"),
-            "oversized image must be rejected"
-        );
-
-        let _ = std::fs::remove_dir_all(subdir);
-    }
-
-    #[test]
-    fn test_negative_scale_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            scale: Some("-1".to_string()),
-            ..Default::default()
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        // Negative scale is rejected; native dimensions are used.
-        assert!((w - 400.0).abs() < 0.01);
-        assert!((h - 300.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_negative_width_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            width: Some("-200".to_string()),
-            ..Default::default()
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 400.0).abs() < 0.01);
-        assert!((h - 300.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_negative_height_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            height: Some("-150".to_string()),
-            ..Default::default()
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 400.0).abs() < 0.01);
-        assert!((h - 300.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_zero_scale_falls_back_to_native() {
-        let attrs = ImageAttributes {
-            scale: Some("0".to_string()),
-            ..Default::default()
-        };
-        let (w, h) = compute_image_dimensions(&attrs, 400.0, 300.0, 400.0 / 300.0);
-        assert!((w - 400.0).abs() < 0.01);
-        assert!((h - 300.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_clamp_to_printable_no_clamping_needed() {
-        let (w, h) = clamp_to_printable_area(200.0, 150.0, 500.0, 700.0, 200.0 / 150.0);
-        assert!((w - 200.0).abs() < 0.01);
-        assert!((h - 150.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_clamp_to_printable_width_exceeds() {
-        // 800x200 image, max 500x700 area, aspect 4.0
-        let (w, h) = clamp_to_printable_area(800.0, 200.0, 500.0, 700.0, 4.0);
-        assert!((w - 500.0).abs() < 0.01);
-        assert!((h - 125.0).abs() < 0.01); // 500 / 4.0
-    }
-
-    #[test]
-    fn test_clamp_to_printable_height_exceeds() {
-        // 200x800 image, max 500x700 area, aspect 0.25
-        let (w, h) = clamp_to_printable_area(200.0, 800.0, 500.0, 700.0, 0.25);
-        assert!((w - 175.0).abs() < 0.01); // 700 * 0.25
-        assert!((h - 700.0).abs() < 0.01); // 175 / 0.25
-    }
-
-    #[test]
-    fn test_clamp_to_printable_height_exceeds_extreme_aspect_reclamps_width() {
-        // Extreme wide image: aspect 4.0, height clamped to 700 would produce
-        // width 2800 which exceeds max_w 500. Width must be re-clamped.
-        let (w, h) = clamp_to_printable_area(2800.0, 700.0, 500.0, 700.0, 4.0);
-        // Width-clamping branch fires first (2800 > 500)
-        assert!((w - 500.0).abs() < 0.01);
-        assert!((h - 125.0).abs() < 0.01); // 500 / 4.0
-    }
-
-    #[test]
-    fn test_clamp_to_printable_height_clamp_triggers_width_reclamp() {
-        // Image that only exceeds height: 400x800 in 500x700 area, aspect 4.0
-        // height 800 > max_h 700, so height-clamping branch runs.
-        // max_h * aspect = 700 * 4.0 = 2800, which exceeds max_w 500.
-        // Width must be re-clamped to 500, height adjusted to 500 / 4.0 = 125.
-        let (w, h) = clamp_to_printable_area(400.0, 800.0, 500.0, 700.0, 4.0);
-        assert!(w <= 500.0, "width {} must not exceed max_w 500", w);
-        assert!((w - 500.0).abs() < 0.01);
-        assert!((h - 125.0).abs() < 0.01); // 500 / 4.0
-    }
-
-    #[test]
-    fn test_clamp_to_printable_width_exceeds_then_height_reclamps() {
-        // Square image (aspect=1.0) in a very short printable area.
-        // Width-clamping branch fires first (2000 > 500), computing
-        // clamped_h = 500/1.0 = 500, but max_h is only 50.
-        // Height must be clamped to 50, then width re-adjusted to 50.
-        let (w, h) = clamp_to_printable_area(2000.0, 2000.0, 500.0, 50.0, 1.0);
-        assert!((w - 50.0).abs() < 0.01, "width {} should be 50.0", w);
-        assert!((h - 50.0).abs() < 0.01, "height {} should be 50.0", h);
-    }
-
-    #[test]
-    fn test_safe_image_path_relative() {
-        assert!(is_safe_image_path("photo.jpg"));
-        assert!(is_safe_image_path("images/photo.jpg"));
-        assert!(is_safe_image_path("sub/dir/photo.jpg"));
-    }
-
-    #[test]
-    fn test_safe_image_path_rejects_empty() {
-        assert!(!is_safe_image_path(""));
-    }
-
-    #[test]
-    fn test_safe_image_path_rejects_null_bytes() {
-        assert!(!is_safe_image_path("photo\0.jpg"));
-        assert!(!is_safe_image_path("images/photo.jpg\0../../etc/shadow"));
-    }
-
-    #[test]
-    fn test_safe_image_path_rejects_absolute() {
-        assert!(!is_safe_image_path("/etc/shadow.jpeg"));
-        assert!(!is_safe_image_path("/home/user/photo.jpg"));
-    }
-
-    #[test]
-    fn test_safe_image_path_rejects_traversal() {
-        assert!(!is_safe_image_path("../photo.jpg"));
-        assert!(!is_safe_image_path("images/../../etc/shadow.jpeg"));
-        assert!(!is_safe_image_path("sub/../../../photo.jpg"));
-    }
-
-    #[test]
-    fn test_safe_image_path_windows_style_strings() {
-        // Platform-agnostic string checks for Windows-style paths.
-        // On Unix, `Path::is_absolute()` doesn't flag `C:\` as absolute,
-        // but `C:\` starts with a prefix that std::path::Component::Prefix
-        // detects on Windows. We test the string patterns here to ensure
-        // coverage regardless of platform.
-
-        // Backslash-separated relative paths: allowed (treated as a single
-        // filename component on Unix, or valid relative on Windows).
-        assert!(is_safe_image_path(r"images\photo.jpg"));
-
-        // Unix-style absolute path with leading slash: always rejected.
-        assert!(!is_safe_image_path("/images/photo.jpg"));
-    }
-
-    #[test]
-    fn test_safe_image_path_windows_absolute_rejected() {
-        // String-level checks reject Windows-style absolute paths on all platforms.
-        assert!(!is_safe_image_path(r"C:\photo.jpg"));
-        assert!(!is_safe_image_path(r"D:\Users\photo.jpg"));
-        assert!(!is_safe_image_path(r"\\server\share\photo.jpg"));
-        assert!(!is_safe_image_path("C:/photo.jpg"));
-    }
-
-    #[test]
-    fn test_safe_image_path_backslash_traversal_rejected() {
-        // The shared `has_traversal` helper splits on both `/` and `\`,
-        // so backslash-based traversal is now detected on all platforms.
-        assert!(!is_safe_image_path(r"..\photo.jpg"));
-        assert!(!is_safe_image_path(r"images\..\..\photo.jpg"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn test_symlink_image_is_rejected() {
-        use std::os::unix::fs::symlink;
-
-        // Use a unique subdirectory name (PID + thread name) so parallel test
-        // threads never collide on the same directory.  The path must be
-        // relative because `is_safe_image_path()` rejects absolute paths.
-        let subdir = format!(
-            "_test_symlink_img_{}_{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("main")
-        );
-        let _ = std::fs::remove_dir_all(&subdir);
-        std::fs::create_dir_all(&subdir).expect("create test dir");
-
-        let target = format!("{subdir}/real.jpg");
-        std::fs::write(&target, b"\xFF\xD8\xFF").expect("write target");
-        let link = format!("{subdir}/link.jpg");
-        symlink(&target, &link).expect("create symlink");
-
-        let input = format!("{{title: T}}\n{{image: src={link}}}");
-        let song = chordsketch_chordpro::parse(&input).expect("parse");
-        let pdf = render_song(&song);
-        let content = String::from_utf8_lossy(&pdf);
-        // Image must NOT be embedded because src is a symlink.
-        assert!(
-            !content.contains("/Subtype /Image"),
-            "symlink images must be rejected"
-        );
-
-        let _ = std::fs::remove_dir_all(&subdir);
-    }
-
-    #[test]
-    fn test_custom_margins_from_config() {
-        let config = Config::defaults()
-            .with_define("pdf.margins.top=100")
-            .unwrap();
-        let doc = PdfDocument::from_config(&config);
-        assert!((doc.margin_top - 100.0).abs() < 0.01);
-        // Other margins should keep defaults.
-        assert!((doc.margin_bottom - MARGIN_BOTTOM).abs() < 0.01);
-        assert!((doc.margin_left - MARGIN_LEFT).abs() < 0.01);
-        assert!((doc.margin_right - MARGIN_RIGHT).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_negative_margin_falls_back_to_default() {
-        let config = Config::defaults()
-            .with_define("pdf.margins.top=-100")
-            .unwrap();
-        let doc = PdfDocument::from_config(&config);
-        assert!((doc.margin_top - MARGIN_TOP).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_zero_margin_is_valid() {
-        let config = Config::defaults().with_define("pdf.margins.top=0").unwrap();
-        let doc = PdfDocument::from_config(&config);
-        assert!(doc.margin_top.abs() < 0.01);
-    }
-
-    #[test]
-    fn test_excessive_margin_falls_back_to_default() {
-        let config = Config::defaults()
-            .with_define("pdf.margins.left=1000")
-            .unwrap();
-        let doc = PdfDocument::from_config(&config);
-        assert!((doc.margin_left - MARGIN_LEFT).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_custom_margins_affect_output() {
-        let song = chordsketch_chordpro::parse("{title: Test}\nHello").unwrap();
-        let default_pdf = render_song(&song);
-        let config = Config::defaults()
-            .with_define("pdf.margins.top=200")
-            .unwrap();
-        let custom_pdf = render_song_with_transpose(&song, 0, &config);
-        // Different margins produce different PDF output.
-        assert_ne!(default_pdf, custom_pdf);
-    }
-
-    /// The text-positioning (`Td`) operators of a rendered PDF, in order.
-    /// Page content streams are written uncompressed.
-    fn td_operators(pdf: &[u8]) -> Vec<String> {
-        String::from_utf8_lossy(pdf)
-            .lines()
-            .filter(|l| l.ends_with(" Td"))
-            .map(str::to_string)
-            .collect()
-    }
-
-    #[test]
-    fn test_song_margin_override_on_first_song_starts_its_first_page_at_the_override() {
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: A}\n{+config.pdf.margins.top: 200}\nHello\n{new_song}\n{title: B}\nWorld",
-        )
-        .unwrap();
-        let pdf = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
-        let at_override = format!("56 {} Td", fmt_f32(PAGE_H - 200.0));
-        let at_base = format!("56 {} Td", fmt_f32(PAGE_H - MARGIN_TOP));
-        let ops = td_operators(&pdf);
-        // Song B (last) has no override and starts at the base margin; song A
-        // (before it) starts at the overridden one.
-        let override_pos = ops.iter().position(|op| *op == at_override);
-        let last_base_pos = ops.iter().rposition(|op| *op == at_base);
-        assert!(
-            override_pos.is_some() && override_pos < last_base_pos,
-            "song A's first line must sit at the overridden top margin and song B's at the base \
-             margin; got {ops:?}"
-        );
-    }
-
-    #[test]
-    fn test_song_margin_override_on_later_song_starts_its_first_page_at_the_override() {
-        let songs = chordsketch_chordpro::parse_multi(
-            "{title: A}\nHello\n{new_song}\n{title: B}\n{+config.pdf.margins.top: 200}\nWorld",
-        )
-        .unwrap();
-        let pdf = render_songs_with_warnings(&songs, 0, &Config::defaults()).output;
-        let at_override = format!("56 {} Td", fmt_f32(PAGE_H - 200.0));
-        let ops = td_operators(&pdf);
-        assert!(
-            ops.contains(&at_override),
-            "song B's first line must sit at the overridden top margin ({at_override}); got {ops:?}"
-        );
-    }
-
-    #[test]
-    fn test_reset_margins_from_config_on_empty_page_moves_cursor_to_new_top_margin() {
-        let mut warnings = Vec::new();
-        let mut doc = PdfDocument::new();
-        let config = Config::defaults()
-            .with_define("pdf.margins.top=200")
-            .unwrap();
-        doc.reset_margins_from_config(&config, &mut warnings);
-        assert!((doc.y() - (PAGE_H - 200.0)).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_fmt_f32_nan_produces_zero() {
-        assert_eq!(fmt_f32(f32::NAN), "0");
-    }
-
-    #[test]
-    fn test_fmt_f32_infinity_produces_zero() {
-        assert_eq!(fmt_f32(f32::INFINITY), "0");
-        assert_eq!(fmt_f32(f32::NEG_INFINITY), "0");
-    }
-
-    #[test]
-    fn test_fmt_f32_normal_values() {
-        assert_eq!(fmt_f32(1.0), "1");
-        assert_eq!(fmt_f32(3.25), "3.25");
-        assert_eq!(fmt_f32(0.0), "0");
-        assert_eq!(fmt_f32(-5.5), "-5.5");
-    }
-}
+mod chord_diagram_pdf_tests;
 
 #[cfg(test)]
-mod png_tests {
-    use super::*;
-
-    /// Build a minimal valid PNG file with the given pixel data.
-    ///
-    /// `color_type`: 0=gray, 2=RGB, 4=gray+alpha, 6=RGBA
-    /// `pixels`: raw pixel data (row-major, no filter bytes — filter 0 is added).
-    fn build_png(width: u32, height: u32, bit_depth: u8, color_type: u8, pixels: &[u8]) -> Vec<u8> {
-        let channels: usize = match color_type {
-            0 => 1,
-            2 => 3,
-            4 => 2,
-            6 => 4,
-            _ => panic!("unsupported color type"),
-        };
-        let bytes_per_sample = if bit_depth == 16 { 2 } else { 1 };
-        let row_bytes = width as usize * channels * bytes_per_sample;
-
-        // Build raw data with filter byte 0 (None) per row.
-        let mut raw = Vec::new();
-        for row in 0..height as usize {
-            raw.push(0); // filter None
-            let start = row * row_bytes;
-            raw.extend_from_slice(&pixels[start..start + row_bytes]);
-        }
-
-        // Compress with zlib.
-        let idat_payload = zlib_compress(&raw).expect("compression should succeed");
-
-        let mut png = Vec::new();
-        png.extend_from_slice(&PNG_SIGNATURE);
-
-        // IHDR
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&width.to_be_bytes());
-        ihdr.extend_from_slice(&height.to_be_bytes());
-        ihdr.push(bit_depth);
-        ihdr.push(color_type);
-        ihdr.push(0); // compression
-        ihdr.push(0); // filter
-        ihdr.push(0); // interlace
-        write_png_chunk(&mut png, b"IHDR", &ihdr);
-
-        // IDAT
-        write_png_chunk(&mut png, b"IDAT", &idat_payload);
-
-        // IEND
-        write_png_chunk(&mut png, b"IEND", &[]);
-
-        png
-    }
-
-    /// Build a minimal indexed PNG (color type 3) with a PLTE chunk.
-    fn build_indexed_png(width: u32, height: u32, palette: &[u8], indices: &[u8]) -> Vec<u8> {
-        let row_bytes = width as usize;
-
-        let mut raw = Vec::new();
-        for row in 0..height as usize {
-            raw.push(0); // filter None
-            let start = row * row_bytes;
-            raw.extend_from_slice(&indices[start..start + row_bytes]);
-        }
-
-        let idat_payload = zlib_compress(&raw).expect("compression should succeed");
-
-        let mut png = Vec::new();
-        png.extend_from_slice(&PNG_SIGNATURE);
-
-        // IHDR
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&width.to_be_bytes());
-        ihdr.extend_from_slice(&height.to_be_bytes());
-        ihdr.push(8); // bit depth
-        ihdr.push(3); // color type indexed
-        ihdr.push(0);
-        ihdr.push(0);
-        ihdr.push(0);
-        write_png_chunk(&mut png, b"IHDR", &ihdr);
-
-        // PLTE
-        write_png_chunk(&mut png, b"PLTE", palette);
-
-        // IDAT
-        write_png_chunk(&mut png, b"IDAT", &idat_payload);
-
-        // IEND
-        write_png_chunk(&mut png, b"IEND", &[]);
-
-        png
-    }
-
-    fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
-        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        out.extend_from_slice(chunk_type);
-        out.extend_from_slice(data);
-        // CRC32 over type + data
-        let mut crc_data = Vec::new();
-        crc_data.extend_from_slice(chunk_type);
-        crc_data.extend_from_slice(data);
-        let crc = crc32(&crc_data);
-        out.extend_from_slice(&crc.to_be_bytes());
-    }
-
-    /// Simple CRC-32 (PNG uses CRC-32/ISO-3309).
-    fn crc32(data: &[u8]) -> u32 {
-        let mut crc: u32 = 0xFFFF_FFFF;
-        for &byte in data {
-            crc ^= byte as u32;
-            for _ in 0..8 {
-                if crc & 1 != 0 {
-                    crc = (crc >> 1) ^ 0xEDB8_8320;
-                } else {
-                    crc >>= 1;
-                }
-            }
-        }
-        !crc
-    }
-
-    #[test]
-    fn test_parse_png_rgb() {
-        // 2x2 RGB image (color type 2)
-        let pixels = vec![
-            255, 0, 0, 0, 255, 0, // row 0: red, green
-            0, 0, 255, 255, 255, 255, // row 1: blue, white
-        ];
-        let png = build_png(2, 2, 8, 2, &pixels);
-        let info = parse_png(&png).expect("should parse");
-        assert_eq!(info.width, 2);
-        assert_eq!(info.height, 2);
-        assert_eq!(info.bit_depth, 8);
-        assert_eq!(info.colors, 3);
-        assert!(info.palette.is_none());
-        assert!(info.smask.is_none());
-    }
-
-    #[test]
-    fn test_parse_png_grayscale() {
-        // 3x1 grayscale image (color type 0)
-        let pixels = vec![0, 128, 255];
-        let png = build_png(3, 1, 8, 0, &pixels);
-        let info = parse_png(&png).expect("should parse");
-        assert_eq!(info.width, 3);
-        assert_eq!(info.height, 1);
-        assert_eq!(info.colors, 1);
-        assert!(info.smask.is_none());
-    }
-
-    #[test]
-    fn test_parse_png_rgba_separates_alpha() {
-        // 2x1 RGBA image (color type 6)
-        let pixels = vec![
-            255, 0, 0, 128, // red, alpha 128
-            0, 255, 0, 255, // green, alpha 255
-        ];
-        let png = build_png(2, 1, 8, 6, &pixels);
-        let info = parse_png(&png).expect("should parse RGBA");
-        assert_eq!(info.width, 2);
-        assert_eq!(info.height, 1);
-        assert_eq!(info.colors, 3); // RGB after alpha removal
-        assert!(info.smask.is_some());
-
-        // Verify the color data by decompressing the IDAT.
-        let mut decoder = ZlibDecoder::new(info.idat_data.as_slice());
-        let mut color = Vec::new();
-        decoder.read_to_end(&mut color).unwrap();
-        // Row: filter(0) + R G B R G B
-        assert_eq!(color, vec![0, 255, 0, 0, 0, 255, 0]);
-
-        // Verify alpha data.
-        let mut decoder = ZlibDecoder::new(info.smask.as_ref().unwrap().as_slice());
-        let mut alpha = Vec::new();
-        decoder.read_to_end(&mut alpha).unwrap();
-        // Row: filter(0) + alpha alpha
-        assert_eq!(alpha, vec![0, 128, 255]);
-    }
-
-    #[test]
-    fn test_parse_png_gray_alpha() {
-        // 2x1 gray+alpha image (color type 4)
-        let pixels = vec![
-            100, 200, // gray 100, alpha 200
-            50, 100, // gray 50, alpha 100
-        ];
-        let png = build_png(2, 1, 8, 4, &pixels);
-        let info = parse_png(&png).expect("should parse gray+alpha");
-        assert_eq!(info.colors, 1); // grayscale after alpha removal
-        assert!(info.smask.is_some());
-
-        let mut decoder = ZlibDecoder::new(info.idat_data.as_slice());
-        let mut color = Vec::new();
-        decoder.read_to_end(&mut color).unwrap();
-        assert_eq!(color, vec![0, 100, 50]);
-
-        let mut decoder = ZlibDecoder::new(info.smask.as_ref().unwrap().as_slice());
-        let mut alpha = Vec::new();
-        decoder.read_to_end(&mut alpha).unwrap();
-        assert_eq!(alpha, vec![0, 200, 100]);
-    }
-
-    #[test]
-    fn test_parse_png_indexed() {
-        // 2x1 indexed image with 2-color palette
-        let palette = vec![255, 0, 0, 0, 0, 255]; // red, blue
-        let indices = vec![0, 1]; // pixel 0 = red, pixel 1 = blue
-        let png = build_indexed_png(2, 1, &palette, &indices);
-        let info = parse_png(&png).expect("should parse indexed");
-        assert_eq!(info.colors, 3); // presented as RGB via palette
-        assert!(info.palette.is_some());
-        assert_eq!(info.palette.as_ref().unwrap(), &palette);
-    }
-
-    #[test]
-    fn test_parse_png_invalid_signature() {
-        assert!(parse_png(b"not a png").is_none());
-        assert!(parse_png(&[]).is_none());
-    }
-
-    #[test]
-    fn when_a_png_is_interlaced_it_is_not_embedded() {
-        let pixels = vec![0, 128, 255];
-        let mut png = build_png(3, 1, 8, 0, &pixels);
-        assert!(parse_png(&png).is_some());
-        png[28] = 1;
-        assert!(parse_png(&png).is_none());
-    }
-
-    #[test]
-    fn when_a_png_chunk_length_runs_past_the_end_the_chunk_is_ignored() {
-        let mut png = build_png(3, 1, 8, 0, &[0, 128, 255]);
-        let iend = png.len() - 12;
-        png[iend..iend + 4].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(parse_png(&png).is_some());
-    }
-
-    #[test]
-    fn test_parse_png_no_idat() {
-        let mut png = Vec::new();
-        png.extend_from_slice(&PNG_SIGNATURE);
-        // IHDR only, no IDAT
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&2u32.to_be_bytes());
-        ihdr.extend_from_slice(&2u32.to_be_bytes());
-        ihdr.push(8);
-        ihdr.push(2); // RGB
-        ihdr.extend_from_slice(&[0, 0, 0]);
-        write_png_chunk(&mut png, b"IHDR", &ihdr);
-        write_png_chunk(&mut png, b"IEND", &[]);
-        assert!(parse_png(&png).is_none());
-    }
-
-    #[test]
-    fn test_embedded_image_num_objects_jpeg() {
-        let img = EmbeddedImage {
-            width: 10,
-            height: 10,
-            format: ImageFormat::Jpeg {
-                data: vec![],
-                components: 3,
-            },
-        };
-        assert_eq!(img.num_pdf_objects(), 1);
-    }
-
-    #[test]
-    fn test_embedded_image_num_objects_png_no_alpha() {
-        let img = EmbeddedImage {
-            width: 10,
-            height: 10,
-            format: ImageFormat::Png {
-                idat_data: vec![],
-                bit_depth: 8,
-                colors: 3,
-                palette: None,
-                smask: None,
-                smask_bit_depth: 8,
-                color_key: None,
-            },
-        };
-        assert_eq!(img.num_pdf_objects(), 1);
-    }
-
-    #[test]
-    fn test_embedded_image_num_objects_png_with_alpha() {
-        let img = EmbeddedImage {
-            width: 10,
-            height: 10,
-            format: ImageFormat::Png {
-                idat_data: vec![],
-                bit_depth: 8,
-                colors: 3,
-                palette: None,
-                smask: Some(vec![1, 2, 3]),
-                smask_bit_depth: 8,
-                color_key: None,
-            },
-        };
-        assert_eq!(img.num_pdf_objects(), 2);
-    }
-
-    #[test]
-    fn test_paeth_predictor() {
-        // Standard cases from the PNG specification.
-        // Paeth(a, b, c): p = a + b - c
-        assert_eq!(paeth_predictor(0, 0, 0), 0);
-        // a=10, b=20, c=15: p=15, pa=5, pb=5, pc=0 → c (pc smallest)
-        assert_eq!(paeth_predictor(10, 20, 15), 15);
-        // a=10, b=10, c=10: p=10, pa=0, pb=0, pc=0 → a (pa<=pb and pa<=pc)
-        assert_eq!(paeth_predictor(10, 10, 10), 10);
-    }
-
-    #[test]
-    fn test_render_songs_with_warnings_empty_slice() {
-        let songs: Vec<chordsketch_chordpro::ast::Song> = Vec::new();
-        let result = render_songs_with_warnings(&songs, 0, &Config::defaults());
-        // Should not panic and should return empty output.
-        assert!(result.output.is_empty());
-    }
-}
+mod jpeg_tests;
 
 #[cfg(test)]
-mod info_title_tests {
-    use super::*;
+mod png_tests;
 
-    #[test]
-    fn pdf_title_hex_string_encodes_ascii_with_bom() {
-        assert_eq!(pdf_title_hex_string("AB"), "<FEFF00410042>");
-    }
-
-    #[test]
-    fn pdf_title_hex_string_encodes_bmp_codepoints() {
-        // U+65E5 日 + U+672C 本 → UTF-16BE 65E5 672C
-        assert_eq!(pdf_title_hex_string("日本"), "<FEFF65E5672C>");
-    }
-
-    #[test]
-    fn pdf_title_hex_string_encodes_supplementary_plane_with_surrogate_pair() {
-        // U+1F3B5 🎵 → high surrogate D83C, low surrogate DFB5
-        assert_eq!(pdf_title_hex_string("🎵"), "<FEFFD83CDFB5>");
-    }
-
-    #[test]
-    fn render_song_emits_info_title_for_titled_song() {
-        let input = "{title: Hello}\n\nHello world\n";
-        let song = chordsketch_chordpro::parse(input).expect("parse");
-        let pdf = render_song(&song);
-        let s = String::from_utf8_lossy(&pdf);
-        // /Info reference in trailer.
-        assert!(
-            s.contains("/Info "),
-            "trailer should reference /Info when {{title}} is set; got: {s}"
-        );
-        // /Title hex literal with UTF-16BE BOM + ASCII codepoints of "Hello".
-        // The hex case is pinned uppercase by `pdf_title_hex_string`'s
-        // `{cp:04X}` formatter; if that ever changes, this assertion will
-        // fail loudly rather than drift silently.
-        assert!(
-            s.contains("<FEFF00480065006C006C006F>"),
-            "PDF should contain UTF-16BE-encoded title bytes; got: {s}"
-        );
-    }
-
-    #[test]
-    fn set_doc_title_caps_oversized_input() {
-        let mut doc = PdfDocument::with_margins(10.0, 10.0, 10.0, 10.0);
-        // Build a title 100x larger than the cap.
-        let big = "A".repeat(PdfDocument::MAX_TITLE_CHARS * 100);
-        doc.set_doc_title(Some(&big));
-        let stored = doc.doc_title.expect("title should be stored");
-        assert_eq!(
-            stored.chars().count(),
-            PdfDocument::MAX_TITLE_CHARS,
-            "oversized title must be truncated to MAX_TITLE_CHARS"
-        );
-        // Hex output is bounded too: 5 (BOM literal) + 4*N + 1 (closing >).
-        let hex = pdf_title_hex_string(&stored);
-        let expected_max = 5 + 4 * PdfDocument::MAX_TITLE_CHARS + 1;
-        assert!(
-            hex.len() <= expected_max,
-            "hex literal must be bounded; got {} bytes, max {expected_max}",
-            hex.len()
-        );
-    }
-
-    #[test]
-    fn set_doc_title_passes_through_at_cap_and_truncates_one_over() {
-        let mut at_cap = PdfDocument::with_margins(10.0, 10.0, 10.0, 10.0);
-        at_cap.set_doc_title(Some(&"A".repeat(PdfDocument::MAX_TITLE_CHARS)));
-        assert_eq!(
-            at_cap.doc_title.as_deref().map(|s| s.chars().count()),
-            Some(PdfDocument::MAX_TITLE_CHARS),
-            "input exactly at cap must pass through unchanged"
-        );
-
-        let mut over_cap = PdfDocument::with_margins(10.0, 10.0, 10.0, 10.0);
-        over_cap.set_doc_title(Some(&"A".repeat(PdfDocument::MAX_TITLE_CHARS + 1)));
-        assert_eq!(
-            over_cap.doc_title.as_deref().map(|s| s.chars().count()),
-            Some(PdfDocument::MAX_TITLE_CHARS),
-            "input one char over cap must truncate"
-        );
-    }
-
-    #[test]
-    fn set_doc_title_truncates_at_char_boundary_for_multibyte_input() {
-        let mut doc = PdfDocument::with_margins(10.0, 10.0, 10.0, 10.0);
-        // Each '日' is 3 bytes in UTF-8 but counts as 1 char.
-        let big: String = "日".repeat(PdfDocument::MAX_TITLE_CHARS + 50);
-        doc.set_doc_title(Some(&big));
-        let stored = doc.doc_title.expect("title should be stored");
-        assert_eq!(stored.chars().count(), PdfDocument::MAX_TITLE_CHARS);
-        // The truncation must not split a multi-byte codepoint.
-        assert!(
-            stored.is_char_boundary(stored.len()),
-            "truncation produced an invalid UTF-8 boundary"
-        );
-    }
-
-    #[test]
-    fn set_doc_title_trims_leading_and_trailing_whitespace() {
-        let mut doc = PdfDocument::with_margins(10.0, 10.0, 10.0, 10.0);
-        doc.set_doc_title(Some("   Hello World   "));
-        assert_eq!(doc.doc_title.as_deref(), Some("Hello World"));
-    }
-
-    #[test]
-    fn render_song_omits_info_when_title_missing() {
-        let input = "Just a lyric line\n";
-        let song = chordsketch_chordpro::parse(input).expect("parse");
-        let pdf = render_song(&song);
-        let s = String::from_utf8_lossy(&pdf);
-        assert!(
-            !s.contains("/Info "),
-            "no /Info should be emitted when {{title}} is absent"
-        );
-        assert!(
-            !s.contains("/Title "),
-            "no /Title should be emitted when {{title}} is absent"
-        );
-    }
-
-    #[test]
-    fn render_song_omits_info_for_whitespace_only_title() {
-        let input = "{title:    }\n\nbody\n";
-        let song = chordsketch_chordpro::parse(input).expect("parse");
-        let pdf = render_song(&song);
-        let s = String::from_utf8_lossy(&pdf);
-        assert!(
-            !s.contains("/Info "),
-            "whitespace-only title must normalise to no /Info"
-        );
-    }
-
-    #[test]
-    fn render_songs_omits_info_for_multi_song_output() {
-        // Two songs trigger the multi-song TOC path. There is no songbook
-        // abstraction, so /Info must NOT default to the first song's title.
-        let input = "{title: One}\n\nfirst body\n\n{new_song}\n{title: Two}\n\nsecond body\n";
-        let songs = chordsketch_chordpro::parse_multi(input).expect("parse_multi");
-        assert!(songs.len() >= 2, "expected multi-song parse");
-        let pdf = render_songs(&songs);
-        let s = String::from_utf8_lossy(&pdf);
-        assert!(
-            !s.contains("/Info "),
-            "multi-song render must not emit /Info; got trailer fragment: {s}"
-        );
-    }
-}
+#[cfg(test)]
+mod info_title_tests;
 
 #[cfg(test)]
 mod png_transparency_tests;
+
+#[cfg(test)]
+mod configured_transpose_tests;

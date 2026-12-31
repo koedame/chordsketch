@@ -507,6 +507,10 @@ class FontNoticeTest(unittest.TestCase):
         self.assertEqual(
             fonts,
             {
+                "crates/render-ireal/assets/ChordSketchChartSerif-Bold.ttf",
+                "crates/render-ireal/assets/ChordSketchChartSerif-Italic.ttf",
+                "crates/render-ireal/assets/Roboto-Bold.ttf",
+                "crates/render-ireal/assets/Roboto-Regular.ttf",
                 "crates/render-pdf/assets/NotoSansCJK-subset.otf",
                 "crates/render-pdf/assets/NotoSansJP-Accidentals-Bold.otf",
                 "crates/render-pdf/assets/NotoSansJP-Accidentals-Regular.otf",
