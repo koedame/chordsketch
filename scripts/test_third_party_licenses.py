@@ -547,6 +547,18 @@ class FontNoticeTest(unittest.TestCase):
         self.assertRegex(notice, r"Source Serif 4\s+Copyright 2014 - 2023 Adobe")
         self.assertRegex(playground, r"Noto Sans JP\n\s+Copyright 2014-2021 Adobe")
 
+    def test_the_playground_font_licenses_name_the_holder_of_every_font_the_wasm_export_embeds(self):
+        playground = " ".join((REPO / "packages/playground/public/font-licenses.txt").read_text().split())
+        for licence in ("crates/render-pdf/assets/OFL.txt", "crates/render-ireal/assets/OFL-SourceSerif4.txt"):
+            first = (REPO / licence).read_text().split("\n", 1)[0]
+            holder = first.split(" All Rights Reserved.")[0].replace("\u2018", "'").replace("\u2019", "'")
+            self.assertIn(holder, playground, licence)
+
+    def test_a_change_to_a_notice_redeploys_the_playground_that_publishes_it(self):
+        workflow = (REPO / ".github/workflows/deploy-playground.yml").read_text()
+        for path in ("THIRD_PARTY_LICENSES.md", "NOTICE"):
+            self.assertIn(f"      - '{path}'\n", workflow)
+
     def test_the_committed_notice_reproduces_the_license_text_of_every_bundled_font(self):
         notice = (REPO / "THIRD_PARTY_LICENSES.md").read_text()
         for name, _, _, licence in tpl.BUNDLED:

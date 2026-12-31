@@ -3,11 +3,12 @@
  * `/chordsketch/vue/` and `/chordsketch/svelte/`.
  *
  * The chrome (`.chordsketch-app`, `.topnav`, `.toolbar`,
- * `.tool-group`) and the `--cs-*` token layer come from
- * `playground.css`, which both demo entries import first — this file
- * only adds what a read-and-type demo page needs on top: a scrolling
- * body with a prose intro above the embedded editor. Keeping the
- * tokens in one place is deliberate; `playground.css`'s `:root`
+ * `.tool-group`) comes from `@chordsketch/react-ui/styles.css` and the
+ * `--cs-*` token layer from `playground.css`, which both demo entries
+ * import first — this file only adds what a read-and-type demo page
+ * needs on top: a scrolling body with a prose intro above the embedded
+ * editor. Keeping the tokens in one place is deliberate;
+ * `playground.css`'s `:root`
  * block is already the playground's single mirror of
  * `design-system/tokens.css`.
  *

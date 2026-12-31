@@ -966,6 +966,24 @@ function PlaygroundApp(): JSX.Element {
         >
           Privacy
         </a>
+        <a
+          className="item status__link"
+          href="../THIRD_PARTY_LICENSES.txt"
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label="Third-party licenses (opens in a new tab)"
+        >
+          Licenses
+        </a>
+        <a
+          className="item status__link"
+          href="../NOTICE.txt"
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label="Notice (opens in a new tab)"
+        >
+          Notice
+        </a>
         <span className="item">UTF-8</span>
         <span className="item">ChordPro</span>
         {version && <span className="item">v{version}</span>}

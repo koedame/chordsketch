@@ -326,6 +326,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The published playground carries the license texts of what it ships:
+  `THIRD_PARTY_LICENSES.txt` and `NOTICE.txt` are part of the site and linked
+  from its pages, `font-licenses.txt` names the holders of the fonts inside the
+  PDF and PNG export, and the build fails when it bundles an npm package the
+  third-party list does not name.
+- The top bar of the Vue and Svelte live demos is styled like the rest of the
+  playground.
 - The bar grid of an iReal Pro chart no longer prints one mark over another.
   Chords sharing a bar move apart and narrow when the bar is too small for
   them, two
