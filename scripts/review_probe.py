@@ -8,4 +8,4 @@ from __future__ import annotations
 
 def chunks(items: list[int], size: int) -> list[list[int]]:
     """Split `items` into consecutive lists of at most `size`, keeping every element."""
-    return [items[i : i + size] for i in range(0, len(items) - size + 1, size)]
+    return [items[i : i + size] for i in range(0, len(items), size)]
