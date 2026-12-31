@@ -535,6 +535,30 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterString: FfiConverter {
     typealias SwiftType = String
     typealias FfiType = RustBuffer
@@ -598,15 +622,8 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
- * Structured render result for text / HTML output.
- *
- * Returned by `parse_and_render_text_with_warnings` and
- * `parse_and_render_html_with_warnings`. Each warning is a
- * human-readable diagnostic string captured from the renderer
- * (e.g. "transpose offset ... clamped to ...").
- * A single `{define: <name> <raw>}` voicing entry passed to
- * `chord_diagram_svg_with_defines`. Mirrors the `(name, raw)`
- * tuple wasm / NAPI bindings accept.
+ * A single `{define: <name> <raw>}` voicing entry, consulted before the
+ * built-in voicing database.
  */
 public struct ChordDefine: Equatable, Hashable {
     /**
@@ -675,12 +692,155 @@ public func FfiConverterTypeChordDefine_lift(_ buf: RustBuffer) throws -> ChordD
 
 
 /**
+ * Options of `chord_diagram_svg`.
+ */
+public struct ChordDiagramOptions: Equatable, Hashable {
+    /**
+     * Song-level voicings.
+     */
+    public var defines: [ChordDefine]
+    /**
+     * `"vertical"` (default) or `"horizontal"` (reader view, high pitch on
+     * top), case-insensitive.
+     */
+    public var orientation: String?
+    /**
+     * Render the smaller diagram.
+     */
+    public var compact: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Song-level voicings.
+         */defines: [ChordDefine] = [], 
+        /**
+         * `"vertical"` (default) or `"horizontal"` (reader view, high pitch on
+         * top), case-insensitive.
+         */orientation: String? = nil, 
+        /**
+         * Render the smaller diagram.
+         */compact: Bool = false) {
+        self.defines = defines
+        self.orientation = orientation
+        self.compact = compact
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChordDiagramOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChordDiagramOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChordDiagramOptions {
+        return
+            try ChordDiagramOptions(
+                defines: FfiConverterSequenceTypeChordDefine.read(from: &buf), 
+                orientation: FfiConverterOptionString.read(from: &buf), 
+                compact: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChordDiagramOptions, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeChordDefine.write(value.defines, into: &buf)
+        FfiConverterOptionString.write(value.orientation, into: &buf)
+        FfiConverterBool.write(value.compact, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChordDiagramOptions_lift(_ buf: RustBuffer) throws -> ChordDiagramOptions {
+    return try FfiConverterTypeChordDiagramOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChordDiagramOptions_lower(_ value: ChordDiagramOptions) -> RustBuffer {
+    return FfiConverterTypeChordDiagramOptions.lower(value)
+}
+
+
+public struct ChordSketchWarning: Equatable, Hashable {
+    public var kind: String
+    public var message: String
+    public var line: UInt32?
+    public var column: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: String, message: String, line: UInt32?, column: UInt32?) {
+        self.kind = kind
+        self.message = message
+        self.line = line
+        self.column = column
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChordSketchWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChordSketchWarning: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChordSketchWarning {
+        return
+            try ChordSketchWarning(
+                kind: FfiConverterString.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                line: FfiConverterOptionUInt32.read(from: &buf), 
+                column: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChordSketchWarning, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterOptionUInt32.write(value.line, into: &buf)
+        FfiConverterOptionUInt32.write(value.column, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChordSketchWarning_lift(_ buf: RustBuffer) throws -> ChordSketchWarning {
+    return try FfiConverterTypeChordSketchWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChordSketchWarning_lower(_ value: ChordSketchWarning) -> RustBuffer {
+    return FfiConverterTypeChordSketchWarning.lower(value)
+}
+
+
+/**
  * Structured result for ChordPro ↔ iReal Pro conversions
  * (#2067 Phase 1).
  *
  * `output` is the converted string (an `irealb://` URL or
  * rendered ChordPro text, depending on direction). `warnings`
- * holds human-readable descriptions of any information that
+ * holds one record for any information that
  * was dropped or approximated during the conversion. An empty
  * warning list indicates a clean (lossless-on-this-input)
  * conversion.
@@ -694,7 +854,7 @@ public struct ConversionWithWarnings: Equatable, Hashable {
      * Warnings captured during conversion (lossy drops,
      * approximated fields, unsupported features).
      */
-    public var warnings: [String]
+    public var warnings: [ChordSketchWarning]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -705,7 +865,7 @@ public struct ConversionWithWarnings: Equatable, Hashable {
         /**
          * Warnings captured during conversion (lossy drops,
          * approximated fields, unsupported features).
-         */warnings: [String]) {
+         */warnings: [ChordSketchWarning]) {
         self.output = output
         self.warnings = warnings
     }
@@ -727,13 +887,13 @@ public struct FfiConverterTypeConversionWithWarnings: FfiConverterRustBuffer {
         return
             try ConversionWithWarnings(
                 output: FfiConverterString.read(from: &buf), 
-                warnings: FfiConverterSequenceString.read(from: &buf)
+                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf)
         )
     }
 
     public static func write(_ value: ConversionWithWarnings, into buf: inout [UInt8]) {
         FfiConverterString.write(value.output, into: &buf)
-        FfiConverterSequenceString.write(value.warnings, into: &buf)
+        FfiConverterSequenceTypeChordSketchWarning.write(value.warnings, into: &buf)
     }
 }
 
@@ -754,6 +914,233 @@ public func FfiConverterTypeConversionWithWarnings_lift(_ buf: RustBuffer) throw
 
 
 /**
+ * Options of `diagram_pitches`.
+ */
+public struct DiagramPitchesOptions: Equatable, Hashable {
+    /**
+     * Song-level voicings.
+     */
+    public var defines: [ChordDefine]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Song-level voicings.
+         */defines: [ChordDefine] = []) {
+        self.defines = defines
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DiagramPitchesOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiagramPitchesOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiagramPitchesOptions {
+        return
+            try DiagramPitchesOptions(
+                defines: FfiConverterSequenceTypeChordDefine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DiagramPitchesOptions, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeChordDefine.write(value.defines, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiagramPitchesOptions_lift(_ buf: RustBuffer) throws -> DiagramPitchesOptions {
+    return try FfiConverterTypeDiagramPitchesOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDiagramPitchesOptions_lower(_ value: DiagramPitchesOptions) -> RustBuffer {
+    return FfiConverterTypeDiagramPitchesOptions.lower(value)
+}
+
+
+/**
+ * A directive-catalog entry returned by `list_directives`.
+ */
+public struct DirectiveInfo: Equatable, Hashable {
+    /**
+     * Canonical directive name.
+     */
+    public var name: String
+    /**
+     * Recognised aliases.
+     */
+    public var aliases: [String]
+    /**
+     * `"none"`, `"freeform"` or `"enum"`.
+     */
+    public var valueKind: String
+    /**
+     * Allowed values when `value_kind` is `"enum"`; empty otherwise.
+     */
+    public var values: [String]
+    /**
+     * One-line summary of the directive.
+     */
+    public var summary: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Canonical directive name.
+         */name: String, 
+        /**
+         * Recognised aliases.
+         */aliases: [String], 
+        /**
+         * `"none"`, `"freeform"` or `"enum"`.
+         */valueKind: String, 
+        /**
+         * Allowed values when `value_kind` is `"enum"`; empty otherwise.
+         */values: [String], 
+        /**
+         * One-line summary of the directive.
+         */summary: String) {
+        self.name = name
+        self.aliases = aliases
+        self.valueKind = valueKind
+        self.values = values
+        self.summary = summary
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DirectiveInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDirectiveInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DirectiveInfo {
+        return
+            try DirectiveInfo(
+                name: FfiConverterString.read(from: &buf), 
+                aliases: FfiConverterSequenceString.read(from: &buf), 
+                valueKind: FfiConverterString.read(from: &buf), 
+                values: FfiConverterSequenceString.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DirectiveInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterSequenceString.write(value.aliases, into: &buf)
+        FfiConverterString.write(value.valueKind, into: &buf)
+        FfiConverterSequenceString.write(value.values, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDirectiveInfo_lift(_ buf: RustBuffer) throws -> DirectiveInfo {
+    return try FfiConverterTypeDirectiveInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDirectiveInfo_lower(_ value: DirectiveInfo) -> RustBuffer {
+    return FfiConverterTypeDirectiveInfo.lower(value)
+}
+
+
+/**
+ * Result of `parse_chordpro_with_warnings`.
+ */
+public struct ParseChordproResult: Equatable, Hashable {
+    /**
+     * The AST document as a JSON string.
+     */
+    public var ast: String
+    /**
+     * Warnings of the parse.
+     */
+    public var warnings: [ChordSketchWarning]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The AST document as a JSON string.
+         */ast: String, 
+        /**
+         * Warnings of the parse.
+         */warnings: [ChordSketchWarning]) {
+        self.ast = ast
+        self.warnings = warnings
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ParseChordproResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeParseChordproResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ParseChordproResult {
+        return
+            try ParseChordproResult(
+                ast: FfiConverterString.read(from: &buf), 
+                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ParseChordproResult, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.ast, into: &buf)
+        FfiConverterSequenceTypeChordSketchWarning.write(value.warnings, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeParseChordproResult_lift(_ buf: RustBuffer) throws -> ParseChordproResult {
+    return try FfiConverterTypeParseChordproResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeParseChordproResult_lower(_ value: ParseChordproResult) -> RustBuffer {
+    return FfiConverterTypeParseChordproResult.lower(value)
+}
+
+
+/**
  * Structured render result for PDF output.
  *
  * See `TextRenderWithWarnings` for the warnings contract.
@@ -766,7 +1153,7 @@ public struct PdfRenderWithWarnings: Equatable, Hashable {
     /**
      * Warnings captured during the render pass.
      */
-    public var warnings: [String]
+    public var warnings: [ChordSketchWarning]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -776,7 +1163,7 @@ public struct PdfRenderWithWarnings: Equatable, Hashable {
          */output: Data, 
         /**
          * Warnings captured during the render pass.
-         */warnings: [String]) {
+         */warnings: [ChordSketchWarning]) {
         self.output = output
         self.warnings = warnings
     }
@@ -798,13 +1185,13 @@ public struct FfiConverterTypePdfRenderWithWarnings: FfiConverterRustBuffer {
         return
             try PdfRenderWithWarnings(
                 output: FfiConverterData.read(from: &buf), 
-                warnings: FfiConverterSequenceString.read(from: &buf)
+                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf)
         )
     }
 
     public static func write(_ value: PdfRenderWithWarnings, into buf: inout [UInt8]) {
         FfiConverterData.write(value.output, into: &buf)
-        FfiConverterSequenceString.write(value.warnings, into: &buf)
+        FfiConverterSequenceTypeChordSketchWarning.write(value.warnings, into: &buf)
     }
 }
 
@@ -821,6 +1208,78 @@ public func FfiConverterTypePdfRenderWithWarnings_lift(_ buf: RustBuffer) throws
 #endif
 @Sendable public func FfiConverterTypePdfRenderWithWarnings_lower(_ value: PdfRenderWithWarnings) -> RustBuffer {
     return FfiConverterTypePdfRenderWithWarnings.lower(value)
+}
+
+
+/**
+ * Options of the render and parse functions. Every field left out selects the
+ * default.
+ */
+public struct RenderOptions: Equatable, Hashable {
+    /**
+     * Configuration preset name (e.g. "guitar", "ukulele") or an inline
+     * RRJSON configuration string.
+     */
+    public var config: String?
+    /**
+     * Semitone transposition offset. Defaults to 0.
+     */
+    public var transpose: Int8?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Configuration preset name (e.g. "guitar", "ukulele") or an inline
+         * RRJSON configuration string.
+         */config: String? = nil, 
+        /**
+         * Semitone transposition offset. Defaults to 0.
+         */transpose: Int8? = nil) {
+        self.config = config
+        self.transpose = transpose
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RenderOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRenderOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RenderOptions {
+        return
+            try RenderOptions(
+                config: FfiConverterOptionString.read(from: &buf), 
+                transpose: FfiConverterOptionInt8.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RenderOptions, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.config, into: &buf)
+        FfiConverterOptionInt8.write(value.transpose, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRenderOptions_lift(_ buf: RustBuffer) throws -> RenderOptions {
+    return try FfiConverterTypeRenderOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRenderOptions_lower(_ value: RenderOptions) -> RustBuffer {
+    return FfiConverterTypeRenderOptions.lower(value)
 }
 
 
@@ -921,6 +1380,13 @@ public func FfiConverterTypeStaffNote_lift(_ buf: RustBuffer) throws -> StaffNot
 }
 
 
+/**
+ * Structured render result for text / HTML output.
+ *
+ * Returned by the `*_with_warnings` render functions. Each warning carries a
+ * kind name, a human-readable message and, where known, the
+ * one-based source position.
+ */
 public struct TextRenderWithWarnings: Equatable, Hashable {
     /**
      * Rendered text / HTML output.
@@ -929,7 +1395,7 @@ public struct TextRenderWithWarnings: Equatable, Hashable {
     /**
      * Warnings captured during the render pass.
      */
-    public var warnings: [String]
+    public var warnings: [ChordSketchWarning]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -939,7 +1405,7 @@ public struct TextRenderWithWarnings: Equatable, Hashable {
          */output: String, 
         /**
          * Warnings captured during the render pass.
-         */warnings: [String]) {
+         */warnings: [ChordSketchWarning]) {
         self.output = output
         self.warnings = warnings
     }
@@ -961,13 +1427,13 @@ public struct FfiConverterTypeTextRenderWithWarnings: FfiConverterRustBuffer {
         return
             try TextRenderWithWarnings(
                 output: FfiConverterString.read(from: &buf), 
-                warnings: FfiConverterSequenceString.read(from: &buf)
+                warnings: FfiConverterSequenceTypeChordSketchWarning.read(from: &buf)
         )
     }
 
     public static func write(_ value: TextRenderWithWarnings, into buf: inout [UInt8]) {
         FfiConverterString.write(value.output, into: &buf)
-        FfiConverterSequenceString.write(value.warnings, into: &buf)
+        FfiConverterSequenceTypeChordSketchWarning.write(value.warnings, into: &buf)
     }
 }
 
@@ -1076,18 +1542,23 @@ enum ChordSketchError: Swift.Error, Equatable, Hashable, Foundation.LocalizedErr
     
     
     /**
-     * No songs found in the input.
+     * An argument has a value the call does not accept.
      */
-    case NoSongsFound
+    case InvalidArgument(reason: String
+    )
     /**
-     * Invalid configuration string.
+     * The configuration is neither a preset name nor valid RRJSON.
      */
     case InvalidConfig(reason: String
     )
     /**
-     * A ChordPro ↔ iReal Pro conversion failed (#2067).
-     * The contained `reason` is the parser or converter's
-     * human-readable diagnostic.
+     * The instrument name is not supported.
+     */
+    case UnknownInstrument(reason: String
+    )
+    /**
+     * The input could not be parsed, converted, or rendered to the
+     * target format (#2067).
      */
     case ConversionFailed(reason: String
     )
@@ -1120,11 +1591,16 @@ public struct FfiConverterTypeChordSketchError: FfiConverterRustBuffer {
         
 
         
-        case 1: return .NoSongsFound
+        case 1: return .InvalidArgument(
+            reason: try FfiConverterString.read(from: &buf)
+            )
         case 2: return .InvalidConfig(
             reason: try FfiConverterString.read(from: &buf)
             )
-        case 3: return .ConversionFailed(
+        case 3: return .UnknownInstrument(
+            reason: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .ConversionFailed(
             reason: try FfiConverterString.read(from: &buf)
             )
 
@@ -1139,17 +1615,23 @@ public struct FfiConverterTypeChordSketchError: FfiConverterRustBuffer {
 
         
         
-        case .NoSongsFound:
+        case let .InvalidArgument(reason):
             writeInt(&buf, Int32(1))
-        
+            FfiConverterString.write(reason, into: &buf)
+            
         
         case let .InvalidConfig(reason):
             writeInt(&buf, Int32(2))
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .ConversionFailed(reason):
+        case let .UnknownInstrument(reason):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .ConversionFailed(reason):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(reason, into: &buf)
             
         }
@@ -1198,6 +1680,30 @@ fileprivate struct FfiConverterOptionInt8: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -1222,6 +1728,78 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeChordDiagramOptions: FfiConverterRustBuffer {
+    typealias SwiftType = ChordDiagramOptions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeChordDiagramOptions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeChordDiagramOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeDiagramPitchesOptions: FfiConverterRustBuffer {
+    typealias SwiftType = DiagramPitchesOptions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDiagramPitchesOptions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDiagramPitchesOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRenderOptions: FfiConverterRustBuffer {
+    typealias SwiftType = RenderOptions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRenderOptions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRenderOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceUInt8: FfiConverterRustBuffer {
     typealias SwiftType = [UInt8]?
 
@@ -1238,6 +1816,30 @@ fileprivate struct FfiConverterOptionSequenceUInt8: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterSequenceUInt8.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceString.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -1345,6 +1947,56 @@ fileprivate struct FfiConverterSequenceTypeChordDefine: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChordSketchWarning: FfiConverterRustBuffer {
+    typealias SwiftType = [ChordSketchWarning]
+
+    public static func write(_ value: [ChordSketchWarning], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChordSketchWarning.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChordSketchWarning] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChordSketchWarning]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChordSketchWarning.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDirectiveInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [DirectiveInfo]
+
+    public static func write(_ value: [DirectiveInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDirectiveInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DirectiveInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DirectiveInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDirectiveInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeStaffNote: FfiConverterRustBuffer {
     typealias SwiftType = [StaffNote]
 
@@ -1393,82 +2045,24 @@ fileprivate struct FfiConverterSequenceTypeValidationError: FfiConverterRustBuff
 }
 /**
  * Look up an SVG chord diagram for the given chord name and
- * instrument. Mirrors the WASM `chord_diagram_svg` export
- * added in #2164 and the NAPI `chordDiagramSvg` export
- * added in #2167.
+ * instrument.
  *
  * `instrument` accepts (case-insensitive): `"guitar"`,
  * `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases
- * `"keyboard"`, `"keys"`). `chord` is a standard ChordPro
- * chord name. Flat spellings are normalised to sharps via
- * the same path the core voicing-database lookup uses.
+ * `"keyboard"`, `"keys"`).
  *
- * Returns the inline SVG string, or `null` when the
- * built-in voicing database has no entry for this
- * `(chord, instrument)` pair. Throws `InvalidConfig` when
- * the instrument is unsupported.
+ * Returns the inline SVG string, or `null` when there is no voicing for
+ * this `(chord, instrument)` pair. Throws `UnknownInstrument` when the
+ * instrument is unsupported and `InvalidArgument` for an unknown
+ * orientation.
  */
-public func chordDiagramSvg(chord: String, instrument: String)throws  -> String?  {
+public func chordDiagramSvg(chord: String, instrument: String, options: ChordDiagramOptions? = nil)throws  -> String?  {
     return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
     uniffi_chordsketch_ffi_fn_func_chord_diagram_svg(
         FfiConverterString.lower(chord),
-        FfiConverterString.lower(instrument),uniffiCallStatus
-    )
-})
-}
-/**
- * Like `chord_diagram_svg` but consults song-level `{define}`
- * voicings before falling back to the built-in voicing
- * database. `defines` is a list of `ChordDefine` records —
- * each carries a chord name and the raw `{define}` body
- * (e.g. `"base-fret 1 frets 3 3 0 0 1 3"`). Mirrors the
- * wasm `chordDiagramSvgWithDefines` and NAPI
- * `chordDiagramSvgWithDefines` exports so every binding
- * surface honours song-level `{define}` voicings the same way.
- */
-public func chordDiagramSvgWithDefines(chord: String, instrument: String, defines: [ChordDefine])throws  -> String?  {
-    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_chord_diagram_svg_with_defines(
-        FfiConverterString.lower(chord),
         FfiConverterString.lower(instrument),
-        FfiConverterSequenceTypeChordDefine.lower(defines),uniffiCallStatus
-    )
-})
-}
-/**
- * Combination of `chord_diagram_svg_with_defines` and
- * `chord_diagram_svg_with_orientation` (#2572).
- */
-public func chordDiagramSvgWithDefinesOrientation(chord: String, instrument: String, defines: [ChordDefine], orientation: String?)throws  -> String?  {
-    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_chord_diagram_svg_with_defines_orientation(
-        FfiConverterString.lower(chord),
-        FfiConverterString.lower(instrument),
-        FfiConverterSequenceTypeChordDefine.lower(defines),
-        FfiConverterOptionString.lower(orientation),uniffiCallStatus
-    )
-})
-}
-/**
- * Like `chord_diagram_svg` but renders in the requested
- * orientation (#2572). `orientation` accepts `"vertical"`
- * (default) or `"horizontal"`. Horizontal mode is reader-view
- * only (high pitch on top). `null` falls back to the default;
- * unrecognised strings fall back silently. Mirrors the wasm
- * `chordDiagramSvgWithOrientation` and NAPI
- * `chordDiagramSvgWithOrientation` exports so every binding
- * surface exposes the same orientation knob.
- */
-public func chordDiagramSvgWithOrientation(chord: String, instrument: String, orientation: String?)throws  -> String?  {
-    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_chord_diagram_svg_with_orientation(
-        FfiConverterString.lower(chord),
-        FfiConverterString.lower(instrument),
-        FfiConverterOptionString.lower(orientation),uniffiCallStatus
+        FfiConverterOptionTypeChordDiagramOptions.lower(options),uniffiCallStatus
     )
 })
 }
@@ -1506,6 +2100,18 @@ public func chordStaffNotes(chord: String) -> [StaffNote]?  {
         uniffiCallStatus in
     uniffi_chordsketch_ffi_fn_func_chord_staff_notes(
         FfiConverterString.lower(chord),uniffiCallStatus
+    )
+})
+}
+/**
+ * Typography spans of a chord given as AST JSON, as a JSON string. Throws
+ * `InvalidArgument` when the input is not AST-shaped JSON.
+ */
+public func chordTypography(chordJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_chord_typography(
+        FfiConverterString.lower(chordJson),uniffiCallStatus
     )
 })
 }
@@ -1563,19 +2169,30 @@ public func convertIrealbToChordproText(input: String)throws  -> ConversionWithW
  * Fretted instruments ("guitar", "ukulele" / "uke", "charango") return one
  * pitch per non-muted string in string (strum) order, keeping
  * octave doublings; keyboard instruments ("piano", "keyboard",
- * "keys") return the highlighted keys. `defines` is the same
- * `ChordDefine` list `chord_diagram_svg_with_defines` consults
- * (ignored for keyboard). The accepted instrument set is the same as
- * `chord_diagram_svg_with_defines`'s; any other instrument returns
- * `null`. Also `null` when no diagram is available for the chord.
+ * "keys") return the highlighted keys. The accepted instrument set is the
+ * same as `chord_diagram_svg`'s; any other instrument throws
+ * `UnknownInstrument`. Returns `null` when no diagram is available
+ * for the chord.
  */
-public func diagramPitches(chord: String, instrument: String, defines: [ChordDefine]) -> [UInt8]?  {
-    return try!  FfiConverterOptionSequenceUInt8.lift(try! rustCall() {
+public func diagramPitches(chord: String, instrument: String, options: DiagramPitchesOptions? = nil)throws  -> [UInt8]?  {
+    return try  FfiConverterOptionSequenceUInt8.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
     uniffi_chordsketch_ffi_fn_func_diagram_pitches(
         FfiConverterString.lower(chord),
         FfiConverterString.lower(instrument),
-        FfiConverterSequenceTypeChordDefine.lower(defines),uniffiCallStatus
+        FfiConverterOptionTypeDiagramPitchesOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * Allowed values of an enum-valued directive (alias-aware), or `null`
+ * for other directives and unknown names.
+ */
+public func directiveValueOptions(name: String) -> [String]?  {
+    return try!  FfiConverterOptionSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_directive_value_options(
+        FfiConverterString.lower(name),uniffiCallStatus
     )
 })
 }
@@ -1604,10 +2221,9 @@ public func keyScalePitches(key: String) -> [UInt8]?  {
  * Mirrors the wasm `keyTonicTriad` and NAPI `keyTonicTriad`
  * exports.
  *
- * Major keys yield a major triad, minor keys a minor triad. Any
- * extension on the key spelling (`"Cmaj7"`) is ignored — the key's
- * tonic chord is always a triad. Returns three ascending MIDI note
- * numbers, or `null` when `key` is not parseable as a chord.
+ * Major keys yield a major triad, minor keys a minor triad. A chord
+ * such as `"Cmaj7"` is not a key. Returns three ascending MIDI note
+ * numbers, or `null` when `key` is not a well-formed key.
  */
 public func keyTonicTriad(key: String) -> [UInt8]?  {
     return try!  FfiConverterOptionSequenceUInt8.lift(try! rustCall() {
@@ -1618,158 +2234,47 @@ public func keyTonicTriad(key: String) -> [UInt8]?  {
 })
 }
 /**
- * Parse ChordPro input and render as an HTML document.
- *
- * Parse warnings are silently discarded. Call `validate()` to retrieve
- * diagnostics if needed.
+ * The ChordPro directive catalog.
  */
-public func parseAndRenderHtml(input: String, configJson: String?, transpose: Int8?)throws  -> String  {
+public func listDirectives() -> [DirectiveInfo]  {
+    return try!  FfiConverterSequenceTypeDirectiveInfo.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_list_directives(uniffiCallStatus
+    )
+})
+}
+/**
+ * Parse ChordPro input into the AST document, as a JSON string:
+ * `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}`
+ * section.
+ */
+public func parseChordpro(input: String, options: RenderOptions? = nil)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_html(
+    uniffi_chordsketch_ffi_fn_func_parse_chordpro(
         FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
     )
 })
 }
 /**
- * Parse ChordPro input and render as a body-only HTML fragment.
- *
- * Body-only counterpart to `parse_and_render_html`: returns just
- * the `<div class="song">...</div>` markup, with no `<!DOCTYPE>`,
- * `<html>`, `<head>`, `<title>`, or embedded `<style>`. Use this
- * from hosts that supply their own document envelope so the
- * chord-over-lyrics layout does not depend on HTML5's
- * nested-document recovery rules. Pair with `render_html_css()`
- * for the matching stylesheet (#2279).
+ * `parse_chordpro` together with the warnings of the parse.
  */
-public func parseAndRenderHtmlBody(input: String, configJson: String?, transpose: Int8?)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+public func parseChordproWithWarnings(input: String, options: RenderOptions? = nil)throws  -> ParseChordproResult  {
+    return try  FfiConverterTypeParseChordproResult_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_html_body(
+    uniffi_chordsketch_ffi_fn_func_parse_chordpro_with_warnings(
         FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
     )
 })
 }
 /**
- * Parse ChordPro input, render as a body-only HTML fragment, and
- * return render warnings alongside the output.
+ * Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+ * JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+ * a collection is kept, and `name` is the playlist name or `null`.
  *
- * See `parse_and_render_html_body` for the body-only contract and
- * `parse_and_render_text_with_warnings` for the warnings contract.
- */
-public func parseAndRenderHtmlBodyWithWarnings(input: String, configJson: String?, transpose: Int8?)throws  -> TextRenderWithWarnings  {
-    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_html_body_with_warnings(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse ChordPro input, render as an HTML document, and return
- * render warnings alongside the output.
- *
- * See `parse_and_render_text_with_warnings` for the warnings contract.
- */
-public func parseAndRenderHtmlWithWarnings(input: String, configJson: String?, transpose: Int8?)throws  -> TextRenderWithWarnings  {
-    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_html_with_warnings(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse ChordPro input and render as a PDF document.
- *
- * Parse warnings are silently discarded. Call `validate()` to retrieve
- * diagnostics if needed.
- */
-public func parseAndRenderPdf(input: String, configJson: String?, transpose: Int8?)throws  -> Data  {
-    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_pdf(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse ChordPro input, render as a PDF byte stream, and return
- * render warnings alongside the output.
- *
- * See `parse_and_render_text_with_warnings` for the warnings contract.
- */
-public func parseAndRenderPdfWithWarnings(input: String, configJson: String?, transpose: Int8?)throws  -> PdfRenderWithWarnings  {
-    return try  FfiConverterTypePdfRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_pdf_with_warnings(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse ChordPro input and render as plain text.
- *
- * Parse warnings are silently discarded. Call `validate()` to retrieve
- * diagnostics if needed.
- *
- * - `input`: ChordPro source text
- * - `config_json`: optional RRJSON configuration string or preset name
- *   (e.g., "guitar", "ukulele")
- * - `transpose`: semitone transposition offset (default 0)
- */
-public func parseAndRenderText(input: String, configJson: String?, transpose: Int8?)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_text(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse ChordPro input, render as plain text, and return render
- * warnings alongside the output instead of forwarding them to
- * stderr.
- *
- * See `parse_and_render_text` for the parameter contract. Use this
- * variant when the host binding needs to surface warnings in a UI
- * (see #1827).
- */
-public func parseAndRenderTextWithWarnings(input: String, configJson: String?, transpose: Int8?)throws  -> TextRenderWithWarnings  {
-    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
-        uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_parse_and_render_text_with_warnings(
-        FfiConverterString.lower(input),
-        FfiConverterOptionString.lower(configJson),
-        FfiConverterOptionInt8.lower(transpose),uniffiCallStatus
-    )
-})
-}
-/**
- * Parse an `irealb://` URL into an AST-shaped JSON string
- * (#2067 Phase 2b).
- *
- * The returned JSON object mirrors the `IrealSong` AST in
- * `chordsketch-ireal`. Pair with `serialize_irealb` for the
- * inverse direction. Field additions are non-breaking; field
- * removals or renames require a major version bump.
- *
- * Throws `ConversionFailed` when the URL is not a valid
- * `irealb://` payload.
+ * Throws `ConversionFailed` when the input is not a valid URL of either kind.
  */
 public func parseIrealb(input: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
@@ -1780,29 +2285,71 @@ public func parseIrealb(input: String)throws  -> String  {
 })
 }
 /**
- * Returns the canonical chord-over-lyrics CSS that
- * `parse_and_render_html` embeds inside `<style>`.
+ * Parse ChordPro input and render as an HTML document.
  *
- * Pair with `parse_and_render_html_body` when the consumer is
- * supplying its own document envelope (#2279).
+ * A line that cannot be read is left out of the output and reported as a
+ * warning on stderr; `render_html_with_warnings` returns the warnings instead.
  */
-public func renderHtmlCss() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
+public func renderHtml(input: String, options: RenderOptions? = nil)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_render_html_css(uniffiCallStatus
+    uniffi_chordsketch_ffi_fn_func_render_html(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
     )
 })
 }
 /**
- * Variant of `render_html_css` that honours `settings.wraplines`
- * from the supplied config (R6.100.0). When `wraplines` is false,
- * the `.line` rule emits `flex-wrap: nowrap`.
+ * Parse ChordPro input and render as a body-only HTML fragment:
+ * the `<article class="song">...</article>` markup without a document
+ * envelope. Pair with `render_html_css` for the matching stylesheet.
+ *
+ * A line that cannot be read is left out of the output and reported as a
+ * warning on stderr; `render_html_body_with_warnings` returns the warnings instead.
  */
-public func renderHtmlCssWithConfigJson(configJson: String?)throws  -> String  {
+public func renderHtmlBody(input: String, options: RenderOptions? = nil)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
         uniffiCallStatus in
-    uniffi_chordsketch_ffi_fn_func_render_html_css_with_config_json(
-        FfiConverterOptionString.lower(configJson),uniffiCallStatus
+    uniffi_chordsketch_ffi_fn_func_render_html_body(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * `render_html_body` together with the warnings of the parse and the render.
+ */
+public func renderHtmlBodyWithWarnings(input: String, options: RenderOptions? = nil)throws  -> TextRenderWithWarnings  {
+    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_html_body_with_warnings(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * Returns the chord-over-lyrics CSS that `render_html` embeds inside
+ * `<style>`. When `settings.wraplines` of the configuration is false, the
+ * `.line` rule emits `flex-wrap: nowrap`.
+ */
+public func renderHtmlCss(options: RenderOptions? = nil)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_html_css(
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * `render_html` together with the warnings of the parse and the render.
+ */
+public func renderHtmlWithWarnings(input: String, options: RenderOptions? = nil)throws  -> TextRenderWithWarnings  {
+    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_html_with_warnings(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
     )
 })
 }
@@ -1866,16 +2413,66 @@ public func renderIrealSvg(input: String)throws  -> String  {
 })
 }
 /**
- * Serialize an AST-shaped JSON string into an `irealb://` URL
- * (#2067 Phase 2b).
+ * Parse ChordPro input and render as a PDF document.
  *
- * The input must match the JSON shape produced by
- * `parse_irealb`. Round-trip identity is guaranteed for any
- * JSON `parse_irealb` produced on the same library version.
+ * A line that cannot be read is left out of the output and reported as a
+ * warning on stderr; `render_pdf_with_warnings` returns the warnings instead.
+ */
+public func renderPdf(input: String, options: RenderOptions? = nil)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_pdf(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * `render_pdf` together with the warnings of the parse and the render.
+ */
+public func renderPdfWithWarnings(input: String, options: RenderOptions? = nil)throws  -> PdfRenderWithWarnings  {
+    return try  FfiConverterTypePdfRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_pdf_with_warnings(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * Parse ChordPro input and render as plain text.
  *
- * Throws `ConversionFailed` when the input is not valid JSON
- * or does not match the AST shape (missing required fields,
- * out-of-range values).
+ * A line that cannot be read is left out of the output and reported as a
+ * warning on stderr; `render_text_with_warnings` returns the warnings instead.
+ */
+public func renderText(input: String, options: RenderOptions? = nil)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_text(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * `render_text` together with the warnings of the parse and the render.
+ */
+public func renderTextWithWarnings(input: String, options: RenderOptions? = nil)throws  -> TextRenderWithWarnings  {
+    return try  FfiConverterTypeTextRenderWithWarnings_lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
+        uniffiCallStatus in
+    uniffi_chordsketch_ffi_fn_func_render_text_with_warnings(
+        FfiConverterString.lower(input),
+        FfiConverterOptionTypeRenderOptions.lower(options),uniffiCallStatus
+    )
+})
+}
+/**
+ * Serialize a document of the shape `parse_irealb` returns into a URL:
+ * `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+ * format does not define are ignored.
+ *
+ * Throws `InvalidArgument` when `formatVersion` is missing or unsupported,
+ * and `ConversionFailed` when the input is otherwise not such a document.
  */
 public func serializeIrealb(input: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeChordSketchError_lift) {
@@ -1890,7 +2487,7 @@ public func serializeIrealb(input: String)throws  -> String  {
  * records. Returns an empty list if the input is valid.
  *
  * Call this before or after rendering to surface parse diagnostics
- * that the render functions silently discard. Each entry carries a
+ * that make the render functions leave a line out. Each entry carries a
  * one-based `line`, one-based `column`, and a human-readable message.
  */
 public func validate(input: String) -> [ValidationError]  {
@@ -1927,16 +2524,7 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg() != 47588) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines() != 19196) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_defines_orientation() != 60794) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg_with_orientation() != 32537) {
+    if (uniffi_chordsketch_ffi_checksum_func_chord_diagram_svg() != 29895) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_chord_pitches() != 3435) {
@@ -1945,13 +2533,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_chordsketch_ffi_checksum_func_chord_staff_notes() != 3587) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_chordsketch_ffi_checksum_func_chord_typography() != 28712) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_chordsketch_ffi_checksum_func_convert_chordpro_to_irealb() != 918) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_convert_irealb_to_chordpro_text() != 45502) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_diagram_pitches() != 6677) {
+    if (uniffi_chordsketch_ffi_checksum_func_diagram_pitches() != 63008) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_directive_value_options() != 61867) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_key_scale_pitches() != 31105) {
@@ -1960,37 +2554,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_chordsketch_ffi_checksum_func_key_tonic_triad() != 36888) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html() != 13745) {
+    if (uniffi_chordsketch_ffi_checksum_func_list_directives() != 494) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body() != 37745) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_chordpro() != 61881) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_body_with_warnings() != 51613) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_html_with_warnings() != 41106) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf() != 62268) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_pdf_with_warnings() != 26463) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text() != 26132) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_chordsketch_ffi_checksum_func_parse_and_render_text_with_warnings() != 34731) {
+    if (uniffi_chordsketch_ffi_checksum_func_parse_chordpro_with_warnings() != 46448) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_parse_irealb() != 29761) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_html_css() != 48656) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_html() != 44076) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_chordsketch_ffi_checksum_func_render_html_css_with_config_json() != 14072) {
+    if (uniffi_chordsketch_ffi_checksum_func_render_html_body() != 53712) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_html_body_with_warnings() != 44878) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_html_css() != 18698) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_html_with_warnings() != 42523) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_render_ireal_pdf() != 58668) {
@@ -2000,6 +2588,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_render_ireal_svg() != 35308) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_pdf() != 59756) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_pdf_with_warnings() != 32825) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_text() != 37483) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_chordsketch_ffi_checksum_func_render_text_with_warnings() != 65196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_chordsketch_ffi_checksum_func_serialize_irealb() != 51389) {
