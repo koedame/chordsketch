@@ -23,6 +23,15 @@ Bravura Text
   Copyright © 2015, Steinberg Media Technologies GmbH (http://www.steinberg.net/),
   with Reserved Font Name "Bravura".
 
+The PDF and PNG export runs in a WebAssembly module that also carries subsets of
+the fonts below, and of Roboto above, under the same license:
+
+Noto Sans CJK JP and Noto Sans JP (accidentals)
+  Copyright 2014-2021 Adobe (http://www.adobe.com/).
+
+ChordSketch Chart Serif (modified from Source Serif 4)
+  Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

@@ -39,6 +39,9 @@ on:
       # edits under that tree must trigger a redeploy or the deployed
       # docs go silently stale.
       - 'docs/sdk/**'
+      # Copied into the site by `vite-license-notices.ts`.
+      - 'THIRD_PARTY_LICENSES.md'
+      - 'NOTICE'
       - '.github/workflows/deploy-playground.yml'
       - '.github/actions/rust-cache/action.yml'
       # The `wasm-pack` pin this workflow consumes through the
@@ -157,6 +160,13 @@ jobs:
 
       - name: Build playground
         run: npm run build
+        working-directory: packages/playground
+
+      - name: Check that the site carries its license texts
+        run: |
+          cmp ../../THIRD_PARTY_LICENSES.md dist/THIRD_PARTY_LICENSES.txt
+          cmp ../../NOTICE dist/NOTICE.txt
+          cmp public/font-licenses.txt dist/font-licenses.txt
         working-directory: packages/playground
 
       - name: Upload artifact

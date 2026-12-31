@@ -121,6 +121,12 @@ for (const demo of DEMOS) {
       expect(pageErrors).toEqual([]);
     });
 
+    test('lays the header out as the shared top bar', async ({ page }) => {
+      await page.goto(demo.route);
+
+      await expect(page.locator('.topnav')).toHaveCSS('display', 'flex');
+    });
+
     test('links back to the site root and to its recipe page', async ({
       page,
     }) => {

@@ -5,6 +5,7 @@
 import { createApp } from 'vue';
 
 import '../fonts.css';
+import '@chordsketch/react-ui/styles.css';
 import '../playground.css';
 import '../framework-demo.css';
 import '@chordsketch/vue/styles.css';
