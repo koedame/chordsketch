@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
 ### Changed
 
 - **Breaking: the Rust text, HTML and PDF renderers have one API.** Each crate

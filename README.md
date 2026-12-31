@@ -444,7 +444,7 @@ workflow — no Rust toolchain required:
 ```yaml
 - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-- uses: koedame/chordsketch/packages/github-action@v0.11.0
+- uses: koedame/chordsketch/packages/github-action@v0.12.0
   id: render
   with:
     input: songs/setlist.cho

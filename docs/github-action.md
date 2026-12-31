@@ -8,7 +8,7 @@ Actions workflow.
 ## Usage
 
 ```yaml
-- uses: koedame/chordsketch/packages/github-action@v0.11.0
+- uses: koedame/chordsketch/packages/github-action@v0.12.0
   with:
     input: songs/amazing-grace.cho
     output: dist/amazing-grace.html
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-      - uses: koedame/chordsketch/packages/github-action@v0.11.0
+      - uses: koedame/chordsketch/packages/github-action@v0.12.0
         id: render
         with:
           input: songs/setlist.cho
@@ -91,7 +91,7 @@ jobs:
 ### Transpose before rendering
 
 ```yaml
-      - uses: koedame/chordsketch/packages/github-action@v0.11.0
+      - uses: koedame/chordsketch/packages/github-action@v0.12.0
         with:
           input: songs/song.cho
           output: dist/song-capo2.html
@@ -102,11 +102,11 @@ jobs:
 ### Pin to a specific version
 
 ```yaml
-      - uses: koedame/chordsketch/packages/github-action@v0.11.0
+      - uses: koedame/chordsketch/packages/github-action@v0.12.0
         with:
           input: songs/song.cho
           output: dist/song.txt
-          version: v0.11.0
+          version: v0.12.0
 ```
 
 ## How it works
