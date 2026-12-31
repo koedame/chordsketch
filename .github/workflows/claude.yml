@@ -64,6 +64,7 @@ jobs:
           # maintainer are passed to Claude as context; those from other
           # accounts are left out of the prompt.
           include_comments_by_actor: unchidev
+          restrict_untrusted_prs: ${{ (github.event.issue.user.login || github.event.pull_request.user.login) != 'koedame-dev[bot]' }}
           # Commits Claude pushes to a pull request are authored as the
           # maintainer, the account CLAUDE_PAT belongs to and the one that
           # starts every run. With the action's default bot identity, each

@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         for reason in reasons:
             print(reason)
         if not reasons:
-            print("Nothing this change touches is read by the publish checks; the merge queue still runs them.")
+            print("Nothing this change touches is read by the publish checks; the merge queue still runs them, except Flathub and MacPorts, which run nightly.")
         if args.output:
             with args.output.open("a") as output:
                 output.write(f"run={'true' if reasons else 'false'}\n")
