@@ -182,5 +182,37 @@ class ClaudeGateTest(unittest.TestCase):
         self.assertLess(gate, text.index("anthropics/claude-code-action@"))
 
 
+def restricts_pull_request_code(event: dict) -> bool:
+    """Evaluate the workflow's `restrict_untrusted_prs` expression for an event payload."""
+    text = (WORKFLOWS / "claude.yml").read_text(encoding="utf-8")
+    line = next(line.strip() for line in text.splitlines() if line.strip().startswith("restrict_untrusted_prs:"))
+    expression = line.split("${{", 1)[1].rsplit("}}", 1)[0].replace(".user.login", "?.user?.login")
+    script = "const github = { event: JSON.parse(process.argv[1]) }; process.stdout.write(String(" + expression + "));"
+    result = subprocess.run(["node", "-e", script, json.dumps(event)], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
+def comment_on(author: str) -> dict:
+    return {"issue": {"user": {"login": author}}}
+
+
+def review_on(author: str) -> dict:
+    return {"pull_request": {"user": {"login": author}}}
+
+
+class PullRequestCodeTest(unittest.TestCase):
+    """Which authors' pull requests leave Claude free to build and test the checkout."""
+
+    def test_repository_bots_pull_request_then_its_code_can_be_run(self) -> None:
+        self.assertFalse(restricts_pull_request_code(comment_on("koedame-dev[bot]")))
+        self.assertFalse(restricts_pull_request_code(review_on("koedame-dev[bot]")))
+
+    def test_any_other_authors_pull_request_then_the_actions_restriction_stays_on(self) -> None:
+        for author in ("dependabot[bot]", "github-actions[bot]", "koedame-dev", "someone"):
+            with self.subTest(author=author):
+                self.assertTrue(restricts_pull_request_code(comment_on(author)))
+                self.assertTrue(restricts_pull_request_code(review_on(author)))
+
+
 if __name__ == "__main__":
     unittest.main()
