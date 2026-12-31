@@ -9,7 +9,8 @@ whose head is a branch of this repository.
 The `actions/github-script` blocks are taken from the workflow files as they
 are and run under Node with a stub `github` client, so the tests check the
 code the workflows run, not a copy of it. The `claude.yml` gate is a script
-run with a stub `gh` on PATH.
+run with a stub `gh` on PATH. The text of the review request is checked here
+too, from the comment the script posts.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ def github_script(workflow: str, step_name: str) -> str:
 HARNESS = r"""
 const fs = require('fs');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-const calls = { comments: [], outputs: {} };
+const calls = { comments: [], bodies: [], outputs: {} };
 // The scripts log their progress; keep stdout for the result.
 console.log = (...args) => { process.stderr.write(args.join(' ') + '\n'); };
 const github = {
@@ -57,7 +58,7 @@ const github = {
     },
     issues: {
       listComments: async () => ({ data: [] }),
-      createComment: async ({ issue_number }) => { calls.comments.push(issue_number); },
+      createComment: async ({ issue_number, body }) => { calls.comments.push(issue_number); calls.bodies.push(body); },
     },
   },
 };
@@ -115,9 +116,37 @@ class ConflictAutomationTest(unittest.TestCase):
 
 
 class ReviewRequestTest(unittest.TestCase):
-    def review(self, head: dict) -> list[int]:
+    def request(self, head: dict) -> dict:
         payload = {"workflow_run": {"pull_requests": [{"number": head["number"]}], "head_sha": head["head"]["sha"]}}
-        return run_script(github_script("claude-review.yml", "Request Claude review"), [head], payload)["comments"]
+        return run_script(github_script("claude-review.yml", "Request Claude review"), [head], payload)
+
+    def review(self, head: dict) -> list[int]:
+        return self.request(head)["comments"]
+
+    def body(self) -> str:
+        return self.request(SAME)["bodies"][0]
+
+    def bullet(self, title: str) -> str:
+        return next(line for line in self.body().splitlines() if line.startswith(f"- **{title}"))
+
+    def test_review_is_requested_then_a_wrong_or_intended_finding_can_be_recorded_as_not_fixed(self) -> None:
+        rule = self.bullet("Findings to leave as they are")
+        self.assertIn("**Not fixed** heading", rule)
+        self.assertIn("is wrong (show a concrete example that contradicts it)", rule)
+        self.assertIn("on the base branch", rule)
+        self.assertIn("text added or changed by this PR is not a ground", rule)
+        self.assertIn("unless you have a new concrete example", rule)
+        self.assertIn("one you cannot reproduce still goes under **Not reproduced**", rule)
+
+    def test_review_is_requested_then_every_convergence_condition_accepts_not_fixed(self) -> None:
+        self.assertIn("recorded as not fixed with the reason", self.body())
+        self.assertIn("**Not reproduced** and **Not fixed** entries", self.bullet("No unhandled findings"))
+        self.assertIn(
+            "a fix commit, a **Not reproduced** entry or a **Not fixed** entry", self.bullet("Delta reviews")
+        )
+
+    def test_review_is_requested_then_every_finding_has_to_say_what_happens_if_left_unfixed(self) -> None:
+        self.assertIn("Give every finding an **If left unfixed:** line", self.body())
 
     def test_ci_passes_on_this_repositorys_branch_then_a_review_is_requested(self) -> None:
         self.assertEqual(self.review(SAME), [1])
