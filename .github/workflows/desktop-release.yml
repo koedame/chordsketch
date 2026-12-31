@@ -638,8 +638,8 @@ jobs:
 
   # Installs the source list generators from PyPI, so it has no environment:
   # `update-flathub` opens the pull request with the files it wrote.
-  # `publishable.yml` runs the `Generate Flathub files` step before every
-  # merge.
+  # `publishable.yml` runs the `Generate Flathub files` step nightly and on
+  # pull requests that touch packaging.
   flathub-files:
     name: Generate Flathub files
     needs: [release]
