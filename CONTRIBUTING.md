@@ -97,9 +97,11 @@ npm run dev
    (`git rebase origin/main && git push --force-with-lease`) only to
    resolve a conflict. If the queue removes the PR, the failing
    check is linked from the PR; fix it, push, and queue it again.
-   The publish checks (`Publishable`) run in full in the queue, and on
-   the PR only when it touches packaging, so a PR can pass and still
-   be removed by them.
+   The publish checks (`Publishable`) run in the queue, and on the PR
+   only when it touches packaging, so a PR can pass and still be removed
+   by them. The Flathub and MacPorts checks are the exception: the queue
+   leaves them out, and they run nightly and on PRs that touch
+   packaging.
 
 CI runs `cargo fmt --check`, `cargo clippy -- -D warnings`, and
 `cargo test` on every PR. A Claude-powered auto-review classifies
