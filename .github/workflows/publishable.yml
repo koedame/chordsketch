@@ -303,6 +303,11 @@ jobs:
     needs: [scope]
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
+    env:
+      # The debug binaries here only stand in for release ones in packaging
+      # checks, and the cached `target/` is about 330 MiB smaller without
+      # debug info.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
