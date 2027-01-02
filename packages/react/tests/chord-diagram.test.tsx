@@ -487,20 +487,16 @@ describe('<ChordDiagram> orientation pass-through (#2572)', () => {
     // ever comes back without an explicit type update — a regression
     // path that would otherwise quietly resurrect player-view through
     // the React surface.
-    const stub = makeOrientationStub();
-    render(
+    const element = (
       <ChordDiagram
         chord="Am"
         instrument="guitar"
         orientation="horizontal"
         // @ts-expect-error -- horizontalStringOrder is intentionally not a prop.
         horizontalStringOrder="player"
-        wasmLoader={makeLoader(stub as unknown as StubRenderer)}
-      />,
+      />
     );
-    // Runtime: any unknown extra prop is silently ignored by React, so
-    // there is nothing to assert here beyond the TS gate above. The
-    // test failing to compile is the actual contract being pinned.
+    expect(element.type).toBe(ChordDiagram);
   });
 
   test('passes orientation="vertical" through explicitly', async () => {

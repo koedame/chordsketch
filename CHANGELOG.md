@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Configuration files are opened with the right `O_NOFOLLOW` value on Linux for
+  Arm, PowerPC and m68k, on Android and on iOS. Those builds opened a symlink
+  that replaced a configuration file between the symlink check and the read.
+
 ## [0.12.0] - 2027-01-01
 
 ### Changed

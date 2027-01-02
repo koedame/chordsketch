@@ -2096,9 +2096,8 @@ mod tests {
 mod wasm_tests {
     use super::bindings::{
         chord_diagram_svg, convert_irealb_to_chordpro_text, diagram_pitches, parse_chordpro,
-        parse_chordpro_with_warnings, parse_irealb, render_html, render_html_css,
-        render_html_with_warnings, render_ireal_svg, render_text, render_text_with_warnings,
-        serialize_irealb, start, validate, version,
+        parse_irealb, render_html, render_html_css, render_html_with_warnings, render_ireal_svg,
+        render_text, render_text_with_warnings, serialize_irealb, start, validate, version,
     };
 
     #[cfg(feature = "png-pdf")]
