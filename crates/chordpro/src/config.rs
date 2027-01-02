@@ -703,22 +703,31 @@ fn open_no_follow(path: &Path) -> Result<File, std::io::Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // O_NOFOLLOW values from platform fcntl(2) headers.
         // Note: chordsketch-chordpro has a zero-dependency policy, so we cannot
         // use the `libc` crate for portable O_NOFOLLOW constants.
-        //
-        // References:
-        //   Linux:   include/uapi/asm-generic/fcntl.h  — 0o400000 (0x20000)
-        //   macOS:   sys/fcntl.h                        — 0x0100
-        //   FreeBSD: sys/fcntl.h                        — 0x0100
-        //   OpenBSD: sys/fcntl.h                        — 0x0100
-        #[cfg(target_os = "linux")]
+        #[cfg(all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "m68k"
+            )
+        ))]
+        const O_NOFOLLOW: i32 = 0o100000;
+        #[cfg(all(
+            any(target_os = "linux", target_os = "android"),
+            not(any(
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "m68k"
+            ))
+        ))]
         const O_NOFOLLOW: i32 = 0o400000;
-        #[cfg(target_os = "macos")]
-        const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(target_os = "freebsd")]
-        const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(target_os = "openbsd")]
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "openbsd"))]
         const O_NOFOLLOW: i32 = 0x0100;
         // On other Unix platforms the O_NOFOLLOW value is unknown and we
         // fall back to 0, which disables kernel-level symlink protection.
@@ -730,7 +739,8 @@ fn open_no_follow(path: &Path) -> Result<File, std::io::Error> {
         // rejection.
         #[cfg(not(any(
             target_os = "linux",
-            target_os = "macos",
+            target_os = "android",
+            target_vendor = "apple",
             target_os = "freebsd",
             target_os = "openbsd"
         )))]
@@ -1617,6 +1627,19 @@ mod tests {
         let result = read_config_file(&link_path, MAX_CONFIG_FILE_SIZE);
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_open_no_follow_alone_rejects_symlink() {
+        let dir = tempdir().unwrap();
+        let real_file = dir.path().join("real.json");
+        let link_path = dir.path().join("link.json");
+        std::fs::write(&real_file, "{}").unwrap();
+        std::os::unix::fs::symlink(&real_file, &link_path).unwrap();
+
+        assert!(open_no_follow(&real_file).is_ok());
+        assert!(open_no_follow(&link_path).is_err());
     }
 
     // -- Untrusted config size limit tests ----------------------------------------
