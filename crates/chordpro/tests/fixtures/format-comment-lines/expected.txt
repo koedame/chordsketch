@@ -25,8 +25,7 @@ Song {
         custom: [],
     },
     lines: [
-        Comment(
-            Normal,
+        SourceComment(
             "This is a comment",
         ),
         Directive(
@@ -37,10 +36,15 @@ Song {
                 ),
                 kind: Title,
                 selector: None,
+                position: Some(
+                    Position {
+                        line: 2,
+                        column: 1,
+                    },
+                ),
             },
         ),
-        Comment(
-            Normal,
+        SourceComment(
             "Another comment",
         ),
         Lyrics(
@@ -58,6 +62,12 @@ Song {
                         spans: [],
                         source_column: Some(
                             0,
+                        ),
+                        position: Some(
+                            Position {
+                                line: 4,
+                                column: 1,
+                            },
                         ),
                     },
                 ],

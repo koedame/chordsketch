@@ -12,6 +12,7 @@ import {
   type IrealbWasm,
 } from '../src/index';
 import type { IrealSong, SectionLabel } from '../src/ast';
+import { chartJson, documentJson } from './document.js';
 
 const SAMPLE_SONG: IrealSong = {
   title: 'Structural Sample',
@@ -62,14 +63,14 @@ function makeStubWasm(): IrealbWasm & {
   serializeIrealb: ReturnType<typeof vi.fn>;
 } {
   const parseIrealb = vi.fn((input: string): string => {
-    if (input === SAMPLE_URL) return JSON.stringify(SAMPLE_SONG);
+    if (input === SAMPLE_URL) return documentJson(JSON.stringify(SAMPLE_SONG));
     if (input.startsWith('irealb://json:')) {
-      return decodeURIComponent(input.slice('irealb://json:'.length));
+      return documentJson(decodeURIComponent(input.slice('irealb://json:'.length)));
     }
     throw new Error(`stub parseIrealb: unknown URL: ${input}`);
   });
   const serializeIrealb = vi.fn(
-    (input: string): string => `irealb://json:${encodeURIComponent(input)}`,
+    (input: string): string => `irealb://json:${encodeURIComponent(chartJson(input))}`,
   );
   return { parseIrealb, serializeIrealb };
 }
@@ -107,17 +108,16 @@ describe('parseSectionLabel', () => {
 
   test('named variants are case-insensitive', () => {
     expect(parseSectionLabel('Verse')).toEqual({ kind: 'verse' });
-    expect(parseSectionLabel('chorus')).toEqual({ kind: 'chorus' });
     expect(parseSectionLabel('INTRO')).toEqual({ kind: 'intro' });
-    expect(parseSectionLabel('Outro')).toEqual({ kind: 'outro' });
-    expect(parseSectionLabel('bridge')).toEqual({ kind: 'bridge' });
   });
 
-  test('arbitrary text -> Custom variant', () => {
-    expect(parseSectionLabel('Pre-Chorus')).toEqual({
-      kind: 'custom',
-      value: 'Pre-Chorus',
-    });
+  test('longer text -> the first character, all that a URL stores', () => {
+    expect(parseSectionLabel('Pre-Chorus')).toEqual({ kind: 'letter', value: 'P' });
+    expect(parseSectionLabel('chorus')).toEqual({ kind: 'letter', value: 'C' });
+    expect(parseSectionLabel('Vamp')).toEqual({ kind: 'verse' });
+    expect(parseSectionLabel('interlude')).toEqual({ kind: 'intro' });
+    expect(parseSectionLabel('Ωmega')).toEqual({ kind: 'custom', value: 'Ω' });
+    expect(parseSectionLabel('AB')).toEqual({ kind: 'letter', value: 'A' });
   });
 
   test('empty / whitespace -> null (cancellation)', () => {
@@ -131,13 +131,6 @@ describe('parseSectionLabel', () => {
     // label rather than the intended Letter variant.
     expect(parseSectionLabel('a')).toEqual({ kind: 'letter', value: 'A' });
     expect(parseSectionLabel('z')).toEqual({ kind: 'letter', value: 'Z' });
-  });
-
-  test('multi-letter all-caps falls into Custom (not Letter)', () => {
-    // The Letter variant is for single uppercase letters only;
-    // "AB" is not a valid jazz-form label, so it round-trips as
-    // a Custom value rather than getting silently truncated.
-    expect(parseSectionLabel('AB')).toEqual({ kind: 'custom', value: 'AB' });
   });
 });
 

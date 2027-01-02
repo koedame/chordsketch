@@ -31,11 +31,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 import zipfile
 from pathlib import Path
@@ -678,6 +680,25 @@ class PythonDistributionTest(unittest.TestCase):
         self.assertIn(f"chordsketch-1.2.0/{self.NOTICE}", problems[0])
 
 
+class PythonCheckToolsTest(unittest.TestCase):
+    def test_when_the_distributions_are_checked_twine_is_installed_from_the_hashed_requirements(self) -> None:
+        commands = []
+
+        def runner(cmd, cwd, env=None):
+            commands.append(cmd)
+            return checks.subprocess.CompletedProcess(cmd, 0, "")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            checks.python_dist_problems(Path(scratch), runner=runner)
+        installs = [cmd for cmd in commands if "install" in cmd and "--no-index" not in cmd]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0][installs[0].index("install") + 1 :], [
+            "--quiet", "--require-hashes", "--only-binary", ":all:", "-r", str(checks.REPO_ROOT / checks.PYTHON_CHECK_REQUIREMENTS),
+        ])
+        requirements = (checks.REPO_ROOT / checks.PYTHON_CHECK_REQUIREMENTS).read_text()
+        self.assertRegex(requirements, r"(?m)^twine==\d+\.\d+\.\d+ \\\n    --hash=sha256:")
+
+
 class PythonLicenseTest(unittest.TestCase):
     """The sdist and the wheel each have to carry the license where installers look for it."""
 
@@ -893,6 +914,46 @@ class ChannelCoverageTest(unittest.TestCase):
         needs = self.WORKFLOW[self.WORKFLOW.index("\n  publishable:\n") :]
         missing = [job for job in jobs if job != "publishable" and f"- {job}\n" not in needs]
         self.assertEqual(missing, [])
+
+
+class RequiredCheckGateTest(unittest.TestCase):
+    """What the required `Publishable` job accepts as skipped, per event."""
+
+    WORKFLOW = ChannelCoverageTest.WORKFLOW
+    JOBS = re.findall(r"^      - ([a-z0-9-]+)$", WORKFLOW[WORKFLOW.index("\n  publishable:\n") :], flags=re.MULTILINE)
+
+    def gate(self, event: str, *skipped: str) -> int:
+        job = self.WORKFLOW[self.WORKFLOW.index("\n  publishable:\n") :]
+        script = textwrap.dedent(job.split("python3 - <<'EOF'\n", 1)[1].split("\n          EOF", 1)[0])
+        needs = {name: {"result": "skipped" if name in skipped else "success"} for name in self.JOBS}
+        env = {**os.environ, "NEEDS": json.dumps(needs), "RUN": "true", "EVENT": event}
+        return checks.subprocess.run(
+            [sys.executable, "-c", script], env=env, stdout=checks.subprocess.DEVNULL
+        ).returncode
+
+    def test_when_the_merge_queue_leaves_out_flathub_and_macports_the_gate_passes(self) -> None:
+        self.assertEqual(self.gate("merge_group", "flathub", "macports"), 0)
+
+    def test_when_the_merge_queue_skips_any_other_job_the_gate_fails(self) -> None:
+        for job in self.JOBS:
+            if job in ("flathub", "macports"):
+                continue
+            with self.subTest(job=job):
+                self.assertEqual(self.gate("merge_group", job), 1)
+
+    def test_when_a_pull_request_or_nightly_run_skips_flathub_or_macports_the_gate_fails(self) -> None:
+        for event in ("pull_request", "schedule", "workflow_dispatch"):
+            for job in ("flathub", "macports"):
+                with self.subTest(event=event, job=job):
+                    self.assertEqual(self.gate(event, job), 1)
+
+    def test_when_main_is_pushed_the_jobs_that_save_no_cache_may_be_skipped(self) -> None:
+        self.assertEqual(self.gate("push", "flathub", "npm-packages", "macports", "nixpkgs-build"), 0)
+
+    def test_the_merge_queue_condition_is_on_flathub_and_macports_only(self) -> None:
+        blocks = re.split(r"^  (?=[a-z0-9-]+:\n)", self.WORKFLOW[self.WORKFLOW.index("\njobs:\n") :], flags=re.MULTILINE)
+        left_out = {block.split(":", 1)[0] for block in blocks if "github.event_name != 'merge_group'" in block}
+        self.assertEqual(left_out, {"flathub", "macports"})
 
 
 class ReleaseAssetTest(unittest.TestCase):

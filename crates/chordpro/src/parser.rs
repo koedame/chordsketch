@@ -31,11 +31,11 @@
 //! problems such as unclosed directives, unclosed chords, or empty directives.
 
 use crate::ast::{
-    Chord, CommentStyle, Directive, DirectiveKind, ImageAttributes, Line, LyricsLine,
-    LyricsSegment, Song,
+    Chord, Directive, DirectiveKind, ImageAttributes, Line, LyricsLine, LyricsSegment, Song,
 };
 use crate::inline_markup;
 use crate::lexer::Lexer;
+use crate::notation::NotationKind;
 use crate::token::{Position, Span, Token, TokenKind};
 
 // ---------------------------------------------------------------------------
@@ -47,6 +47,7 @@ use crate::token::{Position, Span, Token, TokenKind};
 /// Each error carries a human-readable message and the [`Span`] in the source
 /// text where the problem was detected.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParseError {
     /// A description of what went wrong.
     pub message: String,
@@ -110,11 +111,17 @@ impl std::error::Error for ParseError {}
 /// assert_eq!(result.song.lines.len(), 2); // title directive + lyrics (error line skipped)
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseResult {
     /// The partial AST with all successfully parsed lines.
     pub song: Song,
     /// All errors encountered during parsing.
     pub errors: Vec<ParseError>,
+    /// The 1-based line of the input on which the song starts.
+    pub(crate) first_line: usize,
+    /// For each line that was left out of the AST, the index into
+    /// `song.lines` where it stood, in ascending order.
+    pub(crate) skipped_lines: Vec<usize>,
 }
 
 impl ParseResult {
@@ -138,7 +145,7 @@ impl ParseResult {
 /// A parser that transforms a token stream into a [`Song`] AST.
 ///
 /// The parser is created from a `Vec<Token>` (typically produced by
-/// [`Lexer::tokenize`]) and consumes tokens one at a time, building up the
+/// `Lexer::tokenize`) and consumes tokens one at a time, building up the
 /// AST line by line.
 pub struct Parser {
     /// The token stream to consume.
@@ -149,6 +156,12 @@ pub struct Parser {
     /// this holds the end-directive name that will close the section.
     /// Lines inside verbatim sections are treated as plain text (no chord parsing).
     verbatim_end: Option<String>,
+    /// Physical lines folded into the current logical line by a trailing `\`.
+    joined_lines: usize,
+    /// Tokens before this index have already been searched for continuations.
+    joined_until: usize,
+    /// Notation end names known not to appear in the rest of the input.
+    never_ended: Vec<String>,
 }
 
 impl Parser {
@@ -195,6 +208,9 @@ impl Parser {
             tokens,
             pos: 0,
             verbatim_end: None,
+            joined_lines: 0,
+            joined_until: 0,
+            never_ended: Vec::new(),
         })
     }
 
@@ -224,6 +240,7 @@ impl Parser {
             }
 
             song.lines.push(line);
+            self.push_joined_placeholders(&mut song);
         }
 
         song.apply_define_displays();
@@ -242,6 +259,7 @@ impl Parser {
     pub fn parse_lenient_limited(mut self, max_errors: usize) -> ParseResult {
         let mut song = Song::new();
         let mut errors = Vec::new();
+        let mut skipped_lines = Vec::new();
 
         while !self.is_at_end() {
             match self.parse_line() {
@@ -252,19 +270,27 @@ impl Parser {
                         Self::populate_metadata(&mut song.metadata, directive);
                     }
                     song.lines.push(line);
+                    self.push_joined_placeholders(&mut song);
                 }
                 Err(e) => {
                     if max_errors == 0 || errors.len() < max_errors {
                         errors.push(e);
                     }
                     // Skip to the next line to recover.
+                    skipped_lines.push(song.lines.len());
                     self.skip_to_next_line();
+                    self.push_joined_placeholders(&mut song);
                 }
             }
         }
 
         song.apply_define_displays();
-        ParseResult { song, errors }
+        ParseResult {
+            song,
+            errors,
+            first_line: 1,
+            skipped_lines,
+        }
     }
 
     /// Advances past all tokens until the next Newline or Eof,
@@ -396,6 +422,12 @@ impl Parser {
         }
     }
 
+    fn push_joined_placeholders(&mut self, song: &mut Song) {
+        let joined = core::mem::take(&mut self.joined_lines);
+        song.lines
+            .extend((0..joined).map(|_| Line::SourceComment(String::new())));
+    }
+
     // -- Token navigation ---------------------------------------------------
 
     /// Returns `true` when all meaningful tokens have been consumed.
@@ -431,6 +463,11 @@ impl Parser {
     fn parse_line(&mut self) -> Result<Line, ParseError> {
         let in_verbatim = self.verbatim_end.is_some();
 
+        self.skip_directive_indent();
+        if !in_verbatim {
+            self.join_continued_line();
+        }
+
         match self.peek_kind() {
             // An empty line: just a Newline token.
             TokenKind::Newline => {
@@ -448,7 +485,13 @@ impl Parser {
                 // Track verbatim section state.
                 if let Line::Directive(ref d) = line {
                     if let Some(end_name) = Self::verbatim_end_for(&d.kind) {
-                        self.verbatim_end = Some(end_name);
+                        // An unclosed notation block would take the rest of
+                        // the song with it, so its lines stay ordinary ones.
+                        if NotationKind::from_start_directive(&d.kind).is_none()
+                            || self.is_end_ahead(&end_name)
+                        {
+                            self.verbatim_end = Some(end_name);
+                        }
                     } else if d.kind.is_section_end() && in_verbatim {
                         self.verbatim_end = None;
                     }
@@ -460,16 +503,89 @@ impl Parser {
             // File-level `#` comment: first text token starts with `#` at
             // column 1 (no leading whitespace). The ChordPro spec says "a line
             // starting with `#`", which means `#` must be the first character.
-            TokenKind::Text(t) if t.starts_with('#') => self.parse_hash_comment_line(),
+            TokenKind::Text(t) if t.starts_with('#') => self.parse_source_comment_line(),
             // Anything else: a lyrics line.
             _ => self.parse_lyrics_line(),
         }
     }
 
+    /// Skips the whitespace before an indented directive. A line that does
+    /// not end in `}` is left alone, so an indented `{` stays a lyric.
+    fn skip_directive_indent(&mut self) {
+        let is_indent = matches!(
+            self.peek_kind(),
+            TokenKind::Text(t) if t.chars().all(char::is_whitespace)
+        );
+        let at_line_start = self.pos == 0 || self.tokens[self.pos - 1].kind == TokenKind::Newline;
+        if !is_indent || !at_line_start {
+            return;
+        }
+        let rest = &self.tokens[self.pos + 1..];
+        let line_len = rest
+            .iter()
+            .position(|t| matches!(t.kind, TokenKind::Newline | TokenKind::Eof))
+            .unwrap_or(rest.len());
+        let line = &rest[..line_len];
+        let opens = line
+            .first()
+            .is_some_and(|t| t.kind == TokenKind::DirectiveOpen);
+        let closes = line
+            .iter()
+            .rev()
+            .find(|t| !matches!(&t.kind, TokenKind::Text(x) if x.trim().is_empty()))
+            .is_some_and(|t| t.kind == TokenKind::DirectiveClose);
+        if !opens || !closes {
+            return;
+        }
+        self.pos += 1;
+        if self.verbatim_end.is_some() && !self.is_verbatim_end_ahead() {
+            self.pos -= 1;
+        }
+    }
+
+    /// Joins the physical lines of a logical line: a trailing `\` continues
+    /// the line, and the next line's leading whitespace is dropped.
+    fn join_continued_line(&mut self) {
+        self.join_line_tokens();
+        while matches!(self.peek_kind(), TokenKind::Text(t) if t.is_empty()) {
+            self.pos += 1;
+        }
+    }
+
+    fn join_line_tokens(&mut self) {
+        if self.pos < self.joined_until {
+            return;
+        }
+        let mut i = self.pos;
+        while i + 1 < self.tokens.len() {
+            if self.tokens[i].kind == TokenKind::Newline {
+                break;
+            }
+            if self.tokens[i + 1].kind == TokenKind::Newline
+                && let TokenKind::Text(text) = &mut self.tokens[i].kind
+                && text.ends_with('\\')
+            {
+                text.pop();
+                self.tokens[i + 1].kind = TokenKind::Text(String::new());
+                self.joined_lines += 1;
+                if let Some(Token {
+                    kind: TokenKind::Text(next),
+                    ..
+                }) = self.tokens.get_mut(i + 2)
+                {
+                    let trimmed = next.trim_start().len();
+                    next.drain(..next.len() - trimmed);
+                }
+            }
+            i += 1;
+        }
+        self.joined_until = i;
+    }
+
     /// Returns the end-directive name for section types that use verbatim
     /// content (tab, grid, ABC, Lilypond, SVG, textblock). Returns `None` for
     /// sections that parse chords normally (chorus, verse, bridge, custom).
-    fn verbatim_end_for(kind: &DirectiveKind) -> Option<String> {
+    pub(crate) fn verbatim_end_for(kind: &DirectiveKind) -> Option<String> {
         match kind {
             DirectiveKind::StartOfTab => Some("end_of_tab".to_string()),
             DirectiveKind::StartOfGrid => Some("end_of_grid".to_string()),
@@ -480,6 +596,33 @@ impl Parser {
             DirectiveKind::StartOfMusicxml => Some("end_of_musicxml".to_string()),
             _ => None,
         }
+    }
+
+    /// Returns `true` when a line further on ends the section before another
+    /// one of the same kind starts.
+    fn is_end_ahead(&mut self, end_name: &str) -> bool {
+        if self.never_ended.iter().any(|name| name == end_name) {
+            return false;
+        }
+        let start_name = end_name.replacen("end", "start", 1);
+        let mut at_line_start = true;
+        for pair in self.tokens[self.pos..].windows(2) {
+            if at_line_start
+                && pair[0].kind == TokenKind::DirectiveOpen
+                && let TokenKind::Text(text) = &pair[1].kind
+            {
+                let name = text.trim();
+                if name.eq_ignore_ascii_case(end_name) {
+                    return true;
+                }
+                if name.eq_ignore_ascii_case(&start_name) {
+                    return false;
+                }
+            }
+            at_line_start = pair[0].kind == TokenKind::Newline;
+        }
+        self.never_ended.push(end_name.to_string());
+        false
     }
 
     /// Peeks ahead to check if the current `{` starts the end directive
@@ -494,17 +637,13 @@ impl Parser {
             && self.pos + 1 < self.tokens.len()
             && let TokenKind::Text(ref text) = self.tokens[self.pos + 1].kind
         {
-            let trimmed = text.trim().to_ascii_lowercase();
-            // Check full name
-            if trimmed == *end_name {
-                return true;
-            }
-            // Check short aliases
-            return match end_name.as_str() {
-                "end_of_tab" => trimmed == "eot",
-                "end_of_grid" => trimmed == "eog",
-                _ => false,
-            };
+            let name = text
+                .trim()
+                .split(char::is_whitespace)
+                .next()
+                .unwrap_or_default();
+            let (kind, _) = DirectiveKind::resolve_with_selector(name);
+            return kind.full_canonical_name() == *end_name;
         }
         false
     }
@@ -515,6 +654,7 @@ impl Parser {
     /// with no chord bracket interpretation. The result is a lyrics line
     /// with a single text-only segment.
     fn parse_verbatim_line(&mut self) -> Result<Line, ParseError> {
+        let start = self.peek().span.start;
         let text = self.collect_raw_line();
 
         // Consume the newline.
@@ -525,21 +665,22 @@ impl Parser {
         if text.is_empty() {
             Ok(Line::Empty)
         } else {
+            let mut segment = LyricsSegment::text_only(text);
+            segment.position = Some(start);
             Ok(Line::Lyrics(LyricsLine {
-                segments: vec![LyricsSegment::text_only(text)],
+                segments: vec![segment],
             }))
         }
     }
 
-    /// Parses a file-level `#` comment line and emits
-    /// `Line::Comment(CommentStyle::Normal, text)`.
+    /// Parses a file-level `#` comment line into [`Line::SourceComment`].
     ///
     /// The leading `#` is stripped; one immediately-following space is also
     /// stripped so that `# My comment` produces `"My comment"` rather than
     /// `" My comment"`. Inline chord brackets and directive delimiters are
     /// consumed as literal characters (they lose their structural meaning inside
     /// a source comment).
-    fn parse_hash_comment_line(&mut self) -> Result<Line, ParseError> {
+    fn parse_source_comment_line(&mut self) -> Result<Line, ParseError> {
         let raw = self.collect_raw_line();
 
         // Consume the trailing newline.
@@ -556,12 +697,12 @@ impl Parser {
         // release-build fallback above.
         debug_assert!(
             raw.starts_with('#'),
-            "parse_hash_comment_line called without '#' prefix"
+            "parse_source_comment_line called without '#' prefix"
         );
         let after_hash = raw.strip_prefix('#').unwrap_or(raw.as_str());
         let text = after_hash.strip_prefix(' ').unwrap_or(after_hash);
 
-        Ok(Line::Comment(CommentStyle::Normal, text.to_string()))
+        Ok(Line::SourceComment(text.to_string()))
     }
 
     /// Collects all tokens on the current line (up to but not including the
@@ -613,6 +754,7 @@ impl Parser {
     /// `comment_box`) are converted to [`Line::Comment`].
     fn parse_directive_line(&mut self) -> Result<Line, ParseError> {
         let open_span = self.peek().span;
+        let position = Some(open_span.start);
         self.advance(); // consume DirectiveOpen
 
         // Collect the directive name.
@@ -632,6 +774,7 @@ impl Parser {
             return Err(ParseError::new("unclosed directive: expected `}`", span));
         }
         self.advance();
+        self.skip_trailing_whitespace();
 
         // Consume trailing newline if present.
         if self.peek_kind() == &TokenKind::Newline {
@@ -689,14 +832,9 @@ impl Parser {
         // Comment directives without a selector → Line::Comment with appropriate style.
         // Comment directives WITH a selector are kept as Line::Directive so
         // the selector information is preserved for downstream filtering.
-        if kind.is_comment() && selector.is_none() {
-            let style = match kind {
-                DirectiveKind::Comment => CommentStyle::Normal,
-                DirectiveKind::CommentItalic => CommentStyle::Italic,
-                DirectiveKind::CommentBox => CommentStyle::Boxed,
-                DirectiveKind::Highlight => CommentStyle::Highlight,
-                _ => CommentStyle::Normal,
-            };
+        if let Some(style) = kind.comment_style()
+            && selector.is_none()
+        {
             let text = value.unwrap_or_default();
             return Ok(Line::Comment(style, text));
         }
@@ -718,6 +856,7 @@ impl Parser {
                         },
                         kind,
                         selector,
+                        position,
                     };
                     return Ok(Line::Directive(directive));
                 } else if !trimmed.is_empty() {
@@ -729,6 +868,7 @@ impl Parser {
                         value: None,
                         kind,
                         selector,
+                        position,
                     };
                     return Ok(Line::Directive(directive));
                 }
@@ -739,6 +879,7 @@ impl Parser {
                 value: None,
                 kind: DirectiveKind::Unknown("meta".to_string()),
                 selector,
+                position,
             };
             return Ok(Line::Directive(directive));
         }
@@ -749,13 +890,14 @@ impl Parser {
                 Some(v) => parse_image_attributes(v),
                 None => ImageAttributes::default(),
             };
-            let kind = DirectiveKind::Image(attrs);
+            let kind = DirectiveKind::Image(Box::new(attrs));
             let canonical = kind.canonical_name().to_string();
             let directive = Directive {
                 name: canonical,
                 value,
                 kind,
                 selector,
+                position,
             };
             return Ok(Line::Directive(directive));
         }
@@ -767,9 +909,24 @@ impl Parser {
             value,
             kind,
             selector,
+            position,
         };
 
         Ok(Line::Directive(directive))
+    }
+
+    fn skip_trailing_whitespace(&mut self) {
+        let blank = matches!(
+            self.peek_kind(),
+            TokenKind::Text(t) if t.chars().all(char::is_whitespace)
+        );
+        let ends_line = matches!(
+            self.tokens.get(self.pos + 1).map(|t| &t.kind),
+            None | Some(TokenKind::Newline | TokenKind::Eof)
+        );
+        if blank && ends_line {
+            self.pos += 1;
+        }
     }
 
     /// Parses the directive name (text between `{` and either `:` or `}`).
@@ -807,41 +964,48 @@ impl Parser {
         Ok(name)
     }
 
-    /// Parses the directive value (everything between `:` and `}`).
-    ///
-    /// The value may contain text tokens and other tokens (like ChordOpen/Close)
-    /// that appear literally in the directive value. We collect all text content.
+    /// Parses the directive value: everything between `:` and the `}` that
+    /// closes the directive. Braces inside the value (`%{title}`) pair up;
+    /// when one is left open, the last `}` on the line closes the directive.
     fn parse_directive_value(&mut self) -> String {
+        let end = self.directive_value_end();
         let mut value = String::new();
-
-        loop {
+        while self.pos < end {
             match self.peek_kind() {
-                TokenKind::Text(text) => {
-                    value.push_str(text);
-                    self.advance();
-                }
-                TokenKind::DirectiveClose | TokenKind::Eof | TokenKind::Newline => break,
-                TokenKind::Colon => {
-                    // Additional colons in value are literal text.
-                    value.push(':');
-                    self.advance();
-                }
-                TokenKind::ChordOpen => {
-                    value.push('[');
-                    self.advance();
-                }
-                TokenKind::ChordClose => {
-                    value.push(']');
-                    self.advance();
-                }
-                TokenKind::DirectiveOpen => {
-                    value.push('{');
-                    self.advance();
-                }
+                TokenKind::Text(text) => value.push_str(text),
+                TokenKind::DirectiveOpen => value.push('{'),
+                TokenKind::DirectiveClose => value.push('}'),
+                TokenKind::ChordOpen => value.push('['),
+                TokenKind::ChordClose => value.push(']'),
+                TokenKind::Colon => value.push(':'),
+                TokenKind::Newline | TokenKind::Eof => break,
             }
+            self.pos += 1;
         }
-
         value
+    }
+
+    /// Index of the token that ends the directive value starting at `pos`.
+    fn directive_value_end(&self) -> usize {
+        let mut depth = 0_usize;
+        let mut last_close = None;
+        let mut i = self.pos;
+        while let Some(token) = self.tokens.get(i) {
+            match token.kind {
+                TokenKind::Newline | TokenKind::Eof => break,
+                TokenKind::DirectiveOpen => depth += 1,
+                TokenKind::DirectiveClose => {
+                    if depth == 0 {
+                        return i;
+                    }
+                    depth -= 1;
+                    last_close = Some(i);
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        last_close.unwrap_or(i)
     }
 
     // -- Lyrics line parsing ------------------------------------------------
@@ -851,13 +1015,14 @@ impl Parser {
     /// The line is split into [`LyricsSegment`]s, each consisting of an
     /// optional chord followed by lyric text.
     fn parse_lyrics_line(&mut self) -> Result<Line, ParseError> {
+        let line_start = self.peek().span.start;
         let mut segments: Vec<LyricsSegment> = Vec::new();
         let mut current_chord: Option<Chord> = None;
         // 0-based UTF-16 source column of `current_chord`'s `[` bracket,
         // captured from the lexer so it survives the escape-stripping the
         // text run undergoes (a chord after `\[` would otherwise be
         // mis-columned — #2634). Flushed onto the segment alongside the chord.
-        let mut current_chord_column: Option<usize> = None;
+        let mut current_chord_at: Option<(usize, Position)> = None;
         let mut current_text = String::new();
 
         loop {
@@ -871,13 +1036,14 @@ impl Parser {
                         segments.push(Self::build_segment(
                             current_chord.take(),
                             core::mem::take(&mut current_text),
-                            current_chord_column.take(),
+                            current_chord_at.take(),
+                            line_start,
                         ));
                     }
 
-                    let (chord, chord_column) = self.parse_chord()?;
+                    let (chord, column, position) = self.parse_chord()?;
                     current_chord = Some(chord);
-                    current_chord_column = Some(chord_column);
+                    current_chord_at = Some((column, position));
                 }
                 TokenKind::Text(text) => {
                     current_text.push_str(text);
@@ -921,7 +1087,8 @@ impl Parser {
             segments.push(Self::build_segment(
                 current_chord,
                 current_text,
-                current_chord_column,
+                current_chord_at,
+                line_start,
             ));
         }
 
@@ -943,24 +1110,27 @@ impl Parser {
     }
 
     /// Builds a lyrics segment, attaching the chord's 0-based UTF-16 source
-    /// column when the segment carries a chord.
+    /// column when the segment carries a chord. The position is the chord's
+    /// `[`, or the start of the line for the text before the first chord.
     ///
-    /// `chord_column` is `Some` only when `chord` is `Some` — the two are
+    /// `chord_at` is `Some` only when `chord` is `Some` — the two are
     /// flushed together in [`Parser::parse_lyrics_line`]. A text-only segment
     /// keeps `source_column` as `None`.
     fn build_segment(
         chord: Option<Chord>,
         text: String,
-        chord_column: Option<usize>,
+        chord_at: Option<(usize, Position)>,
+        line_start: Position,
     ) -> LyricsSegment {
         // A source column is meaningful only for a chord-bearing segment (it
         // points at the chord's `[`). `Option::and` ties the column to the
-        // chord's presence in one expression — it keeps `chord_column` when a
+        // chord's presence in one expression — it keeps `chord_at` when a
         // chord is present and drops it otherwise — so no separate guard branch
         // is needed.
-        let source_column = chord.as_ref().and(chord_column);
+        let chord_at = chord.as_ref().and(chord_at);
         let mut segment = LyricsSegment::new(chord, text);
-        segment.source_column = source_column;
+        segment.source_column = chord_at.map(|(column, _)| column);
+        segment.position = Some(chord_at.map_or(line_start, |(_, position)| position));
         segment
     }
 
@@ -992,7 +1162,7 @@ impl Parser {
     /// is read straight from the lexer token, so it accounts for escaped
     /// specials earlier on the line that the post-lex text run has dropped
     /// (#2634).
-    fn parse_chord(&mut self) -> Result<(Chord, usize), ParseError> {
+    fn parse_chord(&mut self) -> Result<(Chord, usize, Position), ParseError> {
         let open_token = self.peek();
         let open_span = open_token.span;
         let open_column = open_token.utf16_col;
@@ -1024,7 +1194,7 @@ impl Parser {
             }
         }
 
-        Ok((Chord::new(name), open_column))
+        Ok((Chord::new(name), open_column, open_span.start))
     }
 }
 
@@ -1057,6 +1227,7 @@ pub fn parse(input: &str) -> Result<Song, ParseError> {
 
 /// Options that control parser behavior.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseOptions {
     /// Maximum input size in bytes. Inputs exceeding this limit are rejected
     /// with a [`ParseError`] before lexing begins. Set to `0` to disable.
@@ -1152,6 +1323,8 @@ pub fn parse_lenient_with_options(input: &str, options: &ParseOptions) -> ParseR
                     crate::token::Position::new(1, 1),
                 ),
             )],
+            first_line: 1,
+            skipped_lines: Vec::new(),
         };
     }
     let tokens = Lexer::new(input).tokenize();
@@ -1168,6 +1341,7 @@ pub fn parse_lenient_with_options(input: &str, options: &ParseOptions) -> ParseR
 /// boundaries and parses each segment independently. Each entry in `results`
 /// contains the lenient parse result for one song segment.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MultiParseResult {
     /// The parsed songs, one per segment between `{new_song}` boundaries.
     /// Each entry is the lenient parse result for that song segment.
@@ -1411,6 +1585,8 @@ pub fn parse_multi_lenient_with_options(input: &str, options: &ParseOptions) -> 
                         crate::token::Position::new(1, 1),
                     ),
                 )],
+                first_line: 1,
+                skipped_lines: Vec::new(),
             }],
         };
     }
@@ -1418,7 +1594,12 @@ pub fn parse_multi_lenient_with_options(input: &str, options: &ParseOptions) -> 
     let segments = split_at_new_song(input);
     let results: Vec<ParseResult> = segments
         .into_iter()
-        .map(|segment| Parser::new(segment.tokenize()).parse_lenient_limited(options.max_errors))
+        .map(|segment| {
+            let mut result =
+                Parser::new(segment.tokenize()).parse_lenient_limited(options.max_errors);
+            result.first_line = segment.first_line;
+            result
+        })
         .collect();
 
     MultiParseResult { results }
@@ -1455,6 +1636,9 @@ fn truncate_string(s: String, max_bytes: usize) -> String {
 #[must_use]
 pub fn parse_image_attributes(input: &str) -> ImageAttributes {
     let mut attrs = ImageAttributes::default();
+    if let Some(src) = leading_bare_token(input) {
+        attrs.src = truncate_string(src.to_string(), IMAGE_SRC_MAX_BYTES);
+    }
     let pairs = split_key_value_pairs(input);
 
     for (key, value) in pairs {
@@ -1472,6 +1656,17 @@ pub fn parse_image_attributes(input: &str) -> ImageAttributes {
     }
 
     attrs
+}
+
+/// The first token of an `{image}` value when it is not a `key=value` pair:
+/// the source, written without `src=`.
+fn leading_bare_token(input: &str) -> Option<&str> {
+    let input = input.trim_start();
+    if let Some(quoted) = input.strip_prefix('"') {
+        return quoted.split_once('"').map(|(token, _)| token);
+    }
+    let token = input.split_ascii_whitespace().next()?;
+    (!token.contains('=')).then_some(token)
 }
 
 /// Splits an input string into `(key, value)` pairs from `key=value` tokens.
@@ -1989,10 +2184,7 @@ mod tests {
         let result = lines("# This is a comment");
         assert_eq!(
             result,
-            vec![Line::Comment(
-                CommentStyle::Normal,
-                "This is a comment".to_string()
-            )],
+            vec![Line::SourceComment("This is a comment".to_string())],
         );
     }
 
@@ -2000,20 +2192,14 @@ mod tests {
     fn hash_comment_no_space_after_hash() {
         // `#text` (no space) — hash is stripped but no space to remove.
         let result = lines("#no space");
-        assert_eq!(
-            result,
-            vec![Line::Comment(CommentStyle::Normal, "no space".to_string())],
-        );
+        assert_eq!(result, vec![Line::SourceComment("no space".to_string())],);
     }
 
     #[test]
     fn hash_comment_standalone_hash() {
         // A bare `#` produces an empty comment text.
         let result = lines("#");
-        assert_eq!(
-            result,
-            vec![Line::Comment(CommentStyle::Normal, "".to_string())],
-        );
+        assert_eq!(result, vec![Line::SourceComment("".to_string())],);
     }
 
     #[test]
@@ -2023,9 +2209,9 @@ mod tests {
         assert_eq!(
             result,
             vec![
-                Line::Comment(CommentStyle::Normal, "First".to_string()),
+                Line::SourceComment("First".to_string()),
                 Line::Directive(Directive::with_value("title", "My Song")),
-                Line::Comment(CommentStyle::Normal, "Second".to_string()),
+                Line::SourceComment("Second".to_string()),
             ],
         );
     }
@@ -2048,7 +2234,7 @@ mod tests {
     // re-use this method without the `t.starts_with('#')` gate).
     #[cfg(not(debug_assertions))]
     #[test]
-    fn parse_hash_comment_line_is_resilient_to_missing_hash_prefix() {
+    fn parse_source_comment_line_is_resilient_to_missing_hash_prefix() {
         let tokens = Lexer::new("no hash prefix\n").tokenize();
         let mut parser = Parser::new(tokens);
         let line = parser
@@ -2062,13 +2248,13 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "parse_hash_comment_line called without '#' prefix")]
-    fn parse_hash_comment_line_debug_asserts_missing_hash_prefix() {
+    #[should_panic(expected = "parse_source_comment_line called without '#' prefix")]
+    fn parse_source_comment_line_debug_asserts_missing_hash_prefix() {
         // Counterpart to the release-only resilience test above: debug builds
         // must surface the contract violation loudly via `debug_assert!`.
         let tokens = Lexer::new("no hash prefix\n").tokenize();
         let mut parser = Parser::new(tokens);
-        let _ = parser.parse_hash_comment_line();
+        let _ = parser.parse_source_comment_line();
     }
 
     // -- Directive classification -------------------------------------------
@@ -2125,6 +2311,7 @@ mod tests {
                 value: Some("value".to_string()),
                 kind: DirectiveKind::Unknown("my_custom".to_string()),
                 selector: None,
+                position: None,
             })],
         );
     }
@@ -2628,6 +2815,7 @@ mod tests {
                 value: None,
                 kind: DirectiveKind::Meta("key:value:extra".to_string()),
                 selector: None,
+                position: None,
             })],
         );
 
@@ -2640,6 +2828,7 @@ mod tests {
                 value: Some("key:value:extra".to_string()),
                 kind: DirectiveKind::Unknown("custom_dir".to_string()),
                 selector: None,
+                position: None,
             })],
         );
     }
@@ -3621,6 +3810,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_image_attributes_reads_a_leading_bare_token_as_the_source() {
+        for (input, src, width) in [
+            ("score.png", "score.png", None),
+            ("\"score.png\"", "score.png", None),
+            ("\"my score.png\" width=100", "my score.png", Some("100")),
+            ("score.png width=100", "score.png", Some("100")),
+            ("width=100 stray", "", Some("100")),
+            ("first.png src=second.png", "second.png", None),
+        ] {
+            let attrs = super::parse_image_attributes(input);
+            assert_eq!(
+                (attrs.src.as_str(), attrs.width.as_deref()),
+                (src, width),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn parse_image_attributes_multiple() {
         let attrs = super::parse_image_attributes("src=a.jpg width=100 height=200");
         assert_eq!(attrs.src, "a.jpg");
@@ -3773,7 +3981,7 @@ mod tests {
 #[cfg(test)]
 mod delegate_tests {
     use super::*;
-    use crate::ast::{DirectiveKind, Line};
+    use crate::ast::{CommentStyle, DirectiveKind, Line};
 
     fn lines(input: &str) -> Vec<Line> {
         parse(input).expect("parse failed").lines

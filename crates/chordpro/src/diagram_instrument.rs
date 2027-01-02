@@ -10,16 +10,16 @@
 //! the renderers, and the voicing lookup behind
 //! `lookup_diagram` has its own dispatch.)
 //!
-//! `{define}` overrides reach the fretted instruments only: the keyboard
-//! voicing lookup takes its defines in a different shape and is called with
-//! none here, so a keyboard diagram is always the built-in or synthesised
-//! voicing.
+//! `defines` are `(name, body)` pairs, the body being what follows the name
+//! in a `{define}`: a fretted shape, `keys`, `copy`, `display` and
+//! `diagram off` apply as they do on a rendered sheet.
 
 use std::fmt;
 
+use crate::ast::DefineTables;
 use crate::chord_diagram_impl::{
-    DEFAULT_FRETS_SHOWN, DiagramSize, render_keyboard_svg_with_size, render_svg_with_options,
-    resolve_orientation,
+    DEFAULT_FRETS_SHOWN, DiagramSize, canonical_chord_name, render_keyboard_svg_with_size,
+    render_svg_with_options, resolve_orientation,
 };
 use crate::voicings::{lookup_diagram, lookup_keyboard_voicing};
 
@@ -81,33 +81,56 @@ pub fn render_svg(
     orientation: Option<&str>,
     size: DiagramSize,
 ) -> Result<Option<String>, UnknownInstrument> {
-    match family(instrument) {
-        Some(Family::Keyboard) => Ok(
-            lookup_keyboard_voicing(chord, &[]).map(|v| render_keyboard_svg_with_size(&v, size))
-        ),
-        Some(Family::Fretted) => {
-            Ok(
-                lookup_diagram(chord, defines, instrument, DEFAULT_FRETS_SHOWN)
-                    .map(|d| render_svg_with_options(&d, resolve_orientation(orientation), size)),
-            )
-        }
-        None => Err(UnknownInstrument {
+    let Some(family) = family(instrument) else {
+        return Err(UnknownInstrument {
             name: instrument.to_ascii_lowercase(),
-        }),
+        });
+    };
+    let tables = DefineTables::from_pairs(defines);
+    if tables.diagrams_off.contains(&canonical_chord_name(chord)) {
+        return Ok(None);
     }
+    let display = tables.displays.get(chord).cloned();
+    Ok(match family {
+        Family::Keyboard => lookup_keyboard_voicing(chord, &tables.keyboard).map(|mut v| {
+            v.display_name = display;
+            render_keyboard_svg_with_size(&v, size)
+        }),
+        Family::Fretted => lookup_diagram(chord, &tables.fretted, instrument, DEFAULT_FRETS_SHOWN)
+            .map(|mut d| {
+                d.display_name = display;
+                render_svg_with_options(&d, resolve_orientation(orientation), size)
+            }),
+    })
 }
 
 /// The MIDI notes the diagram [`render_svg`] draws for `chord` on
 /// `instrument` sounds, so a diagram can be auditioned as exactly the shape
 /// it depicts.
 ///
-/// Returns `None` for an instrument [`render_svg`] would reject — the audio
-/// surface never sounds an instrument that has no drawable diagram — and when
-/// no voicing exists for `chord`.
-#[must_use]
-pub fn pitches(chord: &str, instrument: &str, defines: &[(String, String)]) -> Option<Vec<u8>> {
-    family(instrument)?;
-    crate::voicings::diagram_pitches(chord, defines, instrument, DEFAULT_FRETS_SHOWN)
+/// Returns `Ok(None)` when the instrument is known but no voicing exists for
+/// `chord`.
+///
+/// # Errors
+///
+/// [`UnknownInstrument`] for the instruments [`render_svg`] rejects.
+#[must_use = "the caller must distinguish an unknown instrument from an undrawable chord"]
+pub fn pitches(
+    chord: &str,
+    instrument: &str,
+    defines: &[(String, String)],
+) -> Result<Option<Vec<u8>>, UnknownInstrument> {
+    if family(instrument).is_none() {
+        return Err(UnknownInstrument {
+            name: instrument.to_ascii_lowercase(),
+        });
+    }
+    Ok(crate::voicings::diagram_pitches(
+        chord,
+        defines,
+        instrument,
+        DEFAULT_FRETS_SHOWN,
+    ))
 }
 
 #[cfg(test)]
@@ -219,16 +242,18 @@ mod tests {
 
     #[test]
     fn pitches_sound_the_drawn_shape_and_reject_what_render_svg_rejects() {
-        assert!(pitches("C", "guitar", &[]).is_some());
-        let charango = pitches("C", "charango", &[]).expect("C has a charango voicing");
+        assert!(matches!(pitches("C", "guitar", &[]), Ok(Some(_))));
+        let charango = pitches("C", "charango", &[])
+            .unwrap()
+            .expect("C has a charango voicing");
         assert!(!charango.is_empty());
         assert_eq!(
             Some(charango),
             crate::voicings::diagram_pitches("C", &[], "charango", DEFAULT_FRETS_SHOWN),
             "the audio is the core's own charango voicing"
         );
-        assert_eq!(pitches("C", "piano", &[]), Some(vec![60, 64, 67]));
-        assert_eq!(pitches("XYZ-not-a-chord", "guitar", &[]), None);
-        assert_eq!(pitches("C", "theremin", &[]), None);
+        assert_eq!(pitches("C", "piano", &[]), Ok(Some(vec![60, 64, 67])));
+        assert_eq!(pitches("XYZ-not-a-chord", "guitar", &[]), Ok(None));
+        assert!(pitches("C", "theremin", &[]).is_err());
     }
 }

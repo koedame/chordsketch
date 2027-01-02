@@ -36,7 +36,8 @@ export type WebviewToExt =
   | { type: 'ready' }
   | { type: 'error'; message: string }
   | { type: 'warning'; message: string }
-  | { type: 'edit-capo'; capo: number };
+  | { type: 'edit-capo'; capo: number }
+  | { type: 'transpose-changed'; transpose: number };
 
 /**
  * Type guard for messages received from the extension host.

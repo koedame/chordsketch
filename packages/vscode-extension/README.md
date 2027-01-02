@@ -63,10 +63,12 @@ automatically.
 On any platform not in the table, VS Code installs the universal VSIX
 and the LSP resolver falls back to (in order) the path set by the
 `chordsketch.lsp.path` setting, then `chordsketch-lsp` on `PATH`. In
-that case install the CLI separately:
+that case
+[install the language server](https://github.com/koedame/chordsketch/blob/main/docs/editors.md#installing-chordsketch-lsp)
+separately, for example from source:
 
 ```bash
-cargo install chordsketch-lsp
+cargo install --git https://github.com/koedame/chordsketch --locked chordsketch-lsp
 ```
 
 ## Quick start
@@ -122,7 +124,9 @@ Settings live under **ChordSketch** in Settings UI (or edit
 - **Live HTML preview** that re-renders on each edit.
 - **Transpose** commands that shift every chord by ±1 semitone.
 - **Export** the current song as HTML, plain text, or PDF via
-  `chordsketch.convertTo`.
+  `chordsketch.convertTo`. While the song's preview is open, the export is
+  in the key the preview is transposed to; otherwise it is in the written
+  key.
 - **LSP-backed diagnostics, completions, hover, and formatting** when
   `chordsketch.lsp.enabled` is on (default).
 

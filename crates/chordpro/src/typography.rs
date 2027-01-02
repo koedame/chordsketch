@@ -150,6 +150,33 @@ pub fn tempo_marking_for(bpm: f32) -> Option<&'static str> {
     Some("Prestissimo")
 }
 
+/// Columns between two tab stops.
+const TAB_STOP: usize = 8;
+
+/// Replaces each tab with the spaces that reach the next tab stop, and returns
+/// the result with the column it ends at. `width` gives the columns a
+/// character takes.
+#[must_use]
+pub fn expand_tabs(
+    text: &str,
+    start_column: usize,
+    width: impl Fn(char) -> usize,
+) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut column = start_column;
+    for c in text.chars() {
+        if c == '\t' {
+            let next = (column / TAB_STOP + 1) * TAB_STOP;
+            out.extend(std::iter::repeat_n(' ', next - column));
+            column = next;
+        } else {
+            out.push(c);
+            column += width(c);
+        }
+    }
+    (out, column)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

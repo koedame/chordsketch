@@ -135,6 +135,7 @@ pub fn quality_word(is_minor: bool) -> &'static str {
 /// — a key is a tonal centre, not a chord — and yields `None`, as does a value
 /// with no note-letter root. Callers render those verbatim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Key {
     /// The tonic note letter.
     pub root: Note,

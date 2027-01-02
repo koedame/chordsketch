@@ -7,6 +7,8 @@ import { __resetInjectedCss } from '../src/renderer-css';
 import { makeRenderLoader, makeRenderStub } from './stubs';
 
 const SOURCE = '{title: Test}\n[C]Hello';
+const TAGGED_SOURCE = '[C]Hello <b>world</b>';
+const ESCAPED_HTML = '<article class="song">Hello &lt;b&gt;world&lt;/b&gt;</article>';
 
 beforeEach(() => {
   __resetInjectedCss();
@@ -21,7 +23,7 @@ describe('ChordSheet', () => {
     });
     await flushPromises();
 
-    expect(stub.render_html_body).toHaveBeenCalledWith(SOURCE);
+    expect(stub.renderHtmlBody).toHaveBeenCalledWith(SOURCE, {});
     const content = wrapper.get('.chordsketch-sheet__content');
     expect(content.html()).toContain('<article class="song">');
     expect(wrapper.attributes('aria-busy')).toBeUndefined();
@@ -45,9 +47,51 @@ describe('ChordSheet', () => {
     await flushPromises();
 
     expect(wrapper.get('pre.chordsketch-sheet__text').text()).toBe(`TEXT ${SOURCE}`);
-    expect(stub.render_html_body).not.toHaveBeenCalled();
+    expect(stub.renderHtmlBody).not.toHaveBeenCalled();
     // The text branch carries no renderer stylesheet — it is not HTML.
     expect(document.head.querySelector('style[data-chordsketch-vue]')).toBeNull();
+  });
+
+  test('keeps showing the text output as text until the HTML render lands', async () => {
+    let duringRender = '';
+    const stub = makeRenderStub({
+      renderHtmlBody: vi.fn(() => {
+        duringRender = wrapper.element.innerHTML;
+        return ESCAPED_HTML;
+      }),
+    });
+    const wrapper = mount(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await flushPromises();
+
+    await wrapper.setProps({ format: 'html' });
+    await flushPromises();
+
+    expect(duringRender).toContain('<pre class="chordsketch-sheet__text">');
+    expect(duringRender).not.toContain('<b>');
+    expect(wrapper.find('pre').exists()).toBe(false);
+    expect(wrapper.find('b').exists()).toBe(false);
+    expect(wrapper.get('.chordsketch-sheet__content').text()).toBe('Hello <b>world</b>');
+  });
+
+  test('keeps the text output as text when the HTML render fails', async () => {
+    const stub = makeRenderStub({
+      renderHtmlBody: vi.fn(() => {
+        throw new Error('boom');
+      }),
+    });
+    const wrapper = mount(ChordSheet, {
+      props: { source: TAGGED_SOURCE, format: 'text', wasmLoader: makeRenderLoader(stub) },
+    });
+    await flushPromises();
+
+    await wrapper.setProps({ format: 'html' });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe('boom');
+    expect(wrapper.get('pre.chordsketch-sheet__text').text()).toBe(`TEXT ${TAGGED_SOURCE}`);
+    expect(wrapper.find('b').exists()).toBe(false);
   });
 
   test('marks itself busy and shows the loading slot until the first render lands', async () => {
@@ -71,14 +115,14 @@ describe('ChordSheet', () => {
     });
     await flushPromises();
 
-    expect(stub.render_html_body_with_options).toHaveBeenCalledWith(SOURCE, {
+    expect(stub.renderHtmlBody).toHaveBeenCalledWith(SOURCE, {
       transpose: 2,
       config: undefined,
     });
 
     await wrapper.setProps({ transpose: -3, config: 'ukulele' });
     await flushPromises();
-    expect(stub.render_html_body_with_options).toHaveBeenLastCalledWith(SOURCE, {
+    expect(stub.renderHtmlBody).toHaveBeenLastCalledWith(SOURCE, {
       transpose: -3,
       config: 'ukulele',
     });
@@ -93,7 +137,7 @@ describe('ChordSheet', () => {
 
     await wrapper.setProps({ source: '[G]Bye' });
     await flushPromises();
-    expect(stub.render_html_body).toHaveBeenLastCalledWith('[G]Bye');
+    expect(stub.renderHtmlBody).toHaveBeenLastCalledWith('[G]Bye', {});
     expect(wrapper.get('.chordsketch-sheet__content').html()).toContain('[G]Bye');
     // The module is initialised once and reused across renders.
     expect(stub.default).toHaveBeenCalledTimes(1);
@@ -106,7 +150,7 @@ describe('ChordSheet', () => {
     });
     await flushPromises();
 
-    stub.render_html_body.mockImplementationOnce(() => {
+    stub.renderHtmlBody.mockImplementationOnce(() => {
       throw new Error('unbalanced brace');
     });
     await wrapper.setProps({ source: '{title' });
@@ -119,7 +163,7 @@ describe('ChordSheet', () => {
 
   test('an empty error slot suppresses the inline alert', async () => {
     const stub = makeRenderStub({
-      render_html_body: vi.fn(() => {
+      renderHtmlBody: vi.fn(() => {
         throw new Error('boom');
       }),
     });
@@ -134,7 +178,7 @@ describe('ChordSheet', () => {
 
   test('the error slot receives the error', async () => {
     const stub = makeRenderStub({
-      render_html_body: vi.fn(() => {
+      renderHtmlBody: vi.fn(() => {
         throw new Error('boom');
       }),
     });

@@ -1,0 +1,15 @@
+{title: Song Info}
+{subtitle: Sub}
+{artist: First Artist}
+{artist: Second Artist}
+{composer: A Composer}
+{lyricist: A Lyricist}
+{arranger: An Arranger}
+{album: An Album}
+{year: 2020}
+{copyright: 2020 A Publisher}
+{duration: 3:45}
+{key: Bb}
+{capo: 2}
+
+[Bb]Hello [F]world

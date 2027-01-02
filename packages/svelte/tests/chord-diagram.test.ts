@@ -1,8 +1,7 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { ChordDiagram, useChordDiagram } from '../src/index';
-import { __resetStaleBundleWarnings } from '../src/use-chord-diagram.svelte';
 import { inEffectRoot, reactiveBox } from './runes.svelte';
 import DiagramSnippets from './harness/DiagramSnippets.svelte';
 import { makeDiagramLoader } from './stubs';
@@ -11,19 +10,13 @@ const SVG = '<svg role="presentation"><title>Am</title></svg>';
 
 interface DiagramStub {
   default: ReturnType<typeof vi.fn>;
-  chord_diagram_svg: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefines?: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefinesOrientation?: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefinesOrientationCompact?: ReturnType<typeof vi.fn>;
+  chordDiagramSvg: ReturnType<typeof vi.fn>;
 }
 
 function makeDiagramStub(overrides: Partial<DiagramStub> = {}): DiagramStub {
   return {
     default: vi.fn(async () => undefined),
-    chord_diagram_svg: vi.fn(() => SVG),
-    chordDiagramSvgWithDefines: vi.fn(() => SVG),
-    chordDiagramSvgWithDefinesOrientation: vi.fn(() => SVG),
-    chordDiagramSvgWithDefinesOrientationCompact: vi.fn(() => SVG),
+    chordDiagramSvg: vi.fn(() => SVG),
     ...overrides,
   };
 }
@@ -37,10 +30,6 @@ function lookup(...args: Parameters<typeof useChordDiagram>) {
   return root.value;
 }
 
-beforeEach(() => {
-  __resetStaleBundleWarnings();
-});
-
 afterEach(() => {
   while (roots.length > 0) roots.pop()!();
   cleanup();
@@ -48,28 +37,26 @@ afterEach(() => {
 });
 
 describe('useChordDiagram', () => {
-  test('prefers the orientation-aware export and passes the defines through', async () => {
+  test('passes the defines through to the renderer', async () => {
     const stub = makeDiagramStub();
     const diagram = lookup(
       'Gsus4',
-      { instrument: 'ukulele', defines: [['Gsus4', 'base-fret 1 frets 0 2 3 3']] },
+      { instrument: 'ukulele', defines: [{ name: 'Gsus4', raw: 'base-fret 1 frets 0 2 3 3' }] },
       makeDiagramLoader(stub),
     );
 
     await waitFor(() => expect(diagram.svg).toBe(SVG));
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
-      'Gsus4',
-      'ukulele',
-      [['Gsus4', 'base-fret 1 frets 0 2 3 3']],
-      null,
-    );
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith('Gsus4', 'ukulele', {
+      defines: [{ name: 'Gsus4', raw: 'base-fret 1 frets 0 2 3 3' }],
+      orientation: null,
+    });
     expect(diagram.loading).toBe(false);
     expect(diagram.error).toBeNull();
   });
 
   test('an unknown chord is not an error — it resolves to a null svg', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const diagram = lookup('H7', {}, makeDiagramLoader(stub));
 
@@ -80,7 +67,7 @@ describe('useChordDiagram', () => {
 
   test('a rejected instrument surfaces as an error and clears the svg', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => {
+      chordDiagramSvg: vi.fn(() => {
         throw new Error('unknown instrument');
       }),
     });
@@ -92,44 +79,16 @@ describe('useChordDiagram', () => {
     expect(diagram.svg).toBeNull();
   });
 
-  test('falls back through the older exports and warns once about the stale bundle', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: undefined,
-      chordDiagramSvgWithDefinesOrientationCompact: undefined,
-    });
-    const loader = makeDiagramLoader(stub);
-
-    const first = lookup('Am', { orientation: 'horizontal' }, loader);
-    await waitFor(() => expect(first.svg).toBe(SVG));
-    const second = lookup('C', { orientation: 'horizontal' }, loader);
-    await waitFor(() => expect(second.svg).toBe(SVG));
-
-    expect(stub.chordDiagramSvgWithDefines).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('chordDiagramSvgWithDefinesOrientation');
-  });
-
-  test('falls back to the plain export when the bundle has only that', async () => {
-    const stub = makeDiagramStub({
-      chordDiagramSvgWithDefines: undefined,
-      chordDiagramSvgWithDefinesOrientation: undefined,
-      chordDiagramSvgWithDefinesOrientationCompact: undefined,
-    });
-    const diagram = lookup('Am', {}, makeDiagramLoader(stub));
-
-    await waitFor(() => expect(diagram.svg).toBe(SVG));
-    expect(stub.chord_diagram_svg).toHaveBeenCalledWith('Am', 'guitar');
-  });
-
-  test('degrades to the full-size diagram when the compact export is missing', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const stub = makeDiagramStub({ chordDiagramSvgWithDefinesOrientationCompact: undefined });
+  test('asks for the compact layout when compact is set', async () => {
+    const stub = makeDiagramStub();
     const diagram = lookup('Am', { compact: true }, makeDiagramLoader(stub));
 
     await waitFor(() => expect(diagram.svg).toBe(SVG));
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('compact');
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
+      'Am',
+      'guitar',
+      expect.objectContaining({ compact: true }),
+    );
   });
 
   test('drops an over-long orientation before it crosses the wasm ABI', async () => {
@@ -141,11 +100,10 @@ describe('useChordDiagram', () => {
     );
 
     await waitFor(() => expect(diagram.svg).toBe(SVG));
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
       'Am',
       'guitar',
-      [],
-      null,
+      expect.objectContaining({ orientation: null }),
     );
   });
 
@@ -155,21 +113,19 @@ describe('useChordDiagram', () => {
     const diagram = lookup(() => chord.value, {}, makeDiagramLoader(stub));
 
     await waitFor(() =>
-      expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
+      expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
         'Am',
         'guitar',
-        [],
-        null,
+        expect.objectContaining({ orientation: null }),
       ),
     );
 
     chord.value = 'C';
     await waitFor(() =>
-      expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenLastCalledWith(
+      expect(stub.chordDiagramSvg).toHaveBeenLastCalledWith(
         'C',
         'guitar',
-        [],
-        null,
+        expect.objectContaining({ orientation: null }),
       ),
     );
     expect(diagram.svg).toBe(SVG);
@@ -214,7 +170,7 @@ describe('ChordDiagram', () => {
 
   test('renders the not-found note when the database has no voicing', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const { container } = render(ChordDiagram, {
       props: { chord: 'H7', instrument: 'ukulele', wasmLoader: makeDiagramLoader(stub) },
@@ -228,7 +184,7 @@ describe('ChordDiagram', () => {
 
   test('the notFound snippet receives the chord and instrument', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const { container } = render(DiagramSnippets, {
       props: { chord: 'H7', wasmLoader: makeDiagramLoader(stub) },
@@ -239,7 +195,7 @@ describe('ChordDiagram', () => {
 
   test('renders an alert when the lookup errors', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => {
+      chordDiagramSvg: vi.fn(() => {
         throw new Error('unknown instrument');
       }),
     });

@@ -88,6 +88,17 @@
   transform: translateY(-50%);
   margin-right: 0;
 }
+.bar.meter-change { padding-left: 34px; }
+.bar > .time-sig {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.bar.meter-change[data-barline-left="repeat"],
+.bar.meter-change[data-barline-left="end"] { padding-left: 46px; }
+.bar[data-barline-left="repeat"] > .time-sig,
+.bar[data-barline-left="end"] > .time-sig { left: 20px; }
 .bar:hover { background: rgba(189, 22, 66, 0.05); }
 .bar.active { background: var(--cs-crimson-50); outline: 1.5px solid var(--cs-crimson-500); outline-offset: -1.5px; z-index: 2; }
 

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { plainFontFamilies } from './vite-plain-font-families';
+import { licenseNotices } from './vite-license-notices';
 import vue from '@vitejs/plugin-vue';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
@@ -14,7 +15,7 @@ export default defineConfig({
   // One plugin per binding. Each only claims its own file
   // extensions (`.tsx` / `.vue` / `.svelte`), so the three coexist
   // and every entry pays for exactly the framework it mounts.
-  plugins: [react(), vue(), svelte()],
+  plugins: [react(), vue(), svelte(), licenseNotices(resolve(here, '../..'))],
   build: {
     outDir: 'dist',
     rollupOptions: {

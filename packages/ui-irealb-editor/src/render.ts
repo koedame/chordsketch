@@ -491,6 +491,10 @@ function renderBar(
   // `<button type="button">` so the cell announces as a button to
   // screen readers and so Enter / Space activation works without
   // explicit keyboard handlers.
+  const meter = bar.time_signature
+    ? `${bar.time_signature.numerator}/${bar.time_signature.denominator}`
+    : '';
+  const meterName = meter === '' ? '' : ` (${meter})`;
   const cell = el('button', {
     class: 'irealb-editor__bar',
     attrs: {
@@ -504,12 +508,15 @@ function renderBar(
       // the matching label shape — change both in lockstep.
       'aria-label':
         text === ''
-          ? `Edit bar ${barIndex + 1}`
-          : `Edit bar ${barIndex + 1}: ${text}`,
+          ? `Edit bar ${barIndex + 1}${meterName}`
+          : `Edit bar ${barIndex + 1}${meterName}: ${text}`,
       tabindex: isActiveBar ? '0' : '-1',
     },
     text: text || ' ', // U+00A0 keeps empty cells height-stable.
   });
+  if (meter !== '') {
+    cell.prepend(el('span', { class: 'irealb-editor__bar-meter', text: meter }));
+  }
   listen(cell, 'click', () => {
     openBarPopover(bar, cell, secIndex, barIndex);
   });
@@ -725,14 +732,8 @@ function formatSectionLabel(label: SectionLabel): string {
       return label.value;
     case 'verse':
       return 'Verse';
-    case 'chorus':
-      return 'Chorus';
     case 'intro':
       return 'Intro';
-    case 'outro':
-      return 'Outro';
-    case 'bridge':
-      return 'Bridge';
     case 'custom':
       return label.value;
   }

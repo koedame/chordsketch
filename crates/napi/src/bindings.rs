@@ -18,8 +18,9 @@
 //!
 //! - `#[napi(object)]` structs whose `FromNapiValue` / `ToNapiValue`
 //!   derives reference Node-API symbols.
-//! - `napi::Result` wrappers that convert the helpers' `Result<_,
-//!   String>` errors into `napi::Error`.
+//! - The readers for `RenderOptions` and `defines`, which inspect raw JS
+//!   values, and the conversion of the helpers' `BindingError` into a thrown
+//!   `Error` whose `code` names the kind of failure.
 //! - `#[napi]` public entry points that call the helpers and assemble
 //!   the napi-coupled return types (`Buffer`, `TextRenderWithWarnings`,
 //!   etc.).
@@ -30,89 +31,263 @@
 //! added here must also land in `crates/wasm/src/bindings.rs` and
 //! `crates/ffi/src/lib.rs` in the same PR.
 
+use chordsketch_chordpro::binding_error::{self, BindingError, ErrorCode};
+use chordsketch_chordpro::config::Config;
+use chordsketch_chordpro::warning::Warning;
+use napi::ValueType;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use crate::{
-    chord_diagram_svg_inner, chord_diagram_svg_inner_with_orientation, chord_pitches_inner,
-    chord_staff_notes_inner, diagram_pitches_inner, do_convert_chordpro_to_irealb,
-    do_convert_irealb_to_chordpro_text, do_parse_irealb, do_render_bytes, do_render_ireal_pdf,
-    do_render_ireal_png, do_render_ireal_svg, do_render_pdf_with_warnings, do_render_string,
-    do_render_string_with_warnings, do_serialize_irealb, key_scale_pitches_inner,
-    key_tonic_triad_inner, render_html_css_with_options_inner, resolve_options_inner,
-    validate_defines_pairs, validate_inner,
+    ChordDiagramOptions, chord_diagram_svg_inner, chord_pitches_inner, chord_staff_notes_inner,
+    diagram_pitches_inner, do_chord_typography, do_convert_chordpro_to_irealb,
+    do_convert_irealb_to_chordpro_text, do_parse_chordpro, do_parse_irealb, do_render_bytes,
+    do_render_ireal_pdf, do_render_ireal_png, do_render_ireal_svg, do_render_pdf_with_warnings,
+    do_render_string, do_render_string_with_warnings, do_serialize_irealb, key_scale_pitches_inner,
+    key_tonic_triad_inner, render_html_css_inner, resolve_options_inner, validate_inner,
 };
 
-/// Render options matching the WASM package API.
-#[napi(object)]
-pub struct RenderOptions {
-    /// Semitone transposition offset. Defaults to 0.
-    ///
-    /// Must fit in `i8` (`-128..=127`). Values outside that range cause
-    /// the call to reject with `Status::InvalidArg`, matching the CLI,
-    /// UniFFI, and WASM bindings (issue #1826 — previously this binding
-    /// silently clamped, which produced different output for the same
-    /// input depending on which binding was used).
-    pub transpose: Option<i32>,
-    /// Configuration preset name (e.g., "guitar", "ukulele") or inline
-    /// RRJSON configuration string.
-    pub config: Option<String>,
+/// The thrown `Error` carries the [`ErrorCode`] name as `code`.
+fn js_error(error: BindingError) -> Error<ErrorCode> {
+    Error::new(error.code, error.message)
 }
 
-/// `napi::Result` wrapper around [`resolve_options_inner`]. Threads the
-/// pure-Rust validation of `(config, transpose)` from `RenderOptions`
-/// into the napi-Error world that every `#[napi]` entry point lives
-/// in.
-fn resolve_options(options: RenderOptions) -> Result<(chordsketch_chordpro::config::Config, i8)> {
-    resolve_options_inner(options.config.as_deref(), options.transpose.unwrap_or(0))
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+fn invalid_argument(message: impl Into<String>) -> Error<ErrorCode> {
+    js_error(BindingError::invalid_argument(message))
 }
 
-/// Render ChordPro input as plain text using default configuration.
-///
-/// Use [`render_text_with_options`] to pass a config preset, inline RRJSON,
-/// or transposition.
+/// A Node-API call failed while reading an argument (a throwing getter, for
+/// instance).
+fn unreadable(error: Error) -> Error<ErrorCode> {
+    invalid_argument(error.reason.clone())
+}
+
+/// `null` counts as absent, like `undefined`.
+fn present(value: Option<Unknown<'_>>) -> Result<Option<Unknown<'_>>, ErrorCode> {
+    match value {
+        Some(value) => {
+            let kind = value.get_type().map_err(unreadable)?;
+            Ok((!matches!(kind, ValueType::Null | ValueType::Undefined)).then_some(value))
+        }
+        None => Ok(None),
+    }
+}
+
+fn as_string(value: Unknown<'_>, message: &str) -> Result<String, ErrorCode> {
+    if value.get_type().map_err(unreadable)? != ValueType::String {
+        return Err(invalid_argument(message));
+    }
+    let string = value.coerce_to_string().map_err(unreadable)?;
+    let utf8 = string.into_utf8().map_err(unreadable)?;
+    utf8.into_owned().map_err(unreadable)
+}
+
+/// Check that `options` is an object carrying only `keys`. `None` for
+/// `undefined` / `null`, which select every default.
+fn options_object<'a>(
+    options: Option<Unknown<'a>>,
+    keys: &[&str],
+) -> Result<Option<Object<'a>>, ErrorCode> {
+    let Some(options) = present(options)? else {
+        return Ok(None);
+    };
+    let not_an_object = || invalid_argument("options must be an object");
+    if options.get_type().map_err(unreadable)? != ValueType::Object {
+        return Err(not_an_object());
+    }
+    let object = options.coerce_to_object().map_err(unreadable)?;
+    if object.is_array().map_err(unreadable)? {
+        return Err(not_an_object());
+    }
+    for key in Object::keys(&object).map_err(unreadable)? {
+        if !keys.contains(&key.as_str()) {
+            return Err(js_error(BindingError::unknown_option(&key, keys)));
+        }
+    }
+    Ok(Some(object))
+}
+
+/// The property `name` of `object`; `None` when it is `undefined` / `null`.
+fn property<'a>(object: &Object<'a>, name: &str) -> Result<Option<Unknown<'a>>, ErrorCode> {
+    present(object.get::<Unknown>(name).map_err(unreadable)?)
+}
+
+/// The string property `name` of an options object.
+fn string_option(object: &Object<'_>, name: &str) -> Result<Option<String>, ErrorCode> {
+    property(object, name)?
+        .map(|value| as_string(value, &format!("invalid {name} option: expected a string")))
+        .transpose()
+}
+
+/// Read a `RenderOptions` object. `undefined` / `null`, for the object or for
+/// a property, selects the default.
+fn parse_options(options: Option<Unknown<'_>>) -> Result<(Config, i8), ErrorCode> {
+    let Some(object) = options_object(options, &binding_error::RENDER_OPTION_KEYS)? else {
+        return resolve_options_inner(None, None).map_err(js_error);
+    };
+    let transpose = match property(&object, "transpose")? {
+        Some(value) => {
+            if value.get_type().map_err(unreadable)? != ValueType::Number {
+                return Err(invalid_argument("invalid transpose: expected a number"));
+            }
+            let number = value.coerce_to_number().map_err(unreadable)?;
+            Some(number.get_double().map_err(unreadable)?)
+        }
+        None => None,
+    };
+    let config = string_option(&object, "config")?;
+    resolve_options_inner(config.as_deref(), transpose).map_err(js_error)
+}
+
+/// Read a `ChordDiagramOptions` object.
+fn parse_chord_diagram_options(
+    options: Option<Unknown<'_>>,
+) -> Result<ChordDiagramOptions, ErrorCode> {
+    let Some(object) = options_object(options, &binding_error::CHORD_DIAGRAM_OPTION_KEYS)? else {
+        return Ok(ChordDiagramOptions::default());
+    };
+    let compact = match property(&object, "compact")? {
+        Some(value) => {
+            if value.get_type().map_err(unreadable)? != ValueType::Boolean {
+                return Err(invalid_argument(
+                    "invalid compact option: expected a boolean",
+                ));
+            }
+            value.coerce_to_bool().map_err(unreadable)?
+        }
+        None => false,
+    };
+    Ok(ChordDiagramOptions {
+        defines: parse_defines(property(&object, "defines")?)?,
+        orientation: string_option(&object, "orientation")?,
+        compact,
+    })
+}
+
+/// Read a `DiagramPitchesOptions` object.
+fn parse_diagram_pitches_options(
+    options: Option<Unknown<'_>>,
+) -> Result<Vec<(String, String)>, ErrorCode> {
+    let Some(object) = options_object(options, &binding_error::DIAGRAM_PITCHES_OPTION_KEYS)? else {
+        return Ok(Vec::new());
+    };
+    parse_defines(property(&object, "defines")?)
+}
+
+/// Read the `defines` option: an array of `{ name, raw }` objects.
+fn parse_defines(defines: Option<Unknown<'_>>) -> Result<Vec<(String, String)>, ErrorCode> {
+    let Some(defines) = defines else {
+        return Ok(Vec::new());
+    };
+    if defines.get_type().map_err(unreadable)? != ValueType::Object {
+        return Err(js_error(BindingError::invalid_defines()));
+    }
+    let array = defines.coerce_to_object().map_err(unreadable)?;
+    if !array.is_array().map_err(unreadable)? {
+        return Err(js_error(BindingError::invalid_defines()));
+    }
+    let length = array.get_array_length().map_err(unreadable)?;
+    (0..length)
+        .map(|index| {
+            let malformed = || js_error(BindingError::invalid_define(index as usize));
+            let entry: Unknown = array.get_element(index).map_err(unreadable)?;
+            if entry.get_type().map_err(unreadable)? != ValueType::Object {
+                return Err(malformed());
+            }
+            let entry = entry.coerce_to_object().map_err(unreadable)?;
+            if entry.is_array().map_err(unreadable)? {
+                return Err(malformed());
+            }
+            for key in Object::keys(&entry).map_err(unreadable)? {
+                if !binding_error::CHORD_DEFINE_KEYS.contains(&key.as_str()) {
+                    return Err(malformed());
+                }
+            }
+            let field = |name: &str| match property(&entry, name)? {
+                Some(value) if value.get_type().map_err(unreadable)? == ValueType::String => {
+                    as_string(value, name)
+                }
+                _ => Err(malformed()),
+            };
+            Ok((field("name")?, field("raw")?))
+        })
+        .collect()
+}
+
+/// Render ChordPro input as plain text.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_text(input: String) -> Result<String> {
+pub fn render_text(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     Ok(do_render_string(
         &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_text::render_songs_with_warnings,
+        &config,
+        transpose,
+        chordsketch_render_text::render_songs,
     ))
 }
 
-/// Render ChordPro input as an HTML document using default configuration.
-///
-/// Use [`render_html_with_options`] to pass a config preset, inline RRJSON,
-/// or transposition.
+/// Render ChordPro input as an HTML document.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html(input: String) -> Result<String> {
+pub fn render_html(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     Ok(do_render_string(
         &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_html::render_songs_with_warnings,
+        &config,
+        transpose,
+        chordsketch_render_html::render_songs,
     ))
 }
 
-/// Render ChordPro input as a PDF document using default configuration
-/// (returned as a Buffer).
-///
-/// Use [`render_pdf_with_options`] to pass a config preset, inline RRJSON,
-/// or transposition.
+/// Render ChordPro input as a PDF document (returned as a Buffer).
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_pdf(input: String) -> Result<Buffer> {
+pub fn render_pdf(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<Buffer, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let bytes = do_render_bytes(
         &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_pdf::render_songs_with_warnings,
+        &config,
+        transpose,
+        chordsketch_render_pdf::render_songs,
     );
     Ok(bytes.into())
+}
+
+#[napi(object)]
+pub struct ChordSketchWarning {
+    pub kind: String,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+impl From<Warning> for ChordSketchWarning {
+    fn from(warning: Warning) -> Self {
+        Self {
+            kind: warning.kind.as_str().to_string(),
+            line: warning
+                .position
+                .map(|p| u32::try_from(p.line).unwrap_or(u32::MAX)),
+            column: warning
+                .position
+                .map(|p| u32::try_from(p.column).unwrap_or(u32::MAX)),
+            message: warning.message,
+        }
+    }
+}
+
+fn binding_warnings(warnings: Vec<Warning>) -> Vec<ChordSketchWarning> {
+    warnings.into_iter().map(ChordSketchWarning::from).collect()
 }
 
 /// Structured render result returned by the `*_with_warnings` family
@@ -129,7 +304,7 @@ pub struct TextRenderWithWarnings {
     /// Rendered text or HTML output.
     pub output: String,
     /// Renderer warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Structured render result for PDF output. See
@@ -139,265 +314,156 @@ pub struct PdfRenderWithWarnings {
     /// PDF byte stream.
     pub output: Buffer,
     /// Renderer warnings captured during the render pass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
-/// Render ChordPro input as plain text, returning both output and
-/// captured warnings.
+/// [`render_text`] together with the captured warnings.
 ///
-/// This is the structured variant of [`render_text`]. Warnings are
-/// returned as an array of strings instead of being forwarded to
-/// process stderr via `eprintln!`. Callers that do not need warnings
-/// should keep using the plain `render_text`.
+/// Warnings are returned as structured records instead of being forwarded to
+/// process stderr.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_text_with_warnings(input: String) -> Result<TextRenderWithWarnings> {
+pub fn render_text_with_warnings(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_text::render_songs_with_warnings,
+        &config,
+        transpose,
+        chordsketch_render_text::render_songs,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
-}
-
-/// Render ChordPro input as HTML, returning both output and captured
-/// warnings.
-///
-/// See [`render_text_with_warnings`] for the warnings contract.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_html_with_warnings(input: String) -> Result<TextRenderWithWarnings> {
-    let (output, warnings) = do_render_string_with_warnings(
-        &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_html::render_songs_with_warnings,
-    );
-    Ok(TextRenderWithWarnings { output, warnings })
-}
-
-/// Render ChordPro input as a PDF document, returning the byte stream
-/// alongside captured warnings.
-///
-/// See [`render_text_with_warnings`] for the warnings contract.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_pdf_with_warnings(input: String) -> Result<PdfRenderWithWarnings> {
-    let (bytes, warnings) =
-        do_render_pdf_with_warnings(&input, &chordsketch_chordpro::config::Config::defaults(), 0);
-    Ok(PdfRenderWithWarnings {
-        output: bytes.into(),
-        warnings,
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
     })
 }
 
-/// Render ChordPro input as plain text with options.
+/// [`render_html`] together with the captured warnings.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_text_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
-    Ok(do_render_string(
-        &input,
-        &config,
-        transpose,
-        chordsketch_render_text::render_songs_with_warnings,
-    ))
-}
-
-/// Render ChordPro input as an HTML document with options.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_html_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
-    Ok(do_render_string(
-        &input,
-        &config,
-        transpose,
-        chordsketch_render_html::render_songs_with_warnings,
-    ))
-}
-
-/// Render ChordPro input as a PDF document with options (returned as a Buffer).
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_pdf_with_options(input: String, options: RenderOptions) -> Result<Buffer> {
-    let (config, transpose) = resolve_options(options)?;
-    let bytes = do_render_bytes(
-        &input,
-        &config,
-        transpose,
-        chordsketch_render_pdf::render_songs_with_warnings,
-    );
-    Ok(bytes.into())
-}
-
-/// Render ChordPro input as plain text with options, returning both output
-/// and captured warnings.
-///
-/// Combines the `options` payload of [`render_text_with_options`] with the
-/// structured-warning capture of [`render_text_with_warnings`] (#1895).
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_text_with_warnings_and_options(
+pub fn render_html_with_warnings(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
         &config,
         transpose,
-        chordsketch_render_text::render_songs_with_warnings,
+        chordsketch_render_html::render_songs,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
-/// Render ChordPro input as HTML with options, returning both output and
-/// captured warnings.
-///
-/// See [`render_text_with_warnings_and_options`] for the contract.
+/// [`render_pdf`] together with the captured warnings.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_with_warnings_and_options(
+pub fn render_pdf_with_warnings(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
-    let (output, warnings) = do_render_string_with_warnings(
-        &input,
-        &config,
-        transpose,
-        chordsketch_render_html::render_songs_with_warnings,
-    );
-    Ok(TextRenderWithWarnings { output, warnings })
-}
-
-/// Render ChordPro input as a PDF document with options, returning the byte
-/// stream alongside captured warnings.
-///
-/// See [`render_text_with_warnings_and_options`] for the contract.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_pdf_with_warnings_and_options(
-    input: String,
-    options: RenderOptions,
-) -> Result<PdfRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<PdfRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (bytes, warnings) = do_render_pdf_with_warnings(&input, &config, transpose);
     Ok(PdfRenderWithWarnings {
         output: bytes.into(),
-        warnings,
+        warnings: binding_warnings(warnings),
     })
 }
 
-/// Render ChordPro input as a body-only HTML fragment using default
-/// configuration.
+/// Render ChordPro input as a body-only HTML fragment.
 ///
 /// Emits just the chord-over-lyrics `<article class="song">…</article>`
-/// fragment without an enclosing `<html>` / `<head>` / `<body>` envelope.
-/// Use this when the caller wants to embed the rendered chart inside an
-/// existing page (React component, CMS shortcode, email template) and
-/// supply its own document chrome. Pair with [`render_html_css`] to
+/// fragment without an enclosing `<html>` / `<head>` / `<body>` envelope, for
+/// hosts that supply their own document. Pair with [`render_html_css`] to
 /// obtain the matching stylesheet.
-///
-/// In contrast, [`render_html`] returns a full HTML5 document with the
-/// canonical stylesheet inlined into a `<style>` block. Both share the
-/// same renderer pipeline; the difference is only the outermost
-/// wrapping (#2280). Body-only output is intentionally chosen for
-/// hosts that supply their own document envelope so the rendered
-/// chord-over-lyrics layout does not depend on HTML5's nested-document
-/// recovery rules — see #2279.
-///
-/// Pair with [`render_html_css`] to obtain the matching stylesheet.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_body(input: String) -> Result<String> {
-    Ok(do_render_string(
-        &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_html::render_songs_body_with_warnings,
-    ))
-}
-
-/// Render ChordPro input as a body-only HTML fragment with options.
-///
-/// See [`render_html_body`] for the body-only contract.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_html_body_with_options(input: String, options: RenderOptions) -> Result<String> {
-    let (config, transpose) = resolve_options(options)?;
-    Ok(do_render_string(
-        &input,
-        &config,
-        transpose,
-        chordsketch_render_html::render_songs_body_with_warnings,
-    ))
-}
-
-/// Render ChordPro input as a body-only HTML fragment, returning both
-/// output and captured warnings.
-///
-/// See [`render_html_body`] for the body-only contract and
-/// [`render_text_with_warnings`] for the warnings contract.
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_html_body_with_warnings(input: String) -> Result<TextRenderWithWarnings> {
-    let (output, warnings) = do_render_string_with_warnings(
-        &input,
-        &chordsketch_chordpro::config::Config::defaults(),
-        0,
-        chordsketch_render_html::render_songs_body_with_warnings,
-    );
-    Ok(TextRenderWithWarnings { output, warnings })
-}
-
-/// Render ChordPro input as a body-only HTML fragment with options,
-/// returning both output and captured warnings.
-///
-/// Combines the options payload of [`render_html_body_with_options`]
-/// with the structured-warning capture of
-/// [`render_html_body_with_warnings`].
-#[must_use = "callers must handle render errors"]
-#[napi]
-pub fn render_html_body_with_warnings_and_options(
+pub fn render_html_body(
     input: String,
-    options: RenderOptions,
-) -> Result<TextRenderWithWarnings> {
-    let (config, transpose) = resolve_options(options)?;
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
+    Ok(do_render_string(
+        &input,
+        &config,
+        transpose,
+        chordsketch_render_html::render_songs_body,
+    ))
+}
+
+/// [`render_html_body`] together with the captured warnings.
+#[must_use = "callers must handle render errors"]
+#[napi]
+pub fn render_html_body_with_warnings(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<TextRenderWithWarnings, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
     let (output, warnings) = do_render_string_with_warnings(
         &input,
         &config,
         transpose,
-        chordsketch_render_html::render_songs_body_with_warnings,
+        chordsketch_render_html::render_songs_body,
     );
-    Ok(TextRenderWithWarnings { output, warnings })
+    Ok(TextRenderWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
-/// Returns the canonical chord-over-lyrics CSS that
-/// [`render_html`] / [`render_html_with_options`] embed inside
-/// `<style>`.
-///
-/// Pair with [`render_html_body`] / [`render_html_body_with_options`]
-/// when the consumer is supplying its own document envelope.
-#[must_use]
-#[napi]
-pub fn render_html_css() -> String {
-    chordsketch_render_html::render_html_css()
-}
-
-/// Variant of [`render_html_css`] that honours `settings.wraplines` from
-/// the supplied options (R6.100.0). When `wraplines` is false, the `.line`
-/// rule emits `flex-wrap: nowrap` so chord/lyric runs preserve the source
-/// line structure instead of reflowing onto subsequent rows.
-///
-/// See [`render_html_with_options`] for the `options` format.
+/// Returns the chord-over-lyrics CSS that [`render_html`] embeds inside
+/// `<style>`. When `settings.wraplines` of the configuration is false, the
+/// `.line` rule emits `flex-wrap: nowrap` so chord/lyric runs keep the source
+/// line structure.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_html_css_with_options(options: RenderOptions) -> Result<String> {
-    render_html_css_with_options_inner(options.config.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+pub fn render_html_css(
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, _) = parse_options(options)?;
+    Ok(render_html_css_inner(&config))
+}
+
+/// Result of `parseChordproWithWarnings`.
+#[napi(object)]
+pub struct ParseChordproResult {
+    /// The AST document as a JSON string.
+    pub ast: String,
+    /// Warnings of the parse.
+    pub warnings: Vec<ChordSketchWarning>,
+}
+
+/// Parse ChordPro input into the AST document, as a JSON string:
+/// `{"formatVersion":1,"songs":[...]}` with one song per `{new_song}`
+/// section.
+#[must_use = "callers must handle parse errors"]
+#[napi]
+pub fn parse_chordpro(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<String, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
+    Ok(do_parse_chordpro(&input, &config, transpose).json)
+}
+
+/// [`parse_chordpro`] together with the warnings of the parse.
+#[must_use = "callers must handle parse errors"]
+#[napi]
+pub fn parse_chordpro_with_warnings(
+    input: String,
+    #[napi(ts_arg_type = "RenderOptions | null")] options: Option<Unknown>,
+) -> Result<ParseChordproResult, ErrorCode> {
+    let (config, transpose) = parse_options(options)?;
+    let parsed = do_parse_chordpro(&input, &config, transpose);
+    Ok(ParseChordproResult {
+        ast: parsed.json,
+        warnings: binding_warnings(parsed.warnings),
+    })
 }
 
 /// A single validation issue reported by [`validate`]. Mirrors the
@@ -448,59 +514,30 @@ pub fn version() -> String {
     chordsketch_chordpro::version().to_string()
 }
 
-/// Look up an SVG chord diagram for the given chord name and
-/// instrument, mirroring the WASM `chord_diagram_svg` export
-/// added in #2164.
+/// Look up an SVG chord diagram for the given chord name and instrument.
 ///
-/// `instrument` accepts (case-insensitive): `"guitar"`,
-/// `"ukulele"` (alias `"uke"`), `"charango"`, or `"piano"` (aliases
-/// `"keyboard"`, `"keys"`). `chord` is a standard ChordPro
-/// chord name. Flat spellings are normalised to sharps via the
-/// same path the core voicing-database lookup uses.
+/// `instrument` accepts (case-insensitive): `"guitar"`, `"ukulele"` (alias
+/// `"uke"`), `"charango"`, or `"piano"` (aliases `"keyboard"`, `"keys"`).
+/// `options.defines` are song-level `{define}` voicings consulted before the
+/// built-in database, `options.orientation` is `"vertical"` (default) or
+/// `"horizontal"`, and `options.compact` renders the smaller diagram.
 ///
-/// Returns the inline SVG string, or `null` (JavaScript `null`)
-/// when the built-in voicing database has no entry for this
-/// `(chord, instrument)` pair. Hosts typically render a
-/// "chord not found" fallback for that case.
+/// Returns the inline SVG string, or `null` when there is no voicing for this
+/// `(chord, instrument)` pair.
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when
-/// `instrument` is not one of the supported values.
+/// Throws `UnknownInstrument` when `instrument` is not one of the supported
+/// values and `InvalidArgument` for malformed `options`.
 #[must_use = "callers must handle the unknown-instrument error"]
-#[napi]
-pub fn chord_diagram_svg(chord: String, instrument: String) -> Result<Option<String>> {
-    chord_diagram_svg_inner(&chord, &instrument, &[])
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
-}
-
-/// Like [`chord_diagram_svg`], but consults song-level
-/// `{define}` voicings before falling back to the built-in
-/// voicing database. `defines` is a list of `[name, raw]`
-/// tuples — `raw` is the directive body (e.g.
-/// `"base-fret 1 frets 3 3 0 0 1 3"`). Mirrors
-/// `chordsketch_chordpro::lookup_diagram`'s
-/// "song-level defines take priority" rule so user-defined
-/// chords show up here exactly like the Rust HTML renderer's
-/// `<section class="chord-diagrams">` block. Sister-site to
-/// the wasm `chordDiagramSvgWithDefines` and FFI
-/// `chord_diagram_svg_with_defines` exports.
-///
-/// # Errors
-///
-/// Returns a napi `Error` with status `InvalidArg` when
-/// `instrument` is not one of the supported values.
-#[must_use = "callers must handle the unknown-instrument error"]
-#[napi(js_name = "chordDiagramSvgWithDefines")]
-pub fn chord_diagram_svg_with_defines(
+#[napi(js_name = "chordDiagramSvg")]
+pub fn chord_diagram_svg(
     chord: String,
     instrument: String,
-    defines: Vec<Vec<String>>,
-) -> Result<Option<String>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
-    chord_diagram_svg_inner(&chord, &instrument, &pairs)
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
+    #[napi(ts_arg_type = "ChordDiagramOptions | null")] options: Option<Unknown>,
+) -> Result<Option<String>, ErrorCode> {
+    let options = parse_chord_diagram_options(options)?;
+    chord_diagram_svg_inner(&chord, &instrument, &options).map_err(js_error)
 }
 
 /// Constituent pitches of a chord as MIDI note numbers, for driving an
@@ -522,34 +559,28 @@ pub fn chord_pitches(chord: String) -> Option<Buffer> {
 /// MIDI note numbers **sounded** by the chord diagram drawn for
 /// `(chord, instrument)` — for auditioning a diagram as exactly the shape it
 /// depicts, rather than the instrument-agnostic block voicing
-/// [`chord_pitches`] returns from the chord *name* (#2736).
+/// [`chord_pitches`] returns from the chord *name*.
 ///
-/// Fretted instruments (`"guitar"`, `"ukulele"` / `"uke"`, `"charango"`) return one pitch
-/// per non-muted string in string (strum) order, keeping octave doublings;
-/// keyboard instruments (`"piano"`, `"keyboard"`, `"keys"`) return the
-/// highlighted keys. `defines` is the same `[name, raw]` tuple list
-/// [`chord_diagram_svg_with_defines`] accepts (ignored for keyboard, matching
-/// the SVG path). The accepted instrument set is the same as
-/// [`chord_diagram_svg_with_defines`]'s; any other instrument returns `null`.
-/// Also `null` when no diagram is available for the chord.
-///
-/// Thin wrapper over the pure-Rust `diagram_pitches_inner`. Sister-site to the
-/// wasm `diagramPitches` export and the FFI `diagram_pitches` function.
+/// Fretted instruments return one pitch per non-muted string in string (strum)
+/// order, keeping octave doublings; keyboard instruments return the
+/// highlighted keys. `options.defines` is the same list [`chord_diagram_svg`]
+/// accepts (ignored for keyboard, matching the SVG path). Returns `null` when
+/// no diagram is available.
 ///
 /// # Errors
 ///
-/// Returns a napi `Error` with status `InvalidArg` when `defines` is not a
-/// list of `[name, raw]` pairs.
+/// Throws `UnknownInstrument` for an unsupported instrument and
+/// `InvalidArgument` for malformed `options`.
 #[must_use = "callers must handle the invalid-defines error"]
 #[napi(js_name = "diagramPitches")]
 pub fn diagram_pitches(
     chord: String,
     instrument: String,
-    defines: Vec<Vec<String>>,
-) -> Result<Option<Buffer>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
-    Ok(diagram_pitches_inner(&chord, &instrument, &pairs).map(Buffer::from))
+    #[napi(ts_arg_type = "DiagramPitchesOptions | null")] options: Option<Unknown>,
+) -> Result<Option<Buffer>, ErrorCode> {
+    let defines = parse_diagram_pitches_options(options)?;
+    let pitches = diagram_pitches_inner(&chord, &instrument, &defines).map_err(js_error)?;
+    Ok(pitches.map(Buffer::from))
 }
 
 /// One staff-placed chord tone. Mirrors the `StaffNote` interface in
@@ -635,60 +666,18 @@ pub fn key_tonic_triad(key: String) -> Option<Buffer> {
     key_tonic_triad_inner(&key).map(Buffer::from)
 }
 
-/// Variant of [`chord_diagram_svg`] that takes a diagram orientation as
-/// an optional string (#2572).
-///
-/// `orientation` accepts `"vertical"` (default) or `"horizontal"`
-/// (case-insensitive). Horizontal mode is reader-view only
-/// (high pitch on top). `None` and unrecognised values fall back to the default.
-///
-/// # Errors
-///
-/// Returns a napi `Error` with status `InvalidArg` when `instrument` is
-/// not one of the supported values.
-#[must_use = "callers must handle the unknown-instrument error"]
-#[napi(js_name = "chordDiagramSvgWithOrientation")]
-pub fn chord_diagram_svg_with_orientation(
-    chord: String,
-    instrument: String,
-    orientation: Option<String>,
-) -> Result<Option<String>> {
-    chord_diagram_svg_inner_with_orientation(&chord, &instrument, &[], orientation.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
-}
-
-/// Combination of [`chord_diagram_svg_with_defines`] and
-/// [`chord_diagram_svg_with_orientation`] (#2572).
-///
-/// # Errors
-///
-/// Same as [`chord_diagram_svg_with_defines`].
-#[must_use = "callers must handle the unknown-instrument error"]
-#[napi(js_name = "chordDiagramSvgWithDefinesOrientation")]
-pub fn chord_diagram_svg_with_defines_orientation(
-    chord: String,
-    instrument: String,
-    defines: Vec<Vec<String>>,
-    orientation: Option<String>,
-) -> Result<Option<String>> {
-    let pairs =
-        validate_defines_pairs(defines).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
-    chord_diagram_svg_inner_with_orientation(&chord, &instrument, &pairs, orientation.as_deref())
-        .map_err(|msg| Error::new(Status::InvalidArg, msg))
-}
-
 /// Structured result for ChordPro ↔ iReal Pro conversions
 /// (#2067 Phase 1).
 ///
 /// Mirrors the FFI / WASM `ConversionWithWarnings` shape so every
 /// binding exposes the same surface: `output` is the converted
-/// string, `warnings` is a list of human-readable diagnostics.
+/// string, `warnings` is a list of [`ChordSketchWarning`] records.
 #[napi(object)]
 pub struct ConversionWithWarnings {
     /// Converted output string.
     pub output: String,
     /// Warnings captured during conversion.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ChordSketchWarning>,
 }
 
 /// Convert a ChordPro source string into an `irealb://` URL
@@ -699,14 +688,16 @@ pub struct ConversionWithWarnings {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the converter
+/// Throws `ConversionFailed` when the converter
 /// surfaces a [`chordsketch_convert::ConversionError`].
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarnings> {
-    let (output, warnings) = do_convert_chordpro_to_irealb(&input)
-        .map_err(|reason| Error::new(Status::GenericFailure, reason))?;
-    Ok(ConversionWithWarnings { output, warnings })
+pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
+    let (output, warnings) = do_convert_chordpro_to_irealb(&input).map_err(js_error)?;
+    Ok(ConversionWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Convert an `irealb://` URL into rendered ChordPro text
@@ -718,14 +709,16 @@ pub fn convert_chordpro_to_irealb(input: String) -> Result<ConversionWithWarning
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWarnings> {
-    let (output, warnings) = do_convert_irealb_to_chordpro_text(&input)
-        .map_err(|reason| Error::new(Status::GenericFailure, reason))?;
-    Ok(ConversionWithWarnings { output, warnings })
+pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWarnings, ErrorCode> {
+    let (output, warnings) = do_convert_irealb_to_chordpro_text(&input).map_err(js_error)?;
+    Ok(ConversionWithWarnings {
+        output,
+        warnings: binding_warnings(warnings),
+    })
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style SVG chart
@@ -737,48 +730,39 @@ pub fn convert_irealb_to_chordpro_text(input: String) -> Result<ConversionWithWa
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload.
 #[must_use = "callers must handle conversion errors"]
 #[napi]
-pub fn render_ireal_svg(input: String) -> Result<String> {
-    do_render_ireal_svg(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn render_ireal_svg(input: String) -> Result<String, ErrorCode> {
+    do_render_ireal_svg(&input).map_err(js_error)
 }
 
-/// Parse an `irealb://` URL into an AST-shaped JSON string
-/// (#2067 Phase 2b).
-///
-/// The returned JSON object mirrors the `IrealSong` AST in
-/// `chordsketch-ireal`. Pair with [`serialize_irealb`] for the
-/// inverse direction. Field additions are non-breaking; field
-/// removals or renames require a major version bump.
+/// Parse an `irealb://` or `irealbook://` URL into the iReal document, as a
+/// JSON string: `{"formatVersion":1,"name":..,"songs":[...]}`. Every song of
+/// a collection is kept, and `name` is the playlist name or `null`.
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
-/// valid `irealb://` payload.
+/// Throws `ConversionFailed` when the input is not a valid URL of either kind.
 #[must_use = "callers must handle parse errors"]
 #[napi]
-pub fn parse_irealb(input: String) -> Result<String> {
-    do_parse_irealb(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn parse_irealb(input: String) -> Result<String, ErrorCode> {
+    do_parse_irealb(&input).map_err(js_error)
 }
 
-/// Serialize an AST-shaped JSON string into an `irealb://` URL
-/// (#2067 Phase 2b).
-///
-/// The input must match the JSON shape produced by
-/// [`parse_irealb`]. Round-trip identity is guaranteed for any
-/// JSON `parse_irealb` produced on the same library version.
+/// Serialize a document of the shape [`parse_irealb`] returns into a URL:
+/// `irealb://` for one unnamed song, `irealbook://` otherwise. Members the
+/// format does not define are ignored.
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the input is not
-/// valid JSON or does not match the AST shape (missing required
-/// fields, out-of-range values).
+/// Throws `InvalidArgument` when `formatVersion` is missing or unsupported,
+/// and `ConversionFailed` when the input is otherwise not such a document.
 #[must_use = "callers must handle serialization errors"]
 #[napi]
-pub fn serialize_irealb(input: String) -> Result<String> {
-    do_serialize_irealb(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))
+pub fn serialize_irealb(input: String) -> Result<String, ErrorCode> {
+    do_serialize_irealb(&input).map_err(js_error)
 }
 
 /// Render an `irealb://` URL as an iReal Pro-style PNG image
@@ -791,14 +775,13 @@ pub fn serialize_irealb(input: String) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload, or when the underlying rasteriser
 /// fails.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_ireal_png(input: String) -> Result<Buffer> {
-    let bytes =
-        do_render_ireal_png(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn render_ireal_png(input: String) -> Result<Buffer, ErrorCode> {
+    let bytes = do_render_ireal_png(&input).map_err(js_error)?;
     Ok(bytes.into())
 }
 
@@ -811,13 +794,64 @@ pub fn render_ireal_png(input: String) -> Result<Buffer> {
 ///
 /// # Errors
 ///
-/// Rejects with status `GenericFailure` when the URL is not a
+/// Throws `ConversionFailed` when the URL is not a
 /// valid `irealb://` payload, or when the underlying converter
 /// fails.
 #[must_use = "callers must handle render errors"]
 #[napi]
-pub fn render_ireal_pdf(input: String) -> Result<Buffer> {
-    let bytes =
-        do_render_ireal_pdf(&input).map_err(|reason| Error::new(Status::GenericFailure, reason))?;
+pub fn render_ireal_pdf(input: String) -> Result<Buffer, ErrorCode> {
+    let bytes = do_render_ireal_pdf(&input).map_err(js_error)?;
     Ok(bytes.into())
+}
+
+/// Return the typography spans of a chord given as AST JSON, as a JSON string.
+///
+/// # Errors
+///
+/// Throws `InvalidArgument` when `chord_json` is not valid AST-shaped JSON.
+#[must_use = "callers must handle JSON-shape errors"]
+#[napi(js_name = "chordTypography")]
+pub fn chord_typography(chord_json: String) -> Result<String, ErrorCode> {
+    do_chord_typography(&chord_json).map_err(js_error)
+}
+
+/// A single directive-catalog entry returned by `listDirectives`.
+#[napi(object)]
+pub struct DirectiveInfo {
+    /// Canonical directive name.
+    pub name: String,
+    /// Recognised aliases.
+    pub aliases: Vec<String>,
+    /// `"none"`, `"freeform"` or `"enum"`.
+    #[napi(ts_type = "\"none\" | \"freeform\" | \"enum\"")]
+    pub value_kind: String,
+    /// Allowed values when `value_kind` is `"enum"`; empty otherwise.
+    pub values: Vec<String>,
+    /// One-line summary of the directive.
+    pub summary: String,
+}
+
+/// Return the ChordPro directive catalog.
+#[must_use]
+#[napi(js_name = "listDirectives")]
+pub fn list_directives() -> Vec<DirectiveInfo> {
+    chordsketch_chordpro::directive_catalog::directives()
+        .iter()
+        .map(|d| DirectiveInfo {
+            name: d.name.to_string(),
+            aliases: d.aliases.iter().map(|a| (*a).to_string()).collect(),
+            value_kind: d.value.name().to_string(),
+            values: d.value.values().iter().map(|v| (*v).to_string()).collect(),
+            summary: d.summary.to_string(),
+        })
+        .collect()
+}
+
+/// Return the allowed values of an enum-valued directive (alias-aware), or
+/// `null` for other directives and unknown names.
+#[must_use]
+#[napi(js_name = "directiveValueOptions")]
+pub fn directive_value_options(name: String) -> Option<Vec<String>> {
+    chordsketch_chordpro::directive_catalog::directive_value_options(&name)
+        .map(|values| values.iter().map(|v| (*v).to_string()).collect())
 }

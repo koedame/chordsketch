@@ -1,6 +1,6 @@
 {
   "name": "@chordsketch/vue",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Vue 3 components for embedding ChordPro previews, editors and chord diagrams, powered by @chordsketch/wasm",
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,16 @@
       "require": {
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
+      }
+    },
+    "./pdf": {
+      "import": {
+        "types": "./dist/pdf.d.ts",
+        "default": "./dist/pdf.js"
+      },
+      "require": {
+        "types": "./dist/pdf.d.cts",
+        "default": "./dist/pdf.cjs"
       }
     },
     "./styles.css": "./dist/styles.css",
@@ -56,7 +66,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@chordsketch/wasm-export": "^0.11.0",
+    "@chordsketch/wasm-export": "^0.12.0",
     "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
@@ -65,7 +75,7 @@
     }
   },
   "dependencies": {
-    "@chordsketch/wasm": "^0.11.0"
+    "@chordsketch/wasm": "^0.12.0"
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
@@ -83,7 +93,7 @@
     "access": "public"
   },
   "overrides": {
-    "glob": "^14.0.6",
-    "minimatch": "^11.0.10"
+    "glob": "^15.0.14",
+    "minimatch": "^11.0.31"
   }
 }

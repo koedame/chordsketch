@@ -98,6 +98,10 @@ jobs:
         run: npm test
         working-directory: packages/vscode-extension
 
+      # The completion integration test starts the real language server.
+      - name: Build chordsketch-lsp
+        run: cargo build --locked -p chordsketch-lsp
+
       # Extension-host integration tests via @vscode/test-cli. Runs after
       # the composite's build so the compiled `dist/extension.js` is available for
       # the extension development host to load; that build is
@@ -186,7 +190,7 @@ jobs:
     # `workflow_dispatch` path, where the matrix can be re-run piecemeal.
     #
     # `inputs.tag` is the publish-mode discriminator; see the sister comment
-    # on napi.yml's `upload-release-tarballs` for why the event name cannot
+    # on napi.yml's `stage-release-tarballs` for why the event name cannot
     # be used under `workflow_call`.
     if: inputs.tag != ''
     needs: [targets]

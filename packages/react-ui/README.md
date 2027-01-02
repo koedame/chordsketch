@@ -56,7 +56,7 @@ All components are pure class composition over the canonical design-system class
 | `<Checkbox>` / `<Radio>` | `<label>` | Hidden native input + custom `.box`; pass `label`. |
 | `<Switch>` | `<label>` | Toggle switch; pass `label`. |
 | `<Segmented>` | `<div role="group">` | Single-select button group; `options`, `value`, `onValueChange`, `ariaLabel`. |
-| `version` | `string` | The installed package version. |
+| `version()` | `() => string` | The installed package version. |
 
 ## Chrome & layout (CSS only)
 

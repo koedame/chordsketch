@@ -416,13 +416,12 @@ The core parsers and renderers are available as separate library crates,
 one set per format. ChordPro:
 
 ```rust
-use chordsketch_chordpro::parse;
-use chordsketch_render_text::render_song;
+use chordsketch_chordpro::RenderOptions;
+use chordsketch_render_text::render;
 
 let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-let song = parse(input).unwrap();
-let text = render_song(&song);
-println!("{text}");
+let result = render(input, &RenderOptions::new()).expect("input within the size limit");
+println!("{}", result.output);
 ```
 
 iReal Pro:
@@ -445,7 +444,7 @@ workflow — no Rust toolchain required:
 ```yaml
 - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-- uses: koedame/chordsketch/packages/github-action@v0.9.1
+- uses: koedame/chordsketch/packages/github-action@v0.12.0
   id: render
   with:
     input: songs/setlist.cho
@@ -482,7 +481,9 @@ reference and additional examples.
 - Delegate environments (ABC, Lilypond, SVG, textblock)
 - Conditional directive selectors (instrument, user)
 - Multi-song files (`{new_song}`)
-- Font, size, and color directives
+- Font, size, and color directives for lyrics, chords, titles, section labels
+  and tab / grid / chorus sections (PDF applies size and color, not font names;
+  see [known deviations](docs/known-deviations.md#font-size-and-colour-directives))
 - Image directive
 - Multi-page PDF with page control
 - Audible preview in the React components: with chord audio switched on,
@@ -541,8 +542,7 @@ reference and additional examples.
 | [`chordsketch-render-pdf`](crates/render-pdf) | ChordPro PDF renderer |
 | [`chordsketch-ireal`](crates/ireal) | iReal Pro AST and `irealb://` URL parser / serializer (zero external dependencies) |
 | [`chordsketch-render-ireal`](crates/render-ireal) | iReal Pro chart renderer (SVG / PNG / PDF) |
-| [`chordsketch-convert`](crates/convert) | Bidirectional ChordPro ↔ iReal Pro converter |
-| [`chordsketch-convert-musicxml`](crates/convert-musicxml) | MusicXML ↔ ChordPro bidirectional converter |
+| [`chordsketch-convert`](crates/convert) | Converters between ChordPro, iReal Pro and MusicXML |
 | [`chordsketch-wasm`](crates/wasm) | WebAssembly bindings via wasm-bindgen |
 | [`chordsketch-ffi`](crates/ffi) | UniFFI bindings for Python, Ruby, Swift, and Kotlin |
 | [`chordsketch-napi`](crates/napi) | Native Node.js addon via napi-rs |
@@ -579,7 +579,7 @@ reference and additional examples.
 
 ## Migration Guides
 
-- [v0.12.0 — Rust API without internals, MusicXML minor-key `<fifths>` values](docs/migration/v0.12.md)
+- [v0.12.0 — Rust API without internals, MusicXML minor-key `<fifths>` values, stacked `{transpose}`, parse-to-AST sounding keys](docs/migration/v0.12.md)
 - [v0.10.0 — external notation tools off by default, exit codes](docs/migration/v0.10.md)
 - [v0.3.0 — `chordsketch-core` → `chordsketch-chordpro` rename](docs/migration/v0.3.md)
 
@@ -647,7 +647,7 @@ directory, so a package you download carries its own copy.
 | `packages/playground/` (the web playground) | [AGPL-3.0-only](packages/playground/LICENSE) |
 | `packages/ui-irealb-editor/` (the iReal Pro editor the playground and the desktop app embed) | [AGPL-3.0-only](packages/ui-irealb-editor/LICENSE) |
 | `crates/`, the other `packages/`, `syntaxes/`, `design-system/`, `docs/`, `scripts/`, `packaging/` | [MIT](LICENSE) |
-| The Bravura music font glyphs (`chordsketch-render-html`, `chordsketch-render-ireal`, `@chordsketch/react`) and the Noto Sans CJK JP subset (`chordsketch-render-pdf`) | [SIL OFL 1.1](NOTICE) — any crate or package that embeds one of these fonts, directly or by depending on one of these crates, declares `MIT AND OFL-1.1` |
+| The Bravura music font glyphs (`chordsketch-render-html`, `chordsketch-render-ireal`, `@chordsketch/react`), the Noto Sans CJK JP subset (`chordsketch-render-pdf`) and the Roboto and Source Serif 4 subsets (`chordsketch-render-ireal`) | [SIL OFL 1.1](NOTICE) — a crate or library package whose published files contain one of these fonts declares `MIT AND OFL-1.1`. One that only depends on such a crate or package declares `MIT` (the `chordsketch` CLI, the MCP server, `@chordsketch/vue` and `@chordsketch/svelte`, for example), and the fonts it pulls in keep their own licence |
 
 `@chordsketch/react` and the other published libraries are MIT, so you can
 embed them in a closed-source product. The desktop app, the playground and

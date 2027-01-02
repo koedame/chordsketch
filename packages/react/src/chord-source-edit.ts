@@ -37,11 +37,194 @@ export const CAPO_MIN = 0;
 /** Maximum capo fret position the `<Capo>` control emits. */
 export const CAPO_MAX = 12;
 
-// Matches `{capo: N}` (or `{capo:-N}`) with optional whitespace
-// around the value and an optional trailing newline. The trailing
-// newline is captured so removal does not leave a blank line where
-// the directive used to be.
-const CAPO_DIRECTIVE_RE = /\{capo:\s*(-?\d+)\s*\}\s*\n?/;
+// The capo and key helpers read directives the way the core parser does,
+// so that what they report and rewrite is what the preview renders:
+// a directive is a `{…}` group at the start of a line (or following
+// another directive there), and the body of a tab, grid or delegate
+// section is plain text. The parser's AST carries no line positions,
+// which is why the source is scanned here.
+const VERBATIM_START_RE =
+  /^(?:start_of_(tab|grid|abc|ly|svg|textblock|musicxml)|so([tg]))(?:-[^-]+)?$/;
+const SECTION_START_RE = /^(?:start_of_.+|so[cvbtg])$/;
+const SECTION_END_RE = /^(?:end_of_.+|eo[cvbtg])$/;
+const SINGLE_VALUE_METADATA =
+  'title|t|album|year|capo|sorttitle|sortartist|copyright|duration'.split('|');
+const METADATA = [
+  ...SINGLE_VALUE_METADATA,
+  ...'subtitle|st|artist|composer|lyricist|key|tempo|time|arranger|tag'.split('|'),
+];
+const SELECTOR_RE = new RegExp(
+  `^(meta|${METADATA.join('|')}|(?:start|end)_of_.+|[se]o[cvbtg])-([^-]+)$`,
+);
+
+/** A directive in the source: its 0-indexed line and the span of `{…}`. */
+interface SourceDirective {
+  line: number;
+  start: number;
+  end: number;
+  /** Lower-cased; for `{meta: KEY VALUE}` this is `KEY`. */
+  name: string;
+  isMeta: boolean;
+  /** The suffix that limits the directive, `piano` in `{capo-piano: 2}`. */
+  selector: string | null;
+  value: string | null;
+}
+
+/** The end of the `{…}` group that opens at `start`, or -1 when none does. */
+function directiveEnd(text: string, start: number): number {
+  if (text[start] !== '{') return -1;
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '}') return i + 1;
+  }
+  return -1;
+}
+
+function sourceDirectives(source: string): SourceDirective[] {
+  const found: SourceDirective[] = [];
+  let verbatim: string | null = null;
+  source.split('\n').forEach((text, line) => {
+    let start = line === 0 && text.startsWith('\uFEFF') ? 1 : 0;
+    for (;;) {
+      const end = directiveEnd(text, start);
+      if (end === -1) return;
+      const inner = text.slice(start + 1, end - 1);
+      const colon = inner.indexOf(':');
+      let name = (colon === -1 ? inner : inner.slice(0, colon)).trim().toLowerCase();
+      let value = colon === -1 ? null : inner.slice(colon + 1).trim();
+
+      if (verbatim !== null) {
+        const short = verbatim === 'tab' ? 'eot' : verbatim === 'grid' ? 'eog' : null;
+        if (name !== `end_of_${verbatim}` && name !== short) return;
+        verbatim = null;
+      }
+
+      // The colon-less attribute form, `{capo 2}`.
+      const space = name.search(/\s/);
+      if (space !== -1) {
+        value ??= (colon === -1 ? inner.trim() : name).slice(space).trim();
+        name = name.slice(0, space);
+      }
+
+      const section = VERBATIM_START_RE.exec(name);
+      if (section !== null) {
+        verbatim = section[1] ?? (section[2] === 't' ? 'tab' : 'grid');
+      }
+
+      const selected = SELECTOR_RE.exec(name);
+      const selector = selected?.[2] ?? null;
+      name = selected?.[1] ?? name;
+
+      const isMeta = name === 'meta';
+      if (isMeta && value !== null) {
+        const gap = value.search(/\s/);
+        name = (gap === -1 ? value : value.slice(0, gap)).toLowerCase();
+        value = gap === -1 ? null : value.slice(gap).trim();
+      }
+
+      found.push({ line, start, end, name, isMeta, selector, value });
+      start = end;
+    }
+  });
+  return found;
+}
+
+/** `{new_song}` / `{ns}`, matched the way the core splits a source into songs. */
+const NEW_SONG_RE = /^\{\s*(?:new_song|ns)\s*(?::.*)?\}$/i;
+
+/** The text of each song of `source` and the 1-indexed line it starts on. */
+function sourceSongs(source: string): { text: string; firstLine: number }[] {
+  const lines = source.split('\n');
+  const songs: { text: string; firstLine: number }[] = [];
+  let start = 0;
+  lines.forEach((line, i) => {
+    if (!NEW_SONG_RE.test(line.trim())) return;
+    songs.push({ text: lines.slice(start, i).join('\n'), firstLine: start + 1 });
+    start = i + 1;
+  });
+  songs.push({ text: lines.slice(start).join('\n'), firstLine: start + 1 });
+  return songs;
+}
+
+const DEFAULT_INSTRUMENT = 'guitar';
+
+interface SelectedDirective extends SourceDirective {
+  applies: boolean;
+  dependsOnSelector: boolean;
+}
+
+function songInstrument(song: readonly SourceDirective[]): string {
+  const named = song.filter(
+    (d) => d.name === '+config.instrument.type' && !d.isMeta && d.value !== null,
+  );
+  const value = named[named.length - 1]?.value ?? '';
+  return value.replace(/^(["'])(.*)\1$/, '$2').trim().toLowerCase() || DEFAULT_INSTRUMENT;
+}
+
+function isTrue(value: string | undefined): boolean {
+  return value !== undefined && !/^(?:0|false|null|no|none|off)?$/i.test(value.trim());
+}
+
+/** Which directives of one song apply, decided as the core's
+ * `SelectorContext::filter_song` (`crates/chordpro/src/selector.rs`) does. */
+function resolveSelectors(song: readonly SourceDirective[]): SelectedDirective[] {
+  const instrument = songInstrument(song);
+  const metadata = new Map<string, string>();
+  let ignoredDepth = 0;
+  let selectorDepth = 0;
+  return song.map((d) => {
+    const selected = d.selector?.replace(/!$/, '') ?? null;
+    const applies =
+      ignoredDepth === 0 &&
+      (selected === null ||
+        (selected === instrument || isTrue(metadata.get(selected))) !== d.selector!.endsWith('!'));
+    const dependsOnSelector = selectorDepth > 0 || selected !== null;
+    if (!d.isMeta && SECTION_START_RE.test(d.name)) {
+      if (!applies) ignoredDepth += 1;
+      if (dependsOnSelector) selectorDepth += 1;
+    } else if (!d.isMeta && SECTION_END_RE.test(d.name)) {
+      if (ignoredDepth > 0) ignoredDepth -= 1;
+      if (selectorDepth > 0) selectorDepth -= 1;
+    }
+    if (applies && d.value !== null && (d.isMeta || METADATA.includes(d.name))) {
+      const item = d.name === 't' ? 'title' : d.name === 'st' ? 'subtitle' : d.name;
+      if (SINGLE_VALUE_METADATA.includes(d.name) || !metadata.has(item)) {
+        metadata.set(item, d.value);
+      }
+    }
+    return { ...d, applies, dependsOnSelector };
+  });
+}
+
+function directivesBySong(source: string): SelectedDirective[][] {
+  return sourceSongs(source).map(({ text, firstLine }) =>
+    resolveSelectors(sourceDirectives(text)).map((d) => ({ ...d, line: d.line + firstLine - 1 })),
+  );
+}
+
+/** The `{capo}` directives that apply in the last song that has one; the
+ * last of them takes effect. */
+function appliedCapos(source: string): SelectedDirective[] {
+  const songs = directivesBySong(source).map((song) =>
+    song.filter((d) => d.name === 'capo' && d.value !== null && d.applies),
+  );
+  return songs.filter((capos) => capos.length > 0).pop() ?? [];
+}
+
+/** The effective `{capo}` value as written, or `null` when it is not a
+ * non-negative integer (or there is no directive). */
+function writtenCapo(source: string): number | null {
+  const capos = appliedCapos(source);
+  return capoNumber(capos[capos.length - 1]?.value);
+}
+
+function capoNumber(value: string | null | undefined): number | null {
+  return value != null && /^\+?\d+$/.test(value) ? Number(value) : null;
+}
+
+function capoOffset(capo: number | null): number {
+  return capo === null || capo < 1 || capo > 24 ? 0 : capo;
+}
 
 // Anchor for inserting a new `{capo: N}` next to the other top-of-
 // document metadata directives. We slot it AFTER any run of
@@ -49,7 +232,7 @@ const CAPO_DIRECTIVE_RE = /\{capo:\s*(-?\d+)\s*\}\s*\n?/;
 // `{time}` at the very top of the source, so a freshly inserted
 // capo keeps the metadata block contiguous instead of landing
 // inside the lyrics.
-const CAPO_ANCHOR_RE = /^(\{(?:title|subtitle|artist|key|tempo|time)[^}]*\}\s*\n)+/;
+const CAPO_ANCHOR_RE = /^(\{(?:title|subtitle|artist|key|tempo|time)[^}]*\}\s*\n)+/i;
 
 /** Characters that would corrupt the ChordPro source structure when
  * interpolated into a `[chord]` token. Shared by every chord-writing
@@ -111,17 +294,13 @@ function clampInt(n: number, min: number, max: number): number {
  * source cannot make the `<Capo>` control display a value its
  * `+` / `−` buttons would refuse to emit.
  *
- * Only the first `{capo}` occurrence is honoured — a second
- * directive mid-document is ignored (ChordPro's reference
- * implementation treats `{capo}` as song metadata, so multiple
- * declarations have no defined meaning).
+ * The last `{capo}` that applies is honoured. A selector is resolved for
+ * the instrument `{+config.instrument.type: …}` names, else for a guitar;
+ * an instrument the host configures is not visible here.
  */
 export function readCapo(source: string): number {
-  const match = source.match(CAPO_DIRECTIVE_RE);
-  if (!match) return CAPO_MIN;
-  const n = parseInt(match[1], 10);
-  if (!Number.isFinite(n) || n < 0) return CAPO_MIN;
-  return clampInt(n, CAPO_MIN, CAPO_MAX);
+  const n = writtenCapo(source);
+  return n === null ? CAPO_MIN : clampInt(n, CAPO_MIN, CAPO_MAX);
 }
 
 /**
@@ -144,44 +323,88 @@ export function readCapo(source: string): number {
  * @see chordSourceEditableUnderTranspose for the gate that consumes this.
  */
 export function capoTransposeOffset(source: string): number {
-  const match = source.match(CAPO_DIRECTIVE_RE);
-  if (!match) return 0;
-  const n = parseInt(match[1], 10);
-  if (!Number.isInteger(n) || n < 1 || n > 24) return 0;
-  return n;
+  return capoOffset(writtenCapo(source));
+}
+
+const DIRECTIVE_RE = /\{([^{}]*)\}/g;
+const TRANSPOSE_VALUE_RE = /^([+-]?\d+)(s|#|♯|f|b|♭|k)?$/;
+
+/** Every directive in `source`, split into name and value as the core does. */
+function directives(source: string): { name: string; value: string }[] {
+  return [...source.matchAll(DIRECTIVE_RE)].map(([, inner]) => {
+    const colon = inner.indexOf(':');
+    const head = (colon === -1 ? inner : inner.slice(0, colon)).trim();
+    const space = head.search(/\s/);
+    const name = space === -1 ? head : head.slice(0, space);
+    const value = colon === -1 ? head.slice(name.length) : inner.slice(colon + 1);
+    return { name: name.toLowerCase(), value: value.trim() };
+  });
+}
+
+function configTransposeOffset(source: string): number {
+  const last = directives(source)
+    .filter(({ name }) => name === '+config.settings.transpose')
+    .pop();
+  const n = Math.trunc(Number(last?.value ?? 0));
+  return Number.isNaN(n) ? 0 : clampInt(n, -128, 127);
+}
+
+/** A `{transpose}` value as the core reads it: unreadable counts as 0. */
+function readTransposeValue(raw: string): { semitones: number; forced: boolean } {
+  const match = raw.match(TRANSPOSE_VALUE_RE);
+  const semitones = match ? Number(match[1]) : 0;
+  if (!match || semitones < -128 || semitones > 127) return { semitones: 0, forced: false };
+  return { semitones, forced: match[2] !== undefined && match[2] !== 'k' };
 }
 
 /**
  * Whether source-coordinate chord editing is safe for `source` under a
  * given CLI `transpose`. Editing rewrites the raw `[chord]` tokens by
- * source column, but the wasm parse path transposes the AST in place —
- * folding `{capo}` into the effective transpose — so under a
- * non-zero **effective** transpose the rendered chord names are the
- * transposed spelling, not the raw source, and editing by source
- * coordinates would corrupt the song.
+ * source column, but the wasm parse path transposes the AST in place, so
+ * wherever chords are moved or respelled the rendered names are not the
+ * raw source, and editing by source coordinates would corrupt the song.
  *
- * Effective transpose mirrors the core's `effective_transpose(0, cli,
- * capo)`: `cli_transpose − capoTransposeOffset(source)`. Editing is safe
- * exactly when that is `0` (including coincidental cancellation such as
- * `transpose +2` with `{capo: 2}`, a genuine no-op transpose). The file
- * `{transpose}` directive is intentionally excluded because the wasm
- * parse path itself does not fold it (see `do_parse_chordpro`).
+ * Editing is safe when no position of any song is transposed: for every
+ * song, `{+config.settings.transpose}` plus `transpose` minus its capo comes
+ * to `0`, and every `{transpose}` value, which stacks on top of that, is `0`
+ * without an `s` / `f` suffix. In a song with selectors, such as
+ * `{capo-ukulele: 2}`, this has to hold whichever of them match.
  */
 export function chordSourceEditableUnderTranspose(
   source: string,
   transpose: number | undefined,
 ): boolean {
-  return (transpose ?? 0) - capoTransposeOffset(source) === 0;
+  return sourceSongs(source).every(({ text }) => isSongUntransposed(text, transpose));
+}
+
+/** Every offset a capo of `source` can have, whichever selectors match. */
+function possibleCapoOffsets(source: string): number[] {
+  const capos = directivesBySong(source)
+    .flat()
+    .filter((d) => d.name === 'capo' && d.value !== null);
+  if (!capos.some((c) => c.dependsOnSelector)) return [capoTransposeOffset(source)];
+  return [0, ...capos.map(({ value }) => capoOffset(capoNumber(value)))];
+}
+
+function isSongUntransposed(source: string, transpose: number | undefined): boolean {
+  const shift = configTransposeOffset(source) + (transpose ?? 0);
+  if (possibleCapoOffsets(source).some((capo) => capo !== shift)) return false;
+  return directives(source)
+    .filter(({ name }) => name === 'transpose' || name.startsWith('transpose-'))
+    .every(({ value }) => {
+      const { semitones, forced } = readTransposeValue(value);
+      return !forced && semitones === 0;
+    });
 }
 
 /**
  * Round-trip a capo value into a ChordPro source string.
  *
- * - When `capo === 0`, any existing `{capo: N}` directive is
- *   removed (including the trailing newline). A source that
- *   never had a `{capo}` directive is returned unchanged.
- * - When `capo !== 0` and a directive already exists, the value
- *   is replaced in place.
+ * - When `capo === 0`, the `{capo}` directives of the song holding the
+ *   effective one are removed, each with its line when nothing else is
+ *   on it. A source without a `{capo}` directive is returned unchanged.
+ * - When `capo !== 0` and a directive exists, the effective (last) one
+ *   is rewritten as `{capo: N}`; nothing else changes.
  * - When `capo !== 0` and no directive exists, a new
  *   `{capo: N}\n` line is inserted **after** the run of top-of-
  *   document metadata directives (`{title}` / `{subtitle}` /
@@ -194,11 +417,28 @@ export function chordSourceEditableUnderTranspose(
  */
 export function setCapoInSource(source: string, capo: number): string {
   const clamped = clampInt(Math.trunc(capo), CAPO_MIN, CAPO_MAX);
-  const directive = clamped === CAPO_MIN ? '' : `{capo: ${clamped}}\n`;
-  if (CAPO_DIRECTIVE_RE.test(source)) {
-    return source.replace(CAPO_DIRECTIVE_RE, directive);
+  const capos = appliedCapos(source);
+  const effective = capos[capos.length - 1];
+  if (effective !== undefined) {
+    const lines = source.split('\n');
+    if (clamped !== CAPO_MIN) {
+      const text = lines[effective.line]!;
+      const name = effective.selector === null ? 'capo' : `capo-${effective.selector}`;
+      lines[effective.line] =
+        `${text.slice(0, effective.start)}{${name}: ${clamped}}${text.slice(effective.end)}`;
+    } else {
+      // Removing only the last one would bring an earlier one into effect.
+      for (const capo of capos.reverse()) {
+        const text = lines[capo.line]!;
+        const rest = text.slice(0, capo.start) + text.slice(capo.end);
+        if (rest.trim() === '') lines.splice(capo.line, 1);
+        else lines[capo.line] = rest;
+      }
+    }
+    return lines.join('\n');
   }
   if (clamped === CAPO_MIN) return source;
+  const directive = `{capo: ${clamped}}\n`;
   const anchor = source.match(CAPO_ANCHOR_RE);
   if (anchor) {
     const idx = (anchor.index ?? 0) + anchor[0].length;
@@ -296,14 +536,16 @@ export function caretInsideWrittenBracket(
  * passes over are skipped — the inserted bracket sits AFTER
  * any prior brackets at the same lyric position.
  *
- * Out-of-range offsets clamp to line end. Malformed brackets
+ * Out-of-range offsets clamp to line end, before a trailing `\`
+ * that continues the line. Malformed brackets
  * (unterminated `[`) are treated as plain lyrics from that
  * point on.
  */
 export function lyricsOffsetToSourceColumn(line: string, lyricsOffset: number): number {
   let lyricsCount = 0;
   let i = 0;
-  while (i < line.length) {
+  const end = line.endsWith('\\') ? line.length - 1 : line.length;
+  while (i < end) {
     // An escaped special (`\[`, `\]`, …) is one lyric character occupying two
     // source columns — count it as lyric, never as a bracket (#2634).
     if (isEscapedSpecial(line, i)) {
@@ -330,7 +572,7 @@ export function lyricsOffsetToSourceColumn(line: string, lyricsOffset: number): 
     lyricsCount++;
     i++;
   }
-  return line.length;
+  return end;
 }
 
 /**
@@ -1567,75 +1809,6 @@ function countLyricChars(line: string, start: number): number {
 }
 
 /**
- * Extract the `{key}` value a single source `line` declares, or `null` when
- * the line is not a key directive.
- *
- * Recognises the directive shapes the core parser
- * (`chordsketch_chordpro::parse_directive_line`) classifies as a key: the
- * dedicated `{key: C}` / `{key C}` form and the generic-metadata `{meta: key
- * C}` / `{meta key C}` form, with the directive name matched
- * case-insensitively and the value separated by a colon or whitespace. The
- * value is returned trimmed but otherwise raw — its leniency (`C`, `Am`,
- * `F# minor`, unicode accidentals) is interpreted downstream by the
- * key-signature resolver (sister to `parse_key`).
- *
- * Selector-suffixed conditional keys (`{key-guitar: C}`) are intentionally
- * NOT matched: they apply only under an instrument filter, so they do not
- * define the staff's key in the plain editor view.
- */
-function keyDirectiveValue(line: string): string | null {
-  // A directive occupies a whole `{…}` token; scan the first brace group.
-  // Key directives stand alone on their line in practice, so the first group
-  // is the directive, and this never matches a `[chord]` bracket.
-  //
-  // The pattern is a single greedy character class with no overlapping
-  // quantifier, so matching is linear: a leading `\s*` here would overlap
-  // `[^{}]*` on whitespace and backtrack O(n²) on a `{`-then-whitespace line
-  // with no closing brace (a denial-of-service surface, since this runs per
-  // line on every keystroke). Leading/trailing whitespace inside the braces
-  // is stripped below instead.
-  const brace = /\{([^{}]*)\}/.exec(line);
-  if (brace === null) return null;
-  const inner = brace[1]!.trim();
-  if (inner.length === 0) return null;
-
-  // Split the directive name from its value at the first `:` (explicit value)
-  // or, lacking one, the first whitespace (the attribute form `{key C}`).
-  let name: string;
-  let value: string;
-  const colon = inner.indexOf(':');
-  if (colon !== -1) {
-    name = inner.slice(0, colon).trim();
-    value = inner.slice(colon + 1).trim();
-  } else {
-    const ws = inner.search(/\s/);
-    if (ws === -1) {
-      name = inner;
-      value = '';
-    } else {
-      name = inner.slice(0, ws).trim();
-      value = inner.slice(ws + 1).trim();
-    }
-  }
-
-  const lowerName = name.toLowerCase();
-  if (lowerName === 'key') {
-    return value.length > 0 ? value : null;
-  }
-  if (lowerName === 'meta') {
-    // `{meta}` splits its value into a meta-key and the remaining value; only
-    // `key` matters here.
-    const ws = value.search(/\s/);
-    if (ws === -1) return null;
-    const metaKey = value.slice(0, ws).toLowerCase();
-    if (metaKey !== 'key') return null;
-    const metaValue = value.slice(ws + 1).trim();
-    return metaValue.length > 0 ? metaValue : null;
-  }
-  return null;
-}
-
-/**
  * The song key in effect at 1-indexed `line` of `source` — the value of the
  * last `{key}` directive on or before that line, or `null` when none precedes
  * it.
@@ -1644,16 +1817,15 @@ function keyDirectiveValue(line: string): string | null {
  * overrides an earlier one for every chord beneath it, so the chord editor's
  * constituent-notes staff reflects the key actually sounding at the selected
  * chord's position rather than a single song-wide key. The returned value is
- * raw (see {@link keyDirectiveValue}); the staff's key-signature resolver
+ * raw (see {@link sourceDirectives}); the staff's key-signature resolver
  * interprets it.
  */
 export function activeKeyAtLine(source: string, line: number): string | null {
-  const lines = source.split('\n');
-  const limit = Math.min(line, lines.length);
   let active: string | null = null;
-  for (let i = 0; i < limit; i++) {
-    const value = keyDirectiveValue(lines[i]!);
-    if (value !== null) active = value;
+  const song = sourceSongs(source).filter((s) => s.firstLine <= line).length - 1;
+  for (const directive of directivesBySong(source)[song] ?? []) {
+    if (directive.line >= line) break;
+    if (directive.name === 'key' && directive.value && directive.applies) active = directive.value;
   }
   return active;
 }

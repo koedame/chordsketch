@@ -8,14 +8,17 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { createOrShow, notifyTranspose } from './preview.js';
+import { createOrShow, notifyTranspose, previewTranspose } from './preview.js';
 import {
   FORMAT_HTML,
   FORMAT_TEXT,
   FORMAT_PDF,
   type ExportFormat,
   type WasmRenderModule,
+  type RenderWarning,
   isWasmRenderModule,
+  formatRenderWarning,
+  skippedLinesMessage,
   extensionForFormat,
   defaultExportPath,
 } from './command-utils.js';
@@ -164,7 +167,7 @@ export function registerTransposeDown(): vscode.Disposable {
  * 3. Opens a Save dialog pre-filled with the source file name (extension
  *    replaced by the chosen format's extension).
  * 4. Loads the `@chordsketch/wasm` Node.js CJS build lazily and renders the
- *    document in the chosen format.
+ *    document in the chosen format, transposed as its open preview shows it.
  * 5. Writes the output to the chosen path and offers to open/reveal it.
  *
  * The WASM module is loaded from `dist/node/chordsketch_wasm.js` (copied
@@ -215,16 +218,21 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
       return;
     }
 
+    let warnings: RenderWarning[];
     try {
+      const source = doc.getText();
+      const options = { transpose: previewTranspose(doc.uri.toString()) };
       if (format === FORMAT_PDF) {
-        const bytes = wasm.render_pdf(doc.getText());
-        await vscode.workspace.fs.writeFile(saveUri, bytes);
-      } else if (format === FORMAT_TEXT) {
-        const rendered = wasm.render_text(doc.getText());
-        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
+        const rendered = wasm.renderPdfWithWarnings(source, options);
+        await vscode.workspace.fs.writeFile(saveUri, rendered.output);
+        warnings = rendered.warnings;
       } else {
-        const rendered = wasm.render_html(doc.getText());
-        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered, 'utf-8'));
+        const rendered =
+          format === FORMAT_TEXT
+            ? wasm.renderTextWithWarnings(source, options)
+            : wasm.renderHtmlWithWarnings(source, options);
+        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(rendered.output, 'utf-8'));
+        warnings = rendered.warnings;
       }
     } catch (err) {
       const ch = getExportChannel(context);
@@ -234,6 +242,17 @@ export function registerConvertTo(context: vscode.ExtensionContext): vscode.Disp
         'ChordSketch: Export failed. See the "ChordSketch" output channel for details.',
       );
       return;
+    }
+
+    if (warnings.length > 0) {
+      const ch = getExportChannel(context);
+      for (const warning of warnings) {
+        ch.appendLine(`[convertTo] ${formatRenderWarning(warning)}`);
+      }
+    }
+    const skipped = skippedLinesMessage(warnings);
+    if (skipped) {
+      void vscode.window.showWarningMessage(skipped);
     }
 
     if (format === FORMAT_PDF) {

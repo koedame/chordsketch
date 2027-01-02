@@ -1,8 +1,8 @@
 //! Golden tests for the HTML renderer.
 //!
 //! Discovers every subdirectory under `tests/fixtures/` that contains an
-//! `input.cho`, runs [`chordsketch_render_html::render`], and compares the
-//! output against `expected.html`.
+//! `input.cho`, parses it, runs [`chordsketch_render_html::render_songs`], and compares
+//! the output against `expected.html`.
 //!
 //! Each fixture is named after its render-text counterpart so sister-site
 //! parity can be verified by
@@ -16,6 +16,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use chordsketch_chordpro::RenderOptions;
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -110,8 +112,11 @@ fn run_golden_test(fixture_dir: &Path) {
         .unwrap_or_else(|e| panic!("[{name}] cannot read {}: {e}", input_path.display()))
         .replace("\r\n", "\n");
 
-    let actual = chordsketch_render_html::try_render(&input)
-        .unwrap_or_else(|e| panic!("[{name}] parse error: {e}"));
+    let song =
+        chordsketch_chordpro::parse(&input).unwrap_or_else(|e| panic!("[{name}] parse error: {e}"));
+    let actual =
+        chordsketch_render_html::render_songs(std::slice::from_ref(&song), &RenderOptions::new())
+            .output;
 
     if std::env::var("UPDATE_GOLDEN").is_ok() {
         fs::write(&expected_path, &actual)

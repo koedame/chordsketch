@@ -745,7 +745,7 @@ def gate_registry_publish(state: Survey, plan: Plan) -> None:
             "not publishing to crates.io or npm while CI-published channels are behind:\n  - "
             + "\n  - ".join(problems)
             + "\nRe-run the failed channel's workflow for the tag (`gh workflow run <workflow> -f tag=<tag>`), then re-run this script; it resumes here."
-            + "\nIf the Release is still a draft, a napi or Swift upload did not finish: re-run the failed jobs of the Release run"
+            + "\nIf the Release is still a draft, a napi or Swift upload, or the checksums job, did not finish: re-run the failed jobs of the Release run"
             + f" (`gh run rerun <run id> --failed`, ids at https://github.com/{REPO}/actions/workflows/release.yml); the last of them publishes it."
         )
     print("    every CI-published channel serves the version", flush=True)
@@ -826,7 +826,7 @@ def main() -> int:
     try:
         login = run(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
         run(["git", "fetch", "--quiet", "origin", "main"])
-        main_sha = run(["git", "rev-parse", "origin/main"]).stdout.strip()
+        main_sha = run(["git", "rev-parse", "refs/remotes/origin/main"]).stdout.strip()
         remote_tags = read_remote_tags(args.version)
         commit, refusal = choose_release_commit(remote_tags, main_sha)
         if refusal:

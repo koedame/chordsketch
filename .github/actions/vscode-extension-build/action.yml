@@ -43,7 +43,7 @@ runs:
 
     # The extension's esbuild script copies the wasm binary out of
     # `packages/npm-export/` (#2466) because `convertToPdf` calls
-    # `render_pdf` from the heavy bundle.
+    # `renderPdfWithWarnings` from the heavy bundle.
     - name: Build @chordsketch/wasm-export (heavy) from source
       shell: bash
       run: node packages/npm-export/scripts/build.mjs

@@ -1,6 +1,6 @@
 //! PDF converter for the iReal Pro chart renderer.
 //!
-//! Wraps [`crate::render_svg`] in a `usvg` parse + `svg2pdf::to_pdf`
+//! Wraps the SVG of [`crate::render_svg`] in a `usvg` parse + `svg2pdf::to_pdf`
 //! pipeline so callers can produce a PDF byte stream from an
 //! [`IrealSong`] without leaving the crate. Compiled only when the
 //! `pdf` cargo feature is enabled — see [`crate`] for the feature
@@ -26,7 +26,8 @@
 //! than the SVG renderer's 4096-bar cap are truncated by the
 //! SVG renderer well before any PDF page would overflow.
 
-use crate::{RenderOptions, render_svg};
+use crate::fit::Fonts;
+use crate::{fonts, svg_document};
 use chordsketch_ireal::IrealSong;
 use std::fmt;
 
@@ -46,8 +47,9 @@ pub struct PdfOptions {}
 
 /// Errors produced by [`render_pdf`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PdfError {
-    /// `usvg` rejected the SVG produced by [`render_svg`]. The
+    /// `usvg` rejected the SVG of the chart. The
     /// renderer is supposed to emit only well-formed SVG, so a
     /// surface here is an internal-consistency bug — the variant
     /// exists so we can surface the underlying message rather than
@@ -71,7 +73,7 @@ impl std::error::Error for PdfError {}
 
 /// Renders an iReal Pro chart as a single-page A4 PDF byte stream.
 ///
-/// Internally calls [`render_svg`], parses the result with
+/// Internally draws the chart as SVG, parses the result with
 /// `svg2pdf::usvg::Tree::from_str`, and converts via
 /// `svg2pdf::to_pdf`. The chart is embedded as vector content, so
 /// the PDF is resolution-independent (no DPI knob).
@@ -94,9 +96,8 @@ impl std::error::Error for PdfError {}
 /// ```
 #[must_use = "the PDF bytes produced by render_pdf are expected to be consumed"]
 pub fn render_pdf(song: &IrealSong, _options: &PdfOptions) -> Result<Vec<u8>, PdfError> {
-    let svg = render_svg(song, &RenderOptions::default());
-    let usvg_options = svg2pdf::usvg::Options::default();
-    let tree = svg2pdf::usvg::Tree::from_str(&svg, &usvg_options)
+    let svg = svg_document(song, Fonts::Bundled);
+    let tree = svg2pdf::usvg::Tree::from_str(&svg, &fonts::usvg_options())
         .map_err(|e| PdfError::SvgParse(e.to_string()))?;
 
     let conversion_options = svg2pdf::ConversionOptions::default();

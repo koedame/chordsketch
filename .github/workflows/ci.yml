@@ -395,6 +395,7 @@ jobs:
             scripts/test_prune_old_releases.py \
             scripts/test_swift_package.py \
             scripts/test_check_msrv_consistency.py \
+            scripts/test_zed_extension.py \
             scripts/test_check_fixture_counts.py \
             scripts/test_check_eval_assets.py \
             scripts/test_check_design_system_tertiary.py \
@@ -410,6 +411,7 @@ jobs:
             scripts/test_check_renderer_parity.py \
             scripts/test_pr_automation_same_repo.py \
             scripts/test_summarize_claude_run.py \
+            scripts/test_conflict_resolution.py \
             scripts/test_check_webview_lockstep.py \
             scripts/test_check_glibc_floor.py \
             scripts/test_macports_regen_cargo_crates.py \
@@ -422,6 +424,8 @@ jobs:
             scripts/test_appimage_bundled_libraries.py \
             scripts/test_desktop_bundle_licenses.py \
             scripts/test_tap_push_retry.py \
+            scripts/test_release_asset_order.py \
+            scripts/test_github_action_version.py \
             2>&1 | tee "$RUNNER_TEMP/guard-unit-tests.log"
           if grep -F -- '... skipped ' "$RUNNER_TEMP/guard-unit-tests.log"; then
             echo "::error::a guard unit test was skipped (listed above); install what it needs in this job"
@@ -463,6 +467,10 @@ jobs:
       # panic are lost. Debug assertions and overflow checks, which the
       # dev/test profile enables, are untouched.
       CARGO_PROFILE_DEV_DEBUG: "0"
+      # A runner starts from an empty `target/`, so incremental artifacts are
+      # written and never read. `rust-cache` sets this itself; setting it here
+      # covers the cells that run without a cache.
+      CARGO_INCREMENTAL: "0"
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -484,16 +492,13 @@ jobs:
           toolchain: ${{ matrix.rust }}
 
       - uses: ./.github/actions/rust-cache
-        # Linux cells only. The six `test` cells were the single largest
-        # claim on the repository's 10 GiB Actions cache pool — 3.75 GiB
-        # across the six, of which the four hosted cells hold 2.37 GiB —
-        # which put total demand per `main` push above the cap and made
-        # LRU evict entries written by the same run. The Windows / macOS
-        # cells give the budget up because they are not on the critical
-        # path (measured cold penalty: Windows 2.5 min -> 8.1 min,
-        # macOS 1.4 min -> 4.8 min, on runners with no queue pressure),
-        # while the Linux cells are on the critical path and keep it.
-        if: matrix.os == 'ubuntu-latest'
+        # Linux and macOS cells. The macOS cells run on the Intel runners,
+        # where a build from nothing takes about 11 minutes and the two of
+        # them were the last jobs of the workflow; restoring a cache brings
+        # the whole job to about 3 minutes. Each entry is about 500 MiB of
+        # the repository's 10 GiB pool. The Windows cells run without one:
+        # they finish before the macOS cells do.
+        if: matrix.os != 'windows-latest'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -529,6 +534,9 @@ jobs:
     # exercised.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Keeps the cached `target/` small; see the `test` job.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -581,7 +589,7 @@ jobs:
         run: npm run build
         working-directory: packages/npm
 
-      # The desktop app uses `render_pdf` synchronously in
+      # The desktop app uses `renderPdf` synchronously in
       # apps/desktop/src/main.ts, so its Vite alias points
       # `@chordsketch/wasm` at the HEAVY bundle (#2466). Build it
       # here so the alias resolves at desktop-build time.

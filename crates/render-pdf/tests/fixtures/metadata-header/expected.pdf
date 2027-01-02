@@ -24,7 +24,7 @@ endobj
 << /Type /Page /Parent 2 0 R /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 212 >>
+<< /Length 300 >>
 stream
 BT
 /F2 18 Tf
@@ -37,18 +37,28 @@ BT
 (Traditional Hymn) Tj
 ET
 BT
-/F3 9 Tf
+/F1 9 Tf
 56 747 Td
+(Artist: John Newton) Tj
+ET
+BT
+/F1 9 Tf
+56 734 Td
+(Capo: 2) Tj
+ET
+BT
+/F3 9 Tf
+56 721 Td
 (Key: F major) Tj
 ET
 BT
 /F2 9 Tf
-56 726 Td
+56 700 Td
 (F) Tj
 ET
 BT
 /F1 11 Tf
-56 715 Td
+56 689 Td
 (Amazing grace) Tj
 ET
 endstream
@@ -68,9 +78,9 @@ xref
 0000000653 00000 n 
 0000000748 00000 n 
 0000000811 00000 n 
-0000001074 00000 n 
+0000001162 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 10 0 R >>
 startxref
-1162
+1250
 %%EOF

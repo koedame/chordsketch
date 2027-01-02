@@ -7,7 +7,8 @@ publishing, and it is imported by both places that check them:
 
   - `scripts/check-publishable.py`, which `.github/workflows/publishable.yml`
     runs in the merge queue, on every push to `main`, nightly, and on the
-    pull requests `packaging_reasons` picks out;
+    pull requests `packaging_reasons` picks out (the Flathub and MacPorts
+    jobs only nightly and on those pull requests);
   - `scripts/publish-registries.py`, which `publish-registries.yml` runs
     before it publishes crates.io and npm — for the release commit in the
     release preflight, and again for the upload itself.
@@ -430,7 +431,6 @@ CRATES: dict[str, Crate] = {
         Crate("chordsketch-render-pdf", large_files=("assets/NotoSansCJK-subset.otf",)),
         Crate("chordsketch-render-ireal"),
         Crate("chordsketch-convert"),
-        Crate("chordsketch-convert-musicxml"),
         Crate("chordsketch-mcp"),
         Crate("chordsketch"),
     )
@@ -567,8 +567,8 @@ class NpmPackage:
 
 WASM_SMOKE = """
 const m = require(PACKAGE);
-const text = m.render_text("{title: Smoke}\\n[C]Hello");
-if (!text.includes("Smoke")) throw new Error("render_text lost the title: " + text);
+const text = m.renderText("{title: Smoke}\\n[C]Hello");
+if (!text.includes("Smoke")) throw new Error("renderText lost the title: " + text);
 """
 
 NAPI_SMOKE = """
@@ -1091,6 +1091,9 @@ def python_metadata_problems(label: str, metadata: dict[str, list[str]], has_des
     return problems
 
 
+PYTHON_CHECK_REQUIREMENTS = ".github/publish-checks/requirements.txt"
+
+
 def python_dist_problems(dist: Path, runner: Runner = run) -> list[str]:
     """Everything checkable about the sdist and wheels `maturin` wrote to `dist`."""
     sdists = sorted(dist.glob("*.tar.gz"))
@@ -1138,7 +1141,7 @@ def python_dist_problems(dist: Path, runner: Runner = run) -> list[str]:
         python = venv / "bin" / "python"
         steps = [
             [os.environ.get("PYTHON", "python3"), "-m", "venv", str(venv)],
-            [str(python), "-m", "pip", "install", "--quiet", "twine"],
+            [str(python), "-m", "pip", "install", "--quiet", "--require-hashes", "--only-binary", ":all:", "-r", str(REPO_ROOT / PYTHON_CHECK_REQUIREMENTS)],
         ]
         for step in steps:
             done = runner(step, Path(scratch))
@@ -1177,7 +1180,7 @@ GEM_PLATFORM_LIBRARIES = (
     "lib/x86_64-darwin/libchordsketch_ffi.dylib",
     "lib/x86_64-windows/chordsketch_ffi.dll",
 )
-GEM_SMOKE = 'require "chordsketch"; raise "render lost the title" unless Chordsketch.parse_and_render_text("{title: Smoke}\\n[C]Hello", nil, nil).include?("Smoke")'
+GEM_SMOKE = 'require "chordsketch"; raise "render lost the title" unless Chordsketch.render_text("{title: Smoke}\\n[C]Hello").include?("Smoke")'
 GEM_SPEC_JSON = 'require "json"; require "rubygems/package"; s = Gem::Package.new(ARGV[0]).spec; puts JSON.dump(%w[name version summary authors files licenses homepage].to_h { |k| [k, s.send(k)] })'
 
 
@@ -1191,22 +1194,32 @@ def gem_spec_problems(label: str, spec: dict) -> list[str]:
 
 def gem_problems(directory: Path, runner: Runner = run) -> list[str]:
     """Build the gem from `directory` the way the release does, and check it."""
+    gem, problems = build_gem(directory, runner)
+    return problems if gem is None else problems + built_gem_problems(gem, runner)
+
+
+def build_gem(directory: Path, runner: Runner = run) -> tuple[Path | None, list[str]]:
+    """Build the gem from `directory`; the .gem (None if there is none) and the problems."""
     for stale in directory.glob("*.gem"):
         stale.unlink()
     built = runner(["gem", "build", "chordsketch.gemspec"], directory)
     problems = tool_warnings("gem build", built.stdout, prefix=GEM_WARNING)
     if built.returncode != 0:
-        return problems + [f"`gem build` failed:\n{tail(built.stdout)}"]
+        return None, problems + [f"`gem build` failed:\n{tail(built.stdout)}"]
     gems = sorted(directory.glob("*.gem"))
     if len(gems) != 1:
-        return problems + [f"`gem build` should write one .gem, found {[g.name for g in gems]}"]
-    gem = gems[0]
+        return None, problems + [f"`gem build` should write one .gem, found {[g.name for g in gems]}"]
+    return gems[0], problems
 
+
+def built_gem_problems(gem: Path, runner: Runner = run) -> list[str]:
+    """Everything checkable about a built gem, down to installing and loading it."""
+    directory = gem.parent
     spec = runner(["ruby", "-e", GEM_SPEC_JSON, str(gem)], directory)
     if spec.returncode != 0:
-        return problems + [f"could not read the gemspec out of {gem.name}:\n{tail(spec.stdout)}"]
+        return [f"could not read the gemspec out of {gem.name}:\n{tail(spec.stdout)}"]
     document = next(line for line in reversed(spec.stdout.splitlines()) if line.startswith("{"))
-    problems += gem_spec_problems(gem.name, json.loads(document))
+    problems = gem_spec_problems(gem.name, json.loads(document))
 
     with tarfile.open(gem) as outer:
         member = outer.extractfile("data.tar.gz")
@@ -1263,9 +1276,9 @@ REQUIRED_POM_ELEMENTS = (
 JAVA_SMOKE = """
 public class Smoke {
     public static void main(String[] args) throws Exception {
-        String version = uniffi.chordsketch.ChordsketchKt.version();
+        String version = me.koeda.chordsketch.ChordsketchKt.version();
         if (version.isEmpty()) throw new AssertionError("version() is empty");
-        String text = uniffi.chordsketch.ChordsketchKt.parseAndRenderText("{title: Smoke}\\n[C]Hello", null, null);
+        String text = me.koeda.chordsketch.ChordsketchKt.renderText("{title: Smoke}\\n[C]Hello", null);
         if (!text.contains("Smoke")) throw new AssertionError("render lost the title: " + text);
     }
 }
@@ -1740,7 +1753,7 @@ def aur_problems(version: str, runner: Runner = run) -> list[str]:
         runner(["git", "archive", f"--prefix=chordsketch-{version}/", "-o", str(directory / archive), "HEAD"], REPO_ROOT)
 
     files = tuple(f"aur/{pkg}/{name}" for pkg in AUR_PACKAGES for name in ("PKGBUILD", ".SRCINFO"))
-    outputs, problems, directory = generated("post-release.yml", "update-aur", "Generate PKGBUILD and .SRCINFO", files, version, runner, prepare=source_archive)
+    outputs, problems, directory = generated("post-release.yml", "generate-aur", "Generate PKGBUILD and .SRCINFO", files, version, runner, prepare=source_archive)
     try:
         if not outputs:
             return problems
@@ -1805,7 +1818,7 @@ SNAP_NAME = re.compile(r"^(?=.*[a-z])[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,39}$")
 
 def snap_problems(version: str, binary: Path, runner: Runner = run) -> list[str]:
     """Generate snapcraft.yaml as the release does and pack it with `binary` staged."""
-    outputs, problems, directory = generated("post-release.yml", "update-snap", "Generate snapcraft.yaml", ("snap/snapcraft.yaml",), version, runner)
+    outputs, problems, directory = generated("post-release.yml", "build-snap", "Generate snapcraft.yaml", ("snap/snapcraft.yaml",), version, runner)
     try:
         if not outputs:
             return problems
@@ -2247,9 +2260,9 @@ def flathub_problems(version: str, runner: Runner = run) -> list[str]:
         fabricated_release(directory, version)
         commit = runner(["git", "rev-parse", "HEAD"], REPO_ROOT).stdout.strip().splitlines()[-1]
         env = {"TAG": f"desktop-v{version}", "COMMIT": commit}
-        generated_files = run_release_step("desktop-release.yml", "update-flathub", "Generate Flathub files", directory, env, runner)
+        generated_files = run_release_step("desktop-release.yml", "flathub-files", "Generate Flathub files", directory, env, runner)
         if generated_files.returncode != 0:
-            return [f"desktop-release.yml `update-flathub` / `Generate Flathub files` failed:\n{tail(generated_files.stdout)}"]
+            return [f"desktop-release.yml `flathub-files` / `Generate Flathub files` failed:\n{tail(generated_files.stdout)}"]
         problems = []
         source = json.loads((directory / "flathub/chordsketch-source.json").read_text())
         if source != [{"type": "git", "url": "https://github.com/koedame/chordsketch.git", "tag": env["TAG"], "commit": commit}]:
@@ -2456,13 +2469,14 @@ def channel_check(channel_id: str, kind: str, package: str) -> str | None:
 
 # `publishable.yml` runs every job above on a pull request only when the pull
 # request changes one of these paths or adds a file over LARGE_FILE_BYTES.
-# The merge queue, `main` and the nightly run always run every job
-# so a change this list misses is still stopped before it lands;
-# the list only decides whether the author hears about it while the pull
-# request is open. A pattern without a `/` matches a file name anywhere in
-# the tree; a pattern with one matches the whole path. Every pattern has to
-# match a file in the tree (`test_publish_checks.py`), so a rename that
-# orphans one fails rather than silently narrowing the list.
+# The merge queue runs every job but Flathub and MacPorts, so a change this
+# list misses is still stopped there before it lands, and the list only
+# decides whether the author hears about it while the pull request is open.
+# For Flathub and MacPorts the list is the only gate before landing: what it
+# misses is reported by the nightly run. A pattern without a `/` matches a
+# file name anywhere in the tree; a pattern with one matches the whole path.
+# Every pattern has to match a file in the tree (`test_publish_checks.py`),
+# so a rename that orphans one fails rather than silently narrowing the list.
 PACKAGING_PATHS = (
     # What a package declares: its manifest, lockfile, build and the files it
     # ships or leaves out.
@@ -2509,6 +2523,7 @@ PACKAGING_PATHS = (
     ".github/actions/rust-cache/*",
     ".github/actions/vscode-extension-build/*",
     ".github/actions/vscode-extension-publish-setup/*",
+    ".github/publish-checks/*",
     "ci/release-channels.toml",
     "packaging/*",
     "crates/*/scripts/*",
@@ -2525,6 +2540,7 @@ PACKAGING_PATHS = (
     "scripts/smoke-test-python.py",
     "scripts/swift_package.py",
     "scripts/test_publish_checks.py",
+    "scripts/test_publish_jobs.py",
     "scripts/test_publish_registries.py",
     "scripts/test_release.py",
     "scripts/test_swift_package.py",

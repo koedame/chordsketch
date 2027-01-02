@@ -9,10 +9,33 @@
 // This is the wire format the AST → JSX walker
 // (`<ChordSheet>`'s html branch) consumes.
 
-/** Top-level parsed ChordPro song. */
+/**
+ * The document `parseChordpro` returns. The format is described in
+ * `docs/json-format.md` of the ChordSketch repository.
+ */
+export interface ChordproDocument {
+  formatVersion: 1;
+  /** One entry per song; `{new_song}` separates songs in the source. */
+  songs: ChordproSong[];
+}
+
+/** One parsed ChordPro song. */
 export interface ChordproSong {
+  /** 1-indexed line of the source that `lines[0]` was read from. */
+  firstLine: number;
+  /**
+   * The song's `{key}` as it sounds where it is declared, or `null` when
+   * that is the authored value.
+   */
+  transposedKey: string | null;
   metadata: ChordproMetadata;
+  /** One entry per source line, starting at `firstLine`. */
   lines: ChordproLine[];
+  /**
+   * Chord names, as spelled in the song, whose `{define}` says `diagram off`.
+   * Left out when there are none.
+   */
+  diagramsOff?: string[];
 }
 
 /** Metadata extracted from `{title}`, `{artist}`, etc. */
@@ -59,6 +82,8 @@ export type ChordproLine =
   | { kind: 'lyrics'; value: ChordproLyricsLine }
   | { kind: 'directive'; value: ChordproDirective }
   | { kind: 'comment'; style: ChordproCommentStyle; text: string }
+  /** A `#` comment in the source. Never displayed. */
+  | { kind: 'sourceComment'; text: string }
   | { kind: 'empty' };
 
 export type ChordproCommentStyle = 'normal' | 'italic' | 'boxed' | 'highlight';
@@ -121,7 +146,10 @@ export interface ChordproChord {
   name: string;
   /** Parsed components — `null` when notation could not be recognised. */
   detail: ChordproChordDetail | null;
-  /** Display override set by `{define}` with `display=`. */
+  /**
+   * Text to show instead of `name`: the `{define}` `display` override, or
+   * the text of an annotation (`[*Coda]`) without its `*`.
+   */
   display: string | null;
 }
 
@@ -150,12 +178,13 @@ export interface ChordproImageAttributes {
 
 export interface ChordproChordDefinition {
   name: string;
-  /** Keyboard MIDI note offsets, when defined as `keys …`. */
+  /** Semitones above the root, when defined as `keys …`. */
   keys: number[] | null;
   copy: string | null;
   copyall: string | null;
   display: string | null;
   format: string | null;
+  diagram: string | null;
   raw: string | null;
   transposable: boolean;
 }
@@ -171,6 +200,19 @@ export interface ChordproDirective {
   kind: ChordproDirectiveKind;
   /** `{name-piano}` selector suffix, if present. */
   selector: string | null;
+  /** On `{key}`: the key as it sounds, when that differs from `value`. */
+  soundingKey?: string;
+  /**
+   * On `{chorus}`: the chorus as this recall sounds, when that differs
+   * from the chorus as defined.
+   */
+  recall?: ChordproChorusRecall;
+}
+
+export interface ChordproChorusRecall {
+  /** 1-indexed source line of the first line in `lines`. */
+  startLine: number;
+  lines: ChordproLine[];
 }
 
 /**

@@ -56,7 +56,7 @@ for (const file of [
 //
 // `@chordsketch/wasm-export` (NOT the lean `@chordsketch/wasm`) is
 // used here because the extension host's `convertToPdf` command
-// (commands.ts) calls `render_pdf`, which only exists in the heavy
+// (commands.ts) calls `renderPdfWithWarnings`, which only exists in the heavy
 // bundle since #2466. The WebView side also pulls the heavy bundle
 // to keep the build script simple — the WebView could in principle
 // use the lean variant since it only renders HTML preview, but
@@ -100,7 +100,7 @@ for (const file of wasmNodeFiles) {
   // Same precedence rule as the web copy above — local in-tree build
   // first, npm-published HEAVY fallback second, lean fallback third.
   // The heavy bundle is preferred because the extension host calls
-  // `render_pdf` from `convertToPdf` — but if neither heavy build is
+  // `renderPdfWithWarnings` from `convertToPdf` — but if neither heavy build is
   // available locally the lean variant still gives the WebView its
   // preview surface and only `convertToPdf` regresses.
   const localSrc = path.join(repoRoot, 'packages', 'npm-export', 'node', file);

@@ -1,3 +1,5 @@
+use chordsketch_chordpro::RenderOptions;
+
 /// Golden test for SVG section rendering in the HTML renderer.
 ///
 /// Verifies that `{start_of_svg}`/`{end_of_svg}` sections produce the
@@ -12,7 +14,9 @@ fn svg_section_html_golden() {
         .expect("read expected.html")
         .replace("\r\n", "\n");
 
-    let actual = chordsketch_render_html::render(&input);
+    let actual = chordsketch_render_html::render(&input, &RenderOptions::new())
+        .expect("within the size limit")
+        .output;
 
     assert_eq!(
         actual, expected,

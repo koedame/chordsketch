@@ -97,6 +97,7 @@ interface Bar {
   chords: BarChord[];
   ending: number | null;
   symbol: string | null;
+  time_signature?: TimeSignature;
   /** Mirrors the wasm AST's `repeat_previous` flag — set by the
    * parser when the URL contained a `Kcl` or `x` token. */
   repeat_previous?: boolean;
@@ -159,7 +160,7 @@ function tryParse(source: string): IrealSong | null {
     return null;
   }
   try {
-    const song = JSON.parse(json) as IrealSong;
+    const song = (JSON.parse(json) as { songs: [IrealSong, ...IrealSong[]] }).songs[0];
     // Map the canonical wasm-AST flags onto the rich-extension
     // fields the React chart consumes. The parser owns the
     // structured semantics; this layer just re-shapes them into
@@ -482,6 +483,24 @@ function PlaygroundApp(): JSX.Element {
           aria-label="Privacy: ChordSketch collects nothing (opens in a new tab)"
         >
           Privacy
+        </a>
+        <a
+          className="item status__link"
+          href="../THIRD_PARTY_LICENSES.txt"
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label="Third-party licenses (opens in a new tab)"
+        >
+          Licenses
+        </a>
+        <a
+          className="item status__link"
+          href="../NOTICE.txt"
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label="Notice (opens in a new tab)"
+        >
+          Notice
         </a>
         <span className="item">irealb://</span>
         {version && <span className="item">v{version}</span>}

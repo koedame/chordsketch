@@ -17,26 +17,23 @@ input — language choice does not change rendering semantics.
 
 ## Rust
 
-The renderer crates take a `&[Song]` (parsed by
-`chordsketch-chordpro`) plus an optional transpose offset and a
-`Config`. Use the convenience helpers to skip the hand-wired
-config / transpose:
+The three renderer crates have the same two functions. `render` takes the
+ChordPro source, and `render_songs` takes songs already parsed by
+`chordsketch-chordpro`. Both take a `RenderOptions` (transpose, `Config`,
+image folders) and return the output together with the warnings.
 
 ```rust
-use chordsketch_chordpro::parse;
-use chordsketch_render_html::render_song;
-use chordsketch_render_text::render_song as render_text;
-use chordsketch_render_pdf::render_song as render_pdf;
+use chordsketch_chordpro::RenderOptions;
 
-let song = parse(input)?;
-let html: String     = render_song(&song);
-let text: String     = render_text(&song);
-let pdf:  Vec<u8>    = render_pdf(&song);
+let options = RenderOptions::new();
+let html: String  = chordsketch_render_html::render(input, &options)?.output;
+let text: String  = chordsketch_render_text::render(input, &options)?.output;
+let pdf:  Vec<u8> = chordsketch_render_pdf::render(input, &options)?.output;
 ```
 
-For multi-song input (`{new_song}` separator) parse with
-`chordsketch_chordpro::parse_multi(input)` and pass the resulting
-`Vec<Song>` to the `render_songs` family.
+`render` draws every song of a multi-song source (`{new_song}` separator).
+It fails only when the source is over the input size limit; a line that
+cannot be parsed is left out and reported as a `parse-error` warning.
 
 API reference: [docs.rs/chordsketch-render-html](https://docs.rs/chordsketch-render-html),
 [`-text`](https://docs.rs/chordsketch-render-text),
@@ -46,19 +43,19 @@ API reference: [docs.rs/chordsketch-render-html](https://docs.rs/chordsketch-ren
 
 ```ts
 import init, {
-  render_html,
-  render_text,
+  renderHtml,
+  renderText,
 } from '@chordsketch/wasm';
 
 await init(); // browser only — Node auto-loads via wasm-pack --target nodejs
 
-const html: string      = render_html(input);
-const text: string      = render_text(input);
+const html: string      = renderHtml(input);
+const text: string      = renderText(input);
 
 // PDF lives in the sister package — see below
-const { default: initExport, render_pdf } = await import('@chordsketch/wasm-export');
+const { default: initExport, renderPdf } = await import('@chordsketch/wasm-export');
 await initExport(); // browser only — Node auto-loads via wasm-pack --target nodejs
-const pdf:  Uint8Array  = render_pdf(input);
+const pdf:  Uint8Array  = renderPdf(input);
 ```
 
 The browser build requires `await init()` once before the first
@@ -67,7 +64,7 @@ See [`packages/npm/README.md`](../../../packages/npm/README.md) for
 the runtime-detection details and the dual-package layout.
 
 `@chordsketch/wasm` is the lean bundle: parse, transpose, and text /
-HTML / SVG rendering. `render_pdf` / `render_pdf_with_options` and the
+HTML / SVG rendering. `renderPdf` / `renderPdfWithWarnings` and the
 iReal Pro `renderIrealPng` / `renderIrealPdf` ship in
 `@chordsketch/wasm-export`, which carries the rasteriser and PDF-writer
 dependency tree and is ~25x larger. Install it alongside and
@@ -83,9 +80,8 @@ const text: string  = renderText(input);
 const pdf:  Buffer  = renderPdf(input);
 ```
 
-NAPI exposes the functions as **camelCase** (napi-rs converts the
-Rust snake_case automatically); the WASM package keeps snake_case.
-`renderPdf` returns a Node.js `Buffer` (vs. `Uint8Array` for the
+The function names and options objects are the same as in the WASM
+packages. `renderPdf` returns a Node.js `Buffer` (vs. `Uint8Array` for the
 WASM build). No `init()` step — the native addon is loaded
 synchronously by `require`. Prebuilt binaries are shipped for the
 five supported platforms (linux-x64-gnu, linux-arm64-gnu,
@@ -115,52 +111,50 @@ chordsketch song.cho --format pdf --output song.pdf
 ```python
 import chordsketch
 
-html = chordsketch.parse_and_render_html(input, None, None)  # config_json, transpose
-text = chordsketch.parse_and_render_text(input, None, None)
-pdf  = chordsketch.parse_and_render_pdf(input, None, None)   # bytes
+html = chordsketch.render_html(input)
+text = chordsketch.render_text(input)
+pdf  = chordsketch.render_pdf(input)   # bytes
 ```
 
-The UniFFI-backed bindings (Python / Swift / Kotlin / Ruby) do
-parsing and rendering as a **single** `parse_and_render_*` call —
-the AST is not exposed as a host-language object graph.
+The UniFFI-backed bindings (Python / Swift / Kotlin / Ruby) use the
+same names in the language's own convention, and take the same
+`config` / `transpose` options as an optional `RenderOptions` value.
 
 ## Swift
 
 ```swift
 import ChordSketch
 
-let html = try parseAndRenderHtml(input: input, configJson: nil, transpose: nil)
-let text = try parseAndRenderText(input: input, configJson: nil, transpose: nil)
-let pdf  = try parseAndRenderPdf(input: input, configJson: nil, transpose: nil)  // [UInt8]
+let html = try renderHtml(input: input)
+let text = try renderText(input: input)
+let pdf  = try renderPdf(input: input)  // Data
 ```
 
 UniFFI converts the snake_case Rust function names to camelCase
-Swift names automatically. PDF output is `[UInt8]` (the
-`bytes` UDL type → Swift's byte sequence, per the Swift package
-README).
+Swift names automatically. PDF output is `Data` (the Swift type
+UniFFI generates for the `bytes` UDL type).
 
 ## Kotlin
 
 ```kotlin
-import uniffi.chordsketch.*
+import me.koeda.chordsketch.*
 
-val html: String     = parseAndRenderHtml(input, null, null)
-val text: String     = parseAndRenderText(input, null, null)
-val pdf:  ByteArray  = parseAndRenderPdf(input, null, null)
+val html: String     = renderHtml(input)
+val text: String     = renderText(input)
+val pdf:  ByteArray  = renderPdf(input)
 ```
 
-The Maven coordinate is `me.koeda:chordsketch` but the package
-namespace UniFFI generates is `uniffi.chordsketch` — that's the
-import path in source.
+The Maven coordinate is `me.koeda:chordsketch`, and the package to
+import is `me.koeda.chordsketch`.
 
 ## Ruby
 
 ```ruby
 require 'chordsketch'
 
-html = Chordsketch.parse_and_render_html(input, nil, nil)
-text = Chordsketch.parse_and_render_text(input, nil, nil)
-pdf  = Chordsketch.parse_and_render_pdf(input, nil, nil)  # binary string
+html = Chordsketch.render_html(input)
+text = Chordsketch.render_text(input)
+pdf  = Chordsketch.render_pdf(input)  # binary string
 ```
 
 ## Errors
@@ -168,13 +162,18 @@ pdf  = Chordsketch.parse_and_render_pdf(input, nil, nil)  # binary string
 | Binding | Error type | Notes |
 |---|---|---|
 | Rust | `ParseError` (parse) / renderer infallible after parse | Carries `Span` (line + column) |
-| WASM / npm | thrown `JsError` | Render-path errors carry only `.message`. Use `validate(input)` for structured `{line, column, message}` records. |
-| NAPI / Node native | thrown `Error` | Same as WASM: render-path is `.message` only; `validate(input)` returns `ValidationError[]` with `line`, `column`, `message`. |
+| WASM / npm | thrown `Error` with `code` | See the codes below |
+| NAPI / Node native | thrown `Error` with `code` | Same codes as WASM |
 | CLI | non-zero exit + stderr | One exit code per kind of failure: `2` invalid command line, `65` invalid input (parse error), `66` input file missing or unreadable, `73` output file cannot be written, `74` stdin / stdout I/O error, `78` bad `--config` file. Full table: [CLI README, "Exit codes"](https://github.com/koedame/chordsketch/blob/main/crates/cli/README.md#exit-codes). |
-| Python | `chordsketch.ChordSketchError` exception | `.message` |
-| Swift | `ChordSketchError` enum (`.invalidConfig(reason:)`, `.noSongsFound`, …) | `.message`-equivalent on the variant payload |
-| Kotlin | `ChordSketchException` | `.message` |
-| Ruby | `Chordsketch::ChordSketchError` | `.message` |
+| Python | subclass of `chordsketch.ChordSketchError` | `.reason` |
+| Swift | `ChordSketchError` enum | `reason:` on each case |
+| Kotlin | subtype of `ChordSketchException` | `.reason` |
+| Ruby | class under `Chordsketch::ChordSketchError` (`rescue Chordsketch::ChordSketchError` catches all) | `.message` |
+
+The WebAssembly, Node.js and UniFFI bindings report a rejected call with the
+same codes (a variant of the error type in UniFFI languages):
+`InvalidArgument`, `InvalidConfig`, `UnknownInstrument` and
+`ConversionFailed`.
 
 To validate input without rendering, use the `validate(input)`
 function exposed by the WASM, NAPI, and UniFFI bindings (returns

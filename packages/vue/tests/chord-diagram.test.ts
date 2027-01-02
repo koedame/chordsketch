@@ -1,56 +1,43 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { h } from 'vue';
 
 import { ChordDiagram, useChordDiagram } from '../src/index';
-import { __resetStaleBundleWarnings } from '../src/use-chord-diagram';
 import { makeDiagramLoader } from './stubs';
 
 const SVG = '<svg role="presentation"><title>Am</title></svg>';
 
 interface DiagramStub {
   default: ReturnType<typeof vi.fn>;
-  chord_diagram_svg: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefines?: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefinesOrientation?: ReturnType<typeof vi.fn>;
-  chordDiagramSvgWithDefinesOrientationCompact?: ReturnType<typeof vi.fn>;
+  chordDiagramSvg: ReturnType<typeof vi.fn>;
 }
 
 function makeDiagramStub(overrides: Partial<DiagramStub> = {}): DiagramStub {
   return {
     default: vi.fn(async () => undefined),
-    chord_diagram_svg: vi.fn(() => SVG),
-    chordDiagramSvgWithDefines: vi.fn(() => SVG),
-    chordDiagramSvgWithDefinesOrientation: vi.fn(() => SVG),
-    chordDiagramSvgWithDefinesOrientationCompact: vi.fn(() => SVG),
+    chordDiagramSvg: vi.fn(() => SVG),
     ...overrides,
   };
 }
-
-beforeEach(() => {
-  __resetStaleBundleWarnings();
-});
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('useChordDiagram', () => {
-  test('prefers the orientation-aware export and passes the defines through', async () => {
+  test('passes the defines through to the renderer', async () => {
     const stub = makeDiagramStub();
     const { svg, loading, error } = useChordDiagram(
       'Gsus4',
-      { instrument: 'ukulele', defines: [['Gsus4', 'base-fret 1 frets 0 2 3 3']] },
+      { instrument: 'ukulele', defines: [{ name: 'Gsus4', raw: 'base-fret 1 frets 0 2 3 3' }] },
       makeDiagramLoader(stub),
     );
     await flushPromises();
 
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
-      'Gsus4',
-      'ukulele',
-      [['Gsus4', 'base-fret 1 frets 0 2 3 3']],
-      null,
-    );
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith('Gsus4', 'ukulele', {
+      defines: [{ name: 'Gsus4', raw: 'base-fret 1 frets 0 2 3 3' }],
+      orientation: null,
+    });
     expect(svg.value).toBe(SVG);
     expect(loading.value).toBe(false);
     expect(error.value).toBeNull();
@@ -58,7 +45,7 @@ describe('useChordDiagram', () => {
 
   test('an unknown chord is not an error — it resolves to a null svg', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const { svg, error } = useChordDiagram('H7', {}, makeDiagramLoader(stub));
     await flushPromises();
@@ -73,7 +60,7 @@ describe('useChordDiagram', () => {
     await flushPromises();
     expect(svg.value).toBe(SVG);
 
-    stub.chordDiagramSvgWithDefinesOrientation!.mockImplementationOnce(() => {
+    stub.chordDiagramSvg!.mockImplementationOnce(() => {
       throw new Error('unknown instrument');
     });
     // A stale diagram next to an instrument-mismatch error would be
@@ -84,45 +71,16 @@ describe('useChordDiagram', () => {
     expect(second.svg.value).toBeNull();
   });
 
-  test('falls back through the older exports and warns once about the stale bundle', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: undefined,
-      chordDiagramSvgWithDefinesOrientationCompact: undefined,
-    });
-    const loader = makeDiagramLoader(stub);
-
-    useChordDiagram('Am', { orientation: 'horizontal' }, loader);
-    await flushPromises();
-    useChordDiagram('C', { orientation: 'horizontal' }, loader);
-    await flushPromises();
-
-    expect(stub.chordDiagramSvgWithDefines).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('chordDiagramSvgWithDefinesOrientation');
-  });
-
-  test('falls back to the plain export when the bundle has only that', async () => {
-    const stub = makeDiagramStub({
-      chordDiagramSvgWithDefines: undefined,
-      chordDiagramSvgWithDefinesOrientation: undefined,
-      chordDiagramSvgWithDefinesOrientationCompact: undefined,
-    });
-    const { svg } = useChordDiagram('Am', {}, makeDiagramLoader(stub));
-    await flushPromises();
-
-    expect(stub.chord_diagram_svg).toHaveBeenCalledWith('Am', 'guitar');
-    expect(svg.value).toBe(SVG);
-  });
-
-  test('degrades to the full-size diagram when the compact export is missing', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const stub = makeDiagramStub({ chordDiagramSvgWithDefinesOrientationCompact: undefined });
+  test('asks for the compact layout when compact is set', async () => {
+    const stub = makeDiagramStub();
     useChordDiagram('Am', { compact: true }, makeDiagramLoader(stub));
     await flushPromises();
 
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('Compact');
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
+      'Am',
+      'guitar',
+      expect.objectContaining({ compact: true }),
+    );
   });
 
   test('drops an over-long orientation before it crosses the wasm ABI', async () => {
@@ -134,11 +92,10 @@ describe('useChordDiagram', () => {
     );
     await flushPromises();
 
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledWith(
+    expect(stub.chordDiagramSvg).toHaveBeenCalledWith(
       'Am',
       'guitar',
-      [],
-      null,
+      expect.objectContaining({ orientation: null }),
     );
   });
 
@@ -148,7 +105,7 @@ describe('useChordDiagram', () => {
     const { svg } = useChordDiagram(() => chord.value, {}, makeDiagramLoader(stub));
     await flushPromises();
     expect(svg.value).toBe(SVG);
-    expect(stub.chordDiagramSvgWithDefinesOrientation).toHaveBeenCalledTimes(1);
+    expect(stub.chordDiagramSvg).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -186,7 +143,7 @@ describe('ChordDiagram', () => {
 
   test('renders the not-found note when the database has no voicing', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const wrapper = mount(ChordDiagram, {
       props: { chord: 'H7', instrument: 'ukulele', wasmLoader: makeDiagramLoader(stub) },
@@ -200,7 +157,7 @@ describe('ChordDiagram', () => {
 
   test('the not-found slot receives the chord and instrument', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => null),
+      chordDiagramSvg: vi.fn(() => null),
     });
     const wrapper = mount(ChordDiagram, {
       props: { chord: 'H7', wasmLoader: makeDiagramLoader(stub) },
@@ -216,7 +173,7 @@ describe('ChordDiagram', () => {
 
   test('renders an alert when the lookup errors', async () => {
     const stub = makeDiagramStub({
-      chordDiagramSvgWithDefinesOrientation: vi.fn(() => {
+      chordDiagramSvg: vi.fn(() => {
         throw new Error('unknown instrument');
       }),
     });

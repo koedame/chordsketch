@@ -130,7 +130,7 @@ function splitSelectors(list: string): string[] {
  * Rewrite every selector in `css` so it only matches inside
  * `scope`, and return the result.
  *
- * The renderer's stylesheet (`render_html_css`) is written for a
+ * The renderer's stylesheet (`renderHtmlCss`) is written for a
  * standalone document: it styles `body`, `h1`, `section`, `img`
  * and other bare element selectors. Injecting it as-is would
  * repaint the host page, so `<ChordSheet>` scopes it to its own
@@ -206,10 +206,7 @@ export async function ensureRendererCss(
 ): Promise<void> {
   try {
     const mod = await loadWasm(loader);
-    const css =
-      options.config !== undefined && mod.render_html_css_with_options
-        ? mod.render_html_css_with_options(options)
-        : mod.render_html_css?.();
+    const css = mod.renderHtmlCss?.({ config: options.config });
     if (typeof css === 'string' && css.length > 0) {
       injectCss(scopeCss(css, scope));
     }

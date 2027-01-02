@@ -2,8 +2,9 @@
 //!
 //! The [`format()`] function normalizes ChordPro text to a canonical style:
 //! directive names are expanded to their canonical form, spacing inside
-//! directives is normalized, chord spelling is canonicalized, and blank lines
-//! between sections are made consistent.
+//! directives is normalized, chord roots are capitalized, and blank lines
+//! between sections are made consistent. The content of verbatim sections
+//! (tab, grid, textblock and the delegate environments) is left as written.
 //!
 //! # Usage
 //!
@@ -16,10 +17,12 @@
 //! ```
 
 use crate::ast::DirectiveKind;
-use crate::chord::parse_chord;
+use crate::chord::{find_bass_slash, parse_chord};
+use crate::parser::Parser;
 
 /// Options that control which normalizations [`format()`] applies.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FormatOptions {
     /// Expand directive name aliases to their canonical long form.
     ///
@@ -28,7 +31,7 @@ pub struct FormatOptions {
     /// Default: `true`.
     pub normalize_directive_names: bool,
 
-    /// Normalize chord spelling: capitalize the root note.
+    /// Normalize chord spelling: capitalize the root and bass notes.
     ///
     /// Example: `[am]` → `[Am]`, `[c#m7]` → `[C#m7]`.
     ///
@@ -77,8 +80,24 @@ pub fn format(input: &str, options: &FormatOptions) -> String {
     let mut pending_blanks: usize = 0;
     // Whether the last emitted non-blank line was a section-ending directive.
     let mut after_section_end = false;
+    let mut verbatim_end: Option<String> = None;
+    let mut continued = false;
 
     for raw_line in normalized.lines() {
+        if let Some(end_name) = verbatim_end.as_deref() {
+            if leading_directive(raw_line)
+                .is_none_or(|(kind, _)| kind.full_canonical_name() != end_name)
+            {
+                out.push(raw_line.to_string());
+                continue;
+            }
+            verbatim_end = None;
+        } else if continued {
+            continued = raw_line.ends_with('\\');
+            out.push(format_continuation(raw_line, options));
+            continue;
+        }
+
         if raw_line.trim().is_empty() {
             pending_blanks += 1;
             continue;
@@ -87,6 +106,8 @@ pub fn format(input: &str, options: &FormatOptions) -> String {
         // Format the non-blank line.
         let formatted = format_line(raw_line, options);
         let is_end = is_section_end_directive(&formatted);
+        verbatim_end = verbatim_end_after(raw_line);
+        continued = verbatim_end.is_none() && formatted.ends_with('\\');
 
         // Emit pending blank lines (collapsed to at most one), or inject a
         // mandatory blank line after a section-end boundary.
@@ -116,6 +137,54 @@ pub fn format(input: &str, options: &FormatOptions) -> String {
     result
 }
 
+/// The directive at the start of `line` and the text after its `}`.
+fn leading_directive(line: &str) -> Option<(DirectiveKind, &str)> {
+    let inner = line
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .strip_prefix('{')?;
+    let mut depth = 0_usize;
+    let close = inner.char_indices().find_map(|(i, c)| match c {
+        '{' => {
+            depth += 1;
+            None
+        }
+        '}' if depth == 0 => Some(i),
+        '}' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
+    let (name, _) = split_directive_name(&inner[..close]);
+    let (kind, _) = DirectiveKind::resolve_with_selector(name);
+    Some((kind, &inner[close + 1..]))
+}
+
+/// The end directive that the verbatim section left open by `line` waits for.
+fn verbatim_end_after(line: &str) -> Option<String> {
+    let mut open = None;
+    let mut rest = line;
+    while let Some((kind, after)) = leading_directive(rest) {
+        if let Some(end_name) = Parser::verbatim_end_for(&kind) {
+            open = Some(end_name);
+        } else if kind.is_section_end() {
+            open = None;
+        }
+        rest = after;
+    }
+    open
+}
+
+/// Splits the inside of a directive into its name and everything after it.
+fn split_directive_name(inner: &str) -> (&str, &str) {
+    let inner = inner.trim_start();
+    let end = inner
+        .find(|c: char| c == ':' || c.is_whitespace())
+        .unwrap_or(inner.len());
+    inner.split_at(end)
+}
+
 /// Format a single non-blank ChordPro line.
 fn format_line(line: &str, options: &FormatOptions) -> String {
     // Remove trailing whitespace only; preserve leading indentation (unusual
@@ -124,26 +193,44 @@ fn format_line(line: &str, options: &FormatOptions) -> String {
 
     // Comment lines are preserved verbatim.
     if trimmed.trim_start().starts_with('#') {
-        return trimmed.to_string();
+        return keep_line_end(line, trimmed.to_string());
     }
 
     // Try to parse and reformat as a directive line.
-    if let Some(formatted) = try_format_directive(trimmed, options) {
-        return formatted;
+    let directive = trimmed.trim_start();
+    if let Some(formatted) = try_format_directive(directive, options) {
+        let indent = &trimmed[..trimmed.len() - directive.len()];
+        return format!("{indent}{formatted}");
     }
 
-    // Lyrics / chords line: optionally normalize chord spellings.
-    if options.normalize_chord_spelling {
+    format_continuation(line, options)
+}
+
+/// Format a lyrics line, or a line that continues the one before it.
+fn format_continuation(line: &str, options: &FormatOptions) -> String {
+    let trimmed = line.trim_end();
+    let formatted = if options.normalize_chord_spelling && !trimmed.trim_start().starts_with('#') {
         normalize_chords_in_line(trimmed)
     } else {
         trimmed.to_string()
+    };
+    keep_line_end(line, formatted)
+}
+
+/// Keeps one space after a final `\` that had whitespace behind it: without it
+/// the next line would be joined to this one.
+fn keep_line_end(source: &str, mut formatted: String) -> String {
+    if !source.ends_with('\\') {
+        keep_trailing_backslash_literal(&mut formatted);
     }
+    formatted
 }
 
 /// Try to parse and reformat a line as a ChordPro directive.
 ///
 /// Returns `Some(formatted)` when the entire (trimmed) line is a single
-/// `{…}` directive block, `None` otherwise.
+/// `{…}` directive block, `None` otherwise. Only the name is rewritten: the
+/// value and any attributes keep their spelling.
 fn try_format_directive(line: &str, options: &FormatOptions) -> Option<String> {
     // Must start with `{` and end with `}`.
     let inner = line.strip_prefix('{')?.strip_suffix('}')?;
@@ -152,51 +239,66 @@ fn try_format_directive(line: &str, options: &FormatOptions) -> Option<String> {
     if inner.starts_with('+') {
         return Some(line.to_string());
     }
+    if !leading_directive(line).is_some_and(|(_, after)| after.is_empty()) && closes_early(inner) {
+        return None;
+    }
 
-    // Split at the first `:` to separate name from optional value.
-    let (name_raw, value_opt) = match inner.find(':') {
-        Some(pos) => (&inner[..pos], Some(&inner[pos + 1..])),
-        None => (inner, None),
-    };
-
-    let name_trimmed = name_raw.trim();
+    let (name, rest) = split_directive_name(inner);
 
     // Use the AST resolver to handle selector suffixes (e.g., `textfont-piano`).
-    let (kind, selector) = DirectiveKind::resolve_with_selector(name_trimmed);
+    let (kind, selector) = DirectiveKind::resolve_with_selector(name);
 
-    let canonical_name = if options.normalize_directive_names {
-        kind.full_canonical_name()
-    } else {
-        name_trimmed.to_string()
-    };
-
-    // Reconstruct the directive.
-    //
-    // When normalization is ON, `canonical_name` is the base name only
-    // (e.g. `"textfont"`), so we must append the selector separately.
-    // When normalization is OFF, `canonical_name` is `name_trimmed` which
-    // already contains the selector (e.g. `"textfont-piano"`), so appending
-    // it again would produce a doubled suffix like `"textfont-piano-piano"`.
+    let is_custom = matches!(
+        kind,
+        DirectiveKind::Unknown(_)
+            | DirectiveKind::StartOfSection(_)
+            | DirectiveKind::EndOfSection(_)
+    );
     let mut result = String::from("{");
-    result.push_str(&canonical_name);
-    if options.normalize_directive_names
-        && let Some(sel) = &selector
-    {
-        result.push('-');
-        result.push_str(sel);
+    if options.normalize_directive_names && !is_custom {
+        result.push_str(&kind.full_canonical_name());
+        if let Some(selector) = &selector {
+            result.push('-');
+            result.push_str(&name[name.len() - selector.len()..]);
+        }
+    } else {
+        result.push_str(name);
     }
     keep_trailing_backslash_literal(&mut result);
-    if let Some(value) = value_opt {
-        result.push_str(": ");
-        result.push_str(value.trim());
-        keep_trailing_backslash_literal(&mut result);
+    match rest.trim_start().strip_prefix(':') {
+        Some(value) => {
+            result.push_str(": ");
+            result.push_str(value.trim());
+        }
+        None => result.push_str(rest.trim_end()),
     }
+    keep_trailing_backslash_literal(&mut result);
     result.push('}');
     Some(result)
 }
 
-/// Appends a space when `directive` ends with `\`, so that the `:` or `}`
-/// written next is not read back as an escaped character.
+/// Whether a `}` in `inner` closes the directive before the end of the line, as
+/// in `{sot}{eot}`.
+fn closes_early(inner: &str) -> bool {
+    let mut depth = 0_usize;
+    inner.chars().any(|c| match c {
+        '{' => {
+            depth += 1;
+            false
+        }
+        '}' => match depth.checked_sub(1) {
+            Some(outer) => {
+                depth = outer;
+                false
+            }
+            None => true,
+        },
+        _ => false,
+    })
+}
+
+/// Appends a space when `directive` ends with `\`, so that what is written
+/// next is not read back as escaped or continued.
 fn keep_trailing_backslash_literal(directive: &mut String) {
     if directive.ends_with('\\') {
         directive.push(' ');
@@ -206,35 +308,16 @@ fn keep_trailing_backslash_literal(directive: &mut String) {
 /// Returns `true` if `line` is a section-closing directive.
 ///
 /// Covers all `{end_of_*}` variants: chorus, verse, bridge, tab, grid,
-/// ABC, Lilypond, SVG, textblock, and user-defined custom sections.
+/// ABC, Lilypond, SVG, textblock, MusicXML, and user-defined custom sections.
 fn is_section_end_directive(line: &str) -> bool {
-    let inner = match line.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-        Some(s) => s,
-        None => return false,
-    };
-    // Ignore selector and value; use only the name part.
-    let name = inner.split(':').next().unwrap_or(inner).trim();
-    let (kind, _) = DirectiveKind::resolve_with_selector(name);
-    matches!(
-        kind,
-        DirectiveKind::EndOfChorus
-            | DirectiveKind::EndOfVerse
-            | DirectiveKind::EndOfBridge
-            | DirectiveKind::EndOfTab
-            | DirectiveKind::EndOfGrid
-            | DirectiveKind::EndOfAbc
-            | DirectiveKind::EndOfLy
-            | DirectiveKind::EndOfSvg
-            | DirectiveKind::EndOfTextblock
-            | DirectiveKind::EndOfSection(_)
-    )
+    line.trim_end().ends_with('}')
+        && leading_directive(line).is_some_and(|(kind, _)| kind.is_section_end())
 }
 
 /// Normalize chord spellings within a lyrics line.
 ///
-/// Each `[…]` bracket group is treated as a chord name. If the chord can be
-/// parsed, it is re-serialized from the structured representation to produce
-/// consistent capitalization. Unrecognized chord strings are kept verbatim.
+/// Each `[…]` bracket group is treated as a chord name. Only the case of its
+/// root and bass letters is changed; unrecognized strings are kept verbatim.
 fn normalize_chords_in_line(line: &str) -> String {
     let mut result = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
@@ -265,20 +348,35 @@ fn normalize_chords_in_line(line: &str) -> String {
     result
 }
 
-/// Normalize a single chord name string.
-///
-/// Capitalizes the root letter and re-serializes via [`ChordDetail`] display
-/// if parsing succeeds. Falls back to the original string on failure.
+/// Capitalizes the root and bass letters of a chord name, when that makes it a
+/// readable chord. Nothing else is respelled.
 fn normalize_chord_name(raw: &str) -> String {
-    if raw.is_empty() {
-        return raw.to_string();
+    let mut name = raw.to_string();
+    let root = raw.len()
+        - raw
+            .trim_start_matches(|c: char| c == '(' || c.is_whitespace())
+            .len();
+    capitalize_note_at(&mut name, root);
+    let bass = find_bass_slash(&name)
+        .map(|slash| slash + 1)
+        .map(|at| at + if name[at..].starts_with("on") { 2 } else { 0 })
+        .or_else(|| name.rfind("on").map(|on| on + 2));
+    if let Some(bass) = bass {
+        let gap = name[bass..].len() - name[bass..].trim_start().len();
+        capitalize_note_at(&mut name, bass + gap);
     }
-    // Capitalize the first character so the chord parser — which requires an
-    // uppercase root letter — can handle lowercase input (e.g., `"am"` → `"Am"`).
-    let capitalized = crate::capitalize(raw);
-    match parse_chord(&capitalized) {
-        Some(detail) => detail.to_string(),
-        None => raw.to_string(),
+    if parse_chord(&name).is_some() {
+        name
+    } else {
+        raw.to_string()
+    }
+}
+
+fn capitalize_note_at(name: &mut str, at: usize) {
+    if let Some(letter) = name.get_mut(at..at + 1)
+        && ("a"..="g").contains(&&*letter)
+    {
+        letter.make_ascii_uppercase();
     }
 }
 

@@ -18,17 +18,13 @@ import { initWasm } from './wasm-init';
 // it with the real module shape would pull the WASM package into
 // the library's build graph, which defeats the lazy-loading point.
 // The shape is pinned to the subset that `exportPdf` actually
-// touches (`default`, `render_pdf`, `render_pdf_with_options`) so
+// touches (`default`, `renderPdf`) so
 // the contract with the WASM API is still explicit at the
 // boundary.
 interface PdfRenderer {
   /** Browser-build init; absent on the Node build (`initWasm` copes with both). */
   default?: unknown;
-  render_pdf: (input: string) => Uint8Array;
-  render_pdf_with_options: (
-    input: string,
-    options: { transpose?: number; config?: string },
-  ) => Uint8Array;
+  renderPdf: (input: string, options?: { transpose?: number; config?: string }) => Uint8Array;
 }
 
 /** Extra options forwarded to the underlying WASM PDF renderer. */
@@ -179,10 +175,7 @@ export function usePdfExport(loader: WasmLoader = defaultLoader): UsePdfExportRe
           });
         }
         const renderer = await rendererPromiseRef.current;
-        const bytes =
-          options !== undefined && (options.transpose !== undefined || options.config !== undefined)
-            ? renderer.render_pdf_with_options(source, options)
-            : renderer.render_pdf(source);
+        const bytes = renderer.renderPdf(source, options);
         triggerDownload(bytes, filename);
       } catch (e) {
         const err = e instanceof Error ? e : new Error(String(e));

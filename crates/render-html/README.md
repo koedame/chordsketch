@@ -13,19 +13,28 @@ Part of the [ChordSketch](https://github.com/koedame/chordsketch) project.
 ## Usage
 
 ```rust
-use chordsketch_chordpro::parse;
-use chordsketch_render_html::render_song;
+use chordsketch_chordpro::RenderOptions;
+use chordsketch_render_html::render;
 
 let input = "{title: Amazing Grace}\n[G]Amazing [G7]grace";
-let song = parse(input).unwrap();
-let html = render_song(&song);
+let result = render(input, &RenderOptions::new()).expect("input within the size limit");
+let html = result.output;
 ```
+
+`render` draws every song of the source and returns the output with the
+warnings. A line that cannot be parsed is left out and reported as a warning;
+`result.has_parse_errors()` tells you whether that happened.
+
+`render_songs` takes songs that are already parsed. To put the sheet into a
+page of your own, `render_body` / `render_songs_body` return the
+`<article class="song">` fragment and `css` returns the stylesheet.
 
 ## Features
 
 - Self-contained HTML5 output
 - Chord positioning above lyrics
-- Metadata display (title, subtitle, artist)
+- Song header: title, subtitle, artist, composer, lyricist, arranger, capo,
+  duration, album, year and copyright
 - Section styling
 - HTML escaping for user-provided text content (note: delegate
   environments such as `{start_of_svg}` embed SVG markup, which is rewritten

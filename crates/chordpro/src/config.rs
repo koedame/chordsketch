@@ -22,6 +22,7 @@
 
 use crate::render_result::push_warning;
 use crate::rrjson_impl::{self as rrjson, NULL, Value};
+use crate::warning::{Warning, WarningKind};
 
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,8 +38,10 @@ use std::path::{Path, PathBuf};
 
 /// An error encountered when loading or resolving a configuration file.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// An I/O error occurred while reading a config file.
+    #[non_exhaustive]
     Io {
         /// The path that failed to read.
         path: String,
@@ -46,9 +49,17 @@ pub enum ConfigError {
         source: std::io::Error,
     },
     /// A parse error occurred in the config file content.
+    #[non_exhaustive]
     Parse {
         /// The path of the file that failed to parse.
         path: String,
+        /// The underlying parse error.
+        source: rrjson::ParseError,
+    },
+    /// A configuration passed as a string is neither the name of a built-in
+    /// preset nor valid RRJSON.
+    #[non_exhaustive]
+    Inline {
         /// The underlying parse error.
         source: rrjson::ParseError,
     },
@@ -59,6 +70,9 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Io { path, source } => write!(f, "{path}: {source}"),
             Self::Parse { path, source } => write!(f, "{path}: {source}"),
+            Self::Inline { source } => {
+                write!(f, "not a known preset and not valid RRJSON: {source}")
+            }
         }
     }
 }
@@ -67,13 +81,14 @@ impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Parse { source, .. } => Some(source),
+            Self::Parse { source, .. } | Self::Inline { source } => Some(source),
         }
     }
 }
 
 /// An error from applying a `--define key=value` override.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DefineError {
     /// The input does not contain an `=` separator.
     MissingEquals,
@@ -133,21 +148,23 @@ pub(crate) fn deep_merge(base: Value, overlay: Value) -> Value {
 /// Result of resolving a configuration name (preset or file path),
 /// including any non-fatal warnings from RRJSON parsing.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigResolveResult {
     /// The resolved configuration.
     pub config: Config,
     /// Non-fatal warnings (e.g., unsupported RRJSON include directives).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Result of loading configuration, including any non-fatal warnings.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConfigLoadResult {
     /// The loaded configuration.
     pub config: Config,
     /// Non-fatal warnings encountered during loading (parse errors in
     /// optional config files, unsupported RRJSON directives, I/O issues).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// An external notation tool that the HTML renderer can hand a section to.
@@ -157,6 +174,7 @@ pub struct ConfigLoadResult {
 /// embedded in the notation they receive, so enable them only for song
 /// files you trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Delegate {
     /// `abc2svg`, for `{start_of_abc}` sections.
     Abc2svg,
@@ -168,7 +186,7 @@ pub enum Delegate {
 
 impl Delegate {
     /// Every delegate, in a fixed order.
-    pub const ALL: [Self; 3] = [Self::Abc2svg, Self::Lilypond, Self::Musescore];
+    pub const ALL: &[Self] = &[Self::Abc2svg, Self::Lilypond, Self::Musescore];
 
     /// The dot-separated configuration key that enables this delegate.
     #[must_use]
@@ -233,7 +251,7 @@ impl Config {
         self.root.get(key)
     }
 
-    /// Look up a dot-separated key path (e.g., `"pdf.chorus.indent"`).
+    /// Look up a dot-separated key path (e.g., `"pdf.margins.top"`).
     ///
     /// Returns `Value::Null` if any segment is missing.
     #[must_use]
@@ -265,7 +283,7 @@ impl Config {
     /// start an external tool.
     #[must_use]
     pub fn without_delegates(self) -> Self {
-        Delegate::ALL.into_iter().fold(self, |config, delegate| {
+        Delegate::ALL.iter().fold(self, |config, delegate| {
             config
                 .with_define(&format!("{}=false", delegate.config_key()))
                 .expect("hardcoded define is valid")
@@ -289,17 +307,16 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// A caller-facing message when `spec` is neither a preset name nor valid
+    /// [`ConfigError::Inline`] when `spec` is neither a preset name nor valid
     /// RRJSON.
     #[must_use = "an invalid configuration must be reported to the caller"]
-    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, String> {
+    pub fn preset_or_inline(spec: Option<&str>) -> Result<Self, ConfigError> {
         let Some(name) = spec else {
             return Ok(Self::defaults());
         };
         match Self::preset(name) {
             Some(preset) => Ok(preset),
-            None => Self::parse(name)
-                .map_err(|e| format!("not a known preset and not valid RRJSON: {e}")),
+            None => Self::parse(name).map_err(|source| ConfigError::Inline { source }),
         }
     }
 
@@ -372,8 +389,8 @@ impl Config {
 
     /// Apply a single `key=value` define override, consuming `self`.
     ///
-    /// The key may be dot-separated (e.g., `pdf.chorus.indent=20`).
-    /// The value is parsed as RRJSON (so `20` becomes a number, `"hello"`
+    /// The key may be dot-separated (e.g., `pdf.margins.top=36`).
+    /// The value is parsed as RRJSON (so `36` becomes a number, `"hello"`
     /// becomes a string, etc.). If the value cannot be parsed, it is
     /// treated as a plain string.
     ///
@@ -441,24 +458,12 @@ impl Config {
     pub fn with_song_overrides(
         self,
         overrides: &[(&str, &str)],
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Self {
         /// Top-level config key prefixes that are safe for song-level
         /// overrides. These control rendering and display only — no
         /// external tool execution or filesystem access.
-        const ALLOWED_PREFIXES: &[&str] = &[
-            "settings.",
-            "pdf.",
-            "html.",
-            "chords.",
-            "metadata.",
-            "instrument.",
-            "diagrams.",
-        ];
-
-        /// Top-level config keys (without sub-keys) that are safe for
-        /// song-level overrides. These require exact match, not prefix.
-        const ALLOWED_EXACT_KEYS: &[&str] = &["tuning"];
+        const ALLOWED_PREFIXES: &[&str] = &["settings.", "pdf.", "instrument.", "diagrams."];
 
         /// Maximum number of song-level config overrides processed per song.
         /// Prevents CPU exhaustion from malicious inputs with thousands of
@@ -469,29 +474,37 @@ impl Config {
         if overrides.len() > MAX_SONG_OVERRIDES {
             push_warning(
                 warnings,
-                format!(
-                    "too many song-level config overrides ({}, max {}); excess ignored",
-                    overrides.len(),
-                    MAX_SONG_OVERRIDES
+                Warning::new(
+                    WarningKind::IgnoredOverride,
+                    format!(
+                        "too many song-level config overrides ({}, max {}); excess ignored",
+                        overrides.len(),
+                        MAX_SONG_OVERRIDES
+                    ),
                 ),
             );
         }
         for &(key, value) in overrides.iter().take(MAX_SONG_OVERRIDES) {
             let allowed = ALLOWED_PREFIXES
                 .iter()
-                .any(|prefix| key.starts_with(prefix))
-                || ALLOWED_EXACT_KEYS.contains(&key);
+                .any(|prefix| key.starts_with(prefix));
             if !allowed {
                 push_warning(
                     warnings,
-                    format!("{key} cannot be overridden from a song-level config directive"),
+                    Warning::new(
+                        WarningKind::IgnoredOverride,
+                        format!("{key} cannot be overridden from a song-level config directive"),
+                    ),
                 );
                 continue;
             }
             if let Err(e) = config.apply_define(&format!("{key}={value}")) {
                 push_warning(
                     warnings,
-                    format!("failed to apply song override {key}={value}: {e}"),
+                    Warning::new(
+                        WarningKind::IgnoredOverride,
+                        format!("failed to apply song override {key}={value}: {e}"),
+                    ),
                 );
             }
         }
@@ -539,9 +552,9 @@ impl Config {
         if let Some(text) = read_file_if_exists(&system_path, MAX_CONFIG_FILE_SIZE, &mut warnings) {
             match Self::parse_collecting_warnings(&text, &mut warnings) {
                 Ok(sys) => config = config.merge(sys),
-                Err(e) => warnings.push(format!(
-                    "failed to parse config file {}: {e}",
-                    system_path.display()
+                Err(e) => warnings.push(Warning::new(
+                    WarningKind::ConfigInvalid,
+                    format!("failed to parse config file {}: {e}", system_path.display()),
                 )),
             }
         }
@@ -554,9 +567,9 @@ impl Config {
             {
                 match Self::parse_collecting_warnings(&text, &mut warnings) {
                     Ok(user) => config = config.merge(user),
-                    Err(e) => warnings.push(format!(
-                        "failed to parse config file {}: {e}",
-                        user_path.display()
+                    Err(e) => warnings.push(Warning::new(
+                        WarningKind::ConfigInvalid,
+                        format!("failed to parse config file {}: {e}", user_path.display()),
                     )),
                 }
             }
@@ -566,7 +579,10 @@ impl Config {
         // user config) enabled. Project-level and song-specific configs must
         // not enable delegate execution — only command-line defines, the
         // user or system config, or a library caller may.
-        let trusted_enabled = Delegate::ALL.map(|d| config.delegate_enabled(d));
+        let trusted_enabled: Vec<bool> = Delegate::ALL
+            .iter()
+            .map(|&d| config.delegate_enabled(d))
+            .collect();
 
         // Project config (untrusted — reduced size limit)
         if let Some(dir) = project_dir {
@@ -576,9 +592,12 @@ impl Config {
             {
                 match Self::parse_collecting_warnings(&text, &mut warnings) {
                     Ok(proj) => config = config.merge(proj),
-                    Err(e) => warnings.push(format!(
-                        "failed to parse config file {}: {e}",
-                        project_path.display()
+                    Err(e) => warnings.push(Warning::new(
+                        WarningKind::ConfigInvalid,
+                        format!(
+                            "failed to parse config file {}: {e}",
+                            project_path.display()
+                        ),
                     )),
                 }
             }
@@ -594,20 +613,26 @@ impl Config {
         {
             match Self::parse_collecting_warnings(&text, &mut warnings) {
                 Ok(song) => config = config.merge(song),
-                Err(e) => warnings.push(format!("failed to parse config file {path}: {e}")),
+                Err(e) => warnings.push(Warning::new(
+                    WarningKind::ConfigInvalid,
+                    format!("failed to parse config file {path}: {e}"),
+                )),
             }
         }
 
         // An untrusted config may turn a delegate off but never on.
-        for (delegate, trusted) in Delegate::ALL.into_iter().zip(trusted_enabled) {
+        for (delegate, trusted) in Delegate::ALL.iter().copied().zip(trusted_enabled) {
             if config.delegate_enabled(delegate) && !trusted {
                 let key = delegate.config_key();
                 config = config
                     .with_define(&format!("{key}=false"))
                     .expect("hardcoded define is valid");
-                warnings.push(format!(
-                    "{key} was enabled by an untrusted config and has been reset to false \
-                     (disabled) for security; use --define {key}=true to enable"
+                warnings.push(Warning::new(
+                    WarningKind::UntrustedSetting,
+                    format!(
+                        "{key} was enabled by an untrusted config and has been reset to false \
+                         (disabled) for security; use --define {key}=true to enable"
+                    ),
                 ));
             }
         }
@@ -620,7 +645,7 @@ impl Config {
     #[cfg(not(target_arch = "wasm32"))]
     fn parse_collecting_warnings(
         input: &str,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Result<Self, rrjson::ParseError> {
         let result = rrjson::parse_rrjson_with_warnings(input)?;
         warnings.extend(result.warnings);
@@ -788,12 +813,15 @@ fn read_config_file(path: &Path, max_size: u64) -> Result<String, std::io::Error
 ///
 /// Rejects files that are symlinks or exceed `max_size`, emitting a warning
 /// in either case.
-fn read_file_if_exists(path: &Path, max_size: u64, warnings: &mut Vec<String>) -> Option<String> {
+fn read_file_if_exists(path: &Path, max_size: u64, warnings: &mut Vec<Warning>) -> Option<String> {
     match read_config_file(path, max_size) {
         Ok(contents) => Some(contents),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            warnings.push(format!("skipping config file {}: {e}", path.display()));
+            warnings.push(Warning::new(
+                WarningKind::ConfigUnreadable,
+                format!("skipping config file {}: {e}", path.display()),
+            ));
             None
         }
     }
@@ -830,11 +858,12 @@ fn config_dir() -> Option<PathBuf> {
 /// rendering. These values can be overridden at any level of the config
 /// hierarchy.
 const DEFAULT_CONFIG: &str = r#"{
+    // Only keys that a renderer or the CLI reads belong here: a key listed
+    // without a reader looks like a setting and changes nothing.
+    // `crates/cli/tests/config_keys.rs` checks every documented key.
+
     // General settings
     settings: {
-        columns: 1,
-        suppress_empty_chords: true,
-        lyrics_only: false,
         transpose: 0,
         // Strict mode. When true, render-time validators (currently the
         // missing-{key} check, see render_result::validate_strict_key) emit
@@ -852,81 +881,14 @@ const DEFAULT_CONFIG: &str = r#"{
         wraplines: true
     },
 
-    // Keys & enharmonic spelling (ChordPro R6.100.0).
-    //
-    // Reference: `lib/ChordPro/Chords/Parser.pm` `is_key_flat`,
-    // `is_key_toosharp`, `keyname` in upstream R6.100.0.
-    keys: {
-        // When true, normalize chord display names to their "common notation":
-        // too-sharp roots {C#, D#, G#, A#} render as their flat enharmonics
-        // {Db, Eb, Ab, Bb}. When false, the source spelling is preserved
-        // verbatim. Default true matches upstream.
-        "force-common": true,
-        // Controls only the F#/Gb ambiguous case. When false (default), the
-        // ambiguous root renders as F# (sharp). When true, it renders as Gb
-        // (flat) — the same flat-side normalization rule used for the rest
-        // of the toosharp set. Has no effect when force-common is false.
-        flats: false
-    },
-
     // PDF rendering
     pdf: {
-        papersize: "a4",
-        theme: {
-            foreground: "black",
-            background: "white"
-        },
-        fonts: {
-            title: { name: "Helvetica-Bold", size: 18 },
-            subtitle: { name: "Helvetica", size: 13 },
-            text: { name: "Helvetica", size: 11 },
-            chord: { name: "Helvetica-Bold", size: 9 },
-            comment: { name: "Helvetica-Oblique", size: 9 },
-            tab: { name: "Courier", size: 9 }
-        },
-        spacing: {
-            title: 6,
-            subtitle: 4,
-            lyrics: 4,
-            chords: 2,
-            grid: 4,
-            tab: 2,
-            empty: 8
-        },
-        chorus: {
-            indent: 20,
-            bar: { offset: 8, width: 1, color: "black" },
-            recall: { type: "comment" }
-        },
         margins: {
             top: 56,
             bottom: 56,
             left: 56,
             right: 56
-        },
-        columns: {
-            gap: 20
         }
-    },
-
-    // HTML rendering
-    html: {
-        styles: {
-            body: "font-family: sans-serif;",
-            chord: "color: red; font-weight: bold;",
-            comment: "color: gray; font-style: italic;"
-        }
-    },
-
-    // Chord display
-    chords: {
-        show: "all",
-        capo: { show: true }
-    },
-
-    // Metadata
-    metadata: {
-        separator: "; "
     },
 
     // Delegate environments (external tool integration).
@@ -945,47 +907,22 @@ const DEFAULT_CONFIG: &str = r#"{
 // Built-in preset configurations
 // ---------------------------------------------------------------------------
 
-/// Guitar preset configuration (standard tuning, 6 strings).
+/// Guitar preset configuration.
 static PRESET_GUITAR: &str = r#"{
-    instrument: {
-        type: "guitar",
-        description: "Guitar, standard tuning"
-    },
-    tuning: ["E2", "A2", "D3", "G3", "B3", "E4"],
-    diagrams: {
-        strings: 6,
-        frets: 5
-    }
+    instrument: { type: "guitar" },
+    diagrams: { frets: 5 }
 }"#;
 
-/// Ukulele preset configuration (standard tuning, 4 strings).
+/// Ukulele preset configuration.
 static PRESET_UKULELE: &str = r#"{
-    instrument: {
-        type: "ukulele",
-        description: "Ukulele, standard tuning"
-    },
-    tuning: ["G4", "C4", "E4", "A4"],
-    diagrams: {
-        strings: 4,
-        frets: 5
-    }
+    instrument: { type: "ukulele" },
+    diagrams: { frets: 5 }
 }"#;
 
-/// Charango preset configuration (5 strings, standard Andean tuning).
-///
-/// Physical string order G4, C5, E4, A4, E5 — re-entrant (string 3 = E4 is
-/// the lowest pitch). `crates/chordpro/src/voicing_synth.rs` searches the
-/// charango chord shapes in this same string order.
+/// Charango preset configuration.
 static PRESET_CHARANGO: &str = r#"{
-    instrument: {
-        type: "charango",
-        description: "Charango, 5 strings, standard tuning"
-    },
-    tuning: ["G4", "C5", "E4", "A4", "E5"],
-    diagrams: {
-        strings: 5,
-        frets: 5
-    }
+    instrument: { type: "charango" },
+    diagrams: { frets: 5 }
 }"#;
 
 // ===========================================================================
@@ -1059,10 +996,7 @@ mod tests {
     #[test]
     fn test_get_path() {
         let config = Config::defaults();
-        assert_eq!(
-            config.get_path("pdf.fonts.title.size"),
-            &Value::Number(18.0)
-        );
+        assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(56.0));
     }
 
     #[test]
@@ -1150,7 +1084,7 @@ mod tests {
     #[test]
     fn test_defaults_settings() {
         let config = Config::defaults();
-        assert_eq!(config.get_path("settings.columns"), &Value::Number(1.0));
+        assert_eq!(config.get_path("settings.wraplines"), &Value::Bool(true));
         assert_eq!(config.get_path("settings.transpose"), &Value::Number(0.0));
         assert_eq!(config.get_path("settings.strict"), &Value::Bool(false));
     }
@@ -1292,7 +1226,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("guitar".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(6.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1302,7 +1236,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("ukulele".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(4.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1312,7 +1246,7 @@ mod tests {
             config.get_path("instrument.type"),
             &Value::String("charango".to_string())
         );
-        assert_eq!(config.get_path("diagrams.strings"), &Value::Number(5.0));
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(5.0));
     }
 
     #[test]
@@ -1355,39 +1289,6 @@ mod tests {
     }
 
     #[test]
-    fn test_guitar_tuning_has_6_strings() {
-        let config = Config::preset("guitar").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 6),
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
-    fn test_charango_tuning_has_5_strings() {
-        let config = Config::preset("charango").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => {
-                assert_eq!(arr.len(), 5);
-                // Upstream order: G4, C5, E4, A4, E5 — pin the third entry
-                // (E4) since that's the lowest-pitched string and most
-                // likely to surface a re-ordering regression.
-                assert_eq!(arr[2], Value::String("E4".to_string()));
-            }
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
-    fn test_ukulele_tuning_has_4_strings() {
-        let config = Config::preset("ukulele").unwrap();
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 4),
-            _ => panic!("tuning should be an array"),
-        }
-    }
-
-    #[test]
     fn test_define_empty_value() {
         let config = Config::empty().with_define("key=").unwrap();
         assert_eq!(config.get("key"), &Value::String(String::new()));
@@ -1400,13 +1301,13 @@ mod tests {
         let dir = tempdir().unwrap();
         std::fs::write(
             dir.path().join("chordsketch.json"),
-            r#"{ "settings": { "columns": 3 } }"#,
+            r#"{ "settings": { "transpose": 3 } }"#,
         )
         .unwrap();
 
         let result = Config::load(Some(dir.path().to_str().unwrap()), None);
         assert_eq!(
-            result.config.get_path("settings.columns"),
+            result.config.get_path("settings.transpose"),
             &Value::Number(3.0)
         );
         // Defaults should still be present for non-overridden keys
@@ -1434,16 +1335,16 @@ mod tests {
         let project_dir = tempdir().unwrap();
         let song_dir = tempdir().unwrap();
 
-        // Project sets columns=2 and transpose=5
+        // Project sets margins.top=2 and transpose=5
         std::fs::write(
             project_dir.path().join("chordsketch.json"),
-            r#"{ "settings": { "columns": 2, "transpose": 5 } }"#,
+            r#"{ "pdf": { "margins": { "top": 2 } }, "settings": { "transpose": 5 } }"#,
         )
         .unwrap();
 
-        // Song overrides columns=4
+        // Song overrides margins.top=4
         let song_path = song_dir.path().join("song.json");
-        std::fs::write(&song_path, r#"{ "settings": { "columns": 4 } }"#).unwrap();
+        std::fs::write(&song_path, r#"{ "pdf": { "margins": { "top": 4 } } }"#).unwrap();
 
         let result = Config::load(
             Some(project_dir.path().to_str().unwrap()),
@@ -1451,7 +1352,7 @@ mod tests {
         );
         // Song overrides project
         assert_eq!(
-            result.config.get_path("settings.columns"),
+            result.config.get_path("pdf.margins.top"),
             &Value::Number(4.0)
         );
         // Project setting not overridden by song
@@ -1471,13 +1372,13 @@ mod tests {
         .unwrap();
 
         let result = Config::load(Some(dir.path().to_str().unwrap()), None);
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             // Reset to the trusted value (false), not merely left alone.
             assert_eq!(result.config.get_path(key), &Value::Bool(false), "{key}");
             assert!(!result.config.delegate_enabled(delegate), "{key}");
             assert!(
-                result.warnings.iter().any(|w| w.contains(key)),
+                result.warnings.iter().any(|w| w.message.contains(key)),
                 "expected a warning for {key}, got: {:?}",
                 result.warnings
             );
@@ -1495,7 +1396,7 @@ mod tests {
         .unwrap();
 
         let result = Config::load(None, Some(song_config.to_str().unwrap()));
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !result.config.delegate_enabled(delegate),
                 "{}",
@@ -1521,7 +1422,7 @@ mod tests {
             !result
                 .warnings
                 .iter()
-                .any(|w| w.contains("delegates.abc2svg")),
+                .any(|w| w.message.contains("delegates.abc2svg")),
             "a value that does not enable the delegate needs no warning: {:?}",
             result.warnings
         );
@@ -1547,7 +1448,8 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("delegates.abc2svg") && w.contains("cannot be overridden")),
+                .any(|w| w.message.contains("delegates.abc2svg")
+                    && w.message.contains("cannot be overridden")),
             "should warn about blocked delegate override: {warnings:?}"
         );
     }
@@ -1555,7 +1457,7 @@ mod tests {
     #[test]
     fn test_every_delegate_is_disabled_in_the_defaults() {
         let config = Config::defaults();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             let key = delegate.config_key();
             assert_eq!(config.get_path(key), &Value::Bool(false), "{key}");
             assert!(!config.delegate_enabled(delegate), "{key}");
@@ -1588,7 +1490,7 @@ mod tests {
         assert!(Delegate::ALL.iter().all(|&d| config.delegate_enabled(d)));
 
         let config = config.without_delegates();
-        for delegate in Delegate::ALL {
+        for &delegate in Delegate::ALL {
             assert!(
                 !config.delegate_enabled(delegate),
                 "{}",
@@ -1610,7 +1512,7 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("failed to parse")),
+                .any(|w| w.message.contains("failed to parse")),
             "expected parse warning, got: {:?}",
             result.warnings
         );
@@ -1750,7 +1652,7 @@ mod tests {
         assert!(result.is_none(), "oversized file should be rejected");
         assert!(!warnings.is_empty(), "should produce a warning");
         assert!(
-            warnings[0].contains("byte limit"),
+            warnings[0].message.contains("byte limit"),
             "warning should mention byte limit"
         );
     }
@@ -1843,8 +1745,8 @@ mod tests {
         assert_eq!(config.get_path("delegates.abc2svg"), &Value::Bool(false));
         assert_eq!(config.get_path("delegates.lilypond"), &Value::Bool(false));
         assert_eq!(warnings.len(), 2);
-        assert!(warnings[0].contains("delegates.abc2svg"));
-        assert!(warnings[1].contains("delegates.lilypond"));
+        assert!(warnings[0].message.contains("delegates.abc2svg"));
+        assert!(warnings[1].message.contains("delegates.lilypond"));
     }
 
     #[test]
@@ -1855,7 +1757,7 @@ mod tests {
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(config.get_path("some_new_key.dangerous"), &Value::Null);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("some_new_key.dangerous"));
+        assert!(warnings[0].message.contains("some_new_key.dangerous"));
     }
 
     #[test]
@@ -1864,24 +1766,33 @@ mod tests {
         let mut warnings = Vec::new();
         let overrides = vec![
             ("settings.transpose", "2"),
-            ("pdf.papersize", "\"letter\""),
-            ("html.styles.body", "\"color: red;\""),
-            ("chords.show", "\"none\""),
-            ("metadata.separator", "\", \""),
+            ("pdf.margins.top", "100"),
             ("instrument.type", "\"ukulele\""),
             ("diagrams.frets", "4"),
         ];
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         assert_eq!(config.get_path("settings.transpose"), &Value::Number(2.0));
+        assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(100.0));
         assert_eq!(
-            config.get_path("pdf.papersize"),
-            &Value::String("letter".to_string())
+            config.get_path("instrument.type"),
+            &Value::String("ukulele".to_string())
         );
-        assert_eq!(
-            config.get_path("chords.show"),
-            &Value::String("none".to_string())
-        );
+        assert_eq!(config.get_path("diagrams.frets"), &Value::Number(4.0));
+    }
+
+    #[test]
+    fn test_song_overrides_reject_removed_sections() {
+        let mut warnings = Vec::new();
+        let overrides = vec![
+            ("html.styles.body", "\"color: red;\""),
+            ("chords.show", "\"none\""),
+            ("metadata.separator", "\", \""),
+            ("tuning", "[\"E2\"]"),
+        ];
+        let config = Config::defaults().with_song_overrides(&overrides, &mut warnings);
+        assert_eq!(warnings.len(), overrides.len(), "{warnings:?}");
+        assert_eq!(config, Config::defaults());
     }
 
     #[test]
@@ -1896,8 +1807,9 @@ mod tests {
 
     #[test]
     fn test_song_overrides_when_warning_cap_reached_stops_adding_warnings() {
-        use crate::render_result::MAX_WARNINGS;
-        let mut warnings = vec!["earlier warning".to_string(); MAX_WARNINGS];
+        use crate::warning::MAX_WARNINGS;
+        let earlier = Warning::new(WarningKind::Unsupported, "earlier warning");
+        let mut warnings = vec![earlier; MAX_WARNINGS];
         let overrides = [("not.allowed.a", "1"), ("not.allowed.b", "2")];
         let _ = Config::defaults().with_song_overrides(&overrides, &mut warnings);
         assert_eq!(
@@ -1930,30 +1842,6 @@ mod tests {
     }
 
     #[test]
-    fn test_song_overrides_reject_tuning_prefix_mismatch() {
-        let config = Config::defaults();
-        let mut warnings = Vec::new();
-        let overrides = vec![("tuningXYZ", "true")];
-        let config = config.with_song_overrides(&overrides, &mut warnings);
-        assert_eq!(config.get_path("tuningXYZ"), &Value::Null);
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("tuningXYZ"));
-    }
-
-    #[test]
-    fn test_song_overrides_accept_tuning_exact() {
-        let config = Config::defaults();
-        let mut warnings = Vec::new();
-        let overrides = vec![("tuning", "[\"E2\",\"A2\",\"D3\",\"G3\",\"B3\",\"E4\"]")];
-        let config = config.with_song_overrides(&overrides, &mut warnings);
-        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        match config.get("tuning") {
-            Value::Array(arr) => assert_eq!(arr.len(), 6),
-            other => panic!("expected array, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn test_song_overrides_malformed_value_warns() {
         let config = Config::defaults();
         let mut warnings = Vec::new();
@@ -1968,7 +1856,11 @@ mod tests {
         let overrides = vec![(deep_key.as_str(), "1")];
         let config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("failed to apply song override"));
+        assert!(
+            warnings[0]
+                .message
+                .contains("failed to apply song override")
+        );
         // Config should remain unchanged
         assert_eq!(config.get_path("pdf.margins.top"), &Value::Number(56.0));
     }
@@ -1981,7 +1873,11 @@ mod tests {
         let overrides: Vec<(&str, &str)> = (0..1002).map(|_| ("settings.transpose", "1")).collect();
         let _config = config.with_song_overrides(&overrides, &mut warnings);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("too many song-level config overrides"));
+        assert!(
+            warnings[0]
+                .message
+                .contains("too many song-level config overrides")
+        );
     }
 
     // --- Additional edge case coverage (#580) ---
@@ -2042,7 +1938,9 @@ mod tests {
         assert!(!result.delegate_enabled(Delegate::Abc2svg));
         // Delegate keys should be blocked — a warning should be emitted.
         assert!(
-            warnings.iter().any(|w| w.contains("cannot be overridden")),
+            warnings
+                .iter()
+                .any(|w| w.message.contains("cannot be overridden")),
             "delegate override should be blocked: {warnings:?}"
         );
     }
@@ -2069,9 +1967,12 @@ mod tests {
     #[test]
     fn preset_or_inline_reports_a_spec_that_is_neither_a_preset_nor_rrjson() {
         let err = Config::preset_or_inline(Some("{ not rrjson")).expect_err("must not resolve");
+        assert!(matches!(err, ConfigError::Inline { .. }), "{err:?}");
         assert!(
-            err.starts_with("not a known preset and not valid RRJSON: "),
+            err.to_string()
+                .starts_with("not a known preset and not valid RRJSON: "),
             "{err}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

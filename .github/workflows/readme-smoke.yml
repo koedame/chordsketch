@@ -219,7 +219,7 @@ jobs:
     # check (.github/workflows/readme-sync.yml) does not catch this
     # automatically because the version string lives only here.
     env:
-      WASM_VERSION: "0.11.0"
+      WASM_VERSION: "0.12.0"
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -318,7 +318,7 @@ jobs:
     # gzipped. Same pinning + release-cut tolerance pattern as the
     # `npm-wasm` job above.
     env:
-      WASM_EXPORT_VERSION: "0.11.0"
+      WASM_EXPORT_VERSION: "0.12.0"
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -779,7 +779,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Homebrew
-        uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2 # master
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # master
 
       - name: Install
         run: |
@@ -894,16 +894,6 @@ jobs:
 
   macports:
     name: MacPorts (macOS)
-    # WORKAROUND: disabled until the port in the MacPorts ports tree
-    # installs again. `port install chordsketch` stops at
-    # `Checksum mismatch for chordsketch-0.9.0.tar.gz`, and what it
-    # checks is the upstream Portfile (textproc/chordsketch), so no
-    # change in this repository can turn the job green. Left running
-    # it fails every pull request and every scheduled run for the same
-    # reason. Tracked in #3077; remove this `if:` once the port in the
-    # tree installs. The in-tree Portfile is still linted by
-    # `macports-smoke.yml`.
-    if: false
     # `port install` needs a real macOS host; MacPorts targets darwin
     # only. Same host constraint as `homebrew-cask` above.
     runs-on: macos-latest
@@ -1170,10 +1160,10 @@ jobs:
             # release or the daily smoke silently stops resolving the new
             # one. scripts/check-version-consistency.py holds them at the
             # workspace's major.minor, and its --set moves them.
-            CORE_DEP='chordsketch-chordpro = "^0.11"'
-            RENDER_DEP='chordsketch-render-text = "^0.11"'
-            IREAL_DEP='chordsketch-ireal = "^0.11"'
-            IREAL_RENDER_DEP='chordsketch-render-ireal = "^0.11"'
+            CORE_DEP='chordsketch-chordpro = "^0.12"'
+            RENDER_DEP='chordsketch-render-text = "^0.12"'
+            IREAL_DEP='chordsketch-ireal = "^0.12"'
+            IREAL_RENDER_DEP='chordsketch-render-ireal = "^0.12"'
             INCLUDE_IREAL=1
             MODE="crates.io published (ChordPro + iReal, ${CORE_DEP##* = })"
           fi
@@ -1193,10 +1183,29 @@ jobs:
               echo "$IREAL_RENDER_DEP"
             fi
           } > "$SCRATCH/Cargo.toml"
+          # The published 0.11 text renderer has `render_song`; the workspace
+          # has `render`. Remove the first branch once the pins move past 0.11.
+          if [[ "$RENDER_DEP" == *'"^0.11"'* ]]; then
+            cat > "$SCRATCH/src/chordpro.rs" << 'EOF'
+          pub fn render_text(input: &str) -> String {
+              let song = chordsketch_chordpro::parse(input).unwrap();
+              chordsketch_render_text::render_song(&song)
+          }
+          EOF
+          else
+            cat > "$SCRATCH/src/chordpro.rs" << 'EOF'
+          use chordsketch_chordpro::RenderOptions;
+          use chordsketch_render_text::render;
+
+          pub fn render_text(input: &str) -> String {
+              let result = render(input, &RenderOptions::new()).expect("input within the size limit");
+              result.output
+          }
+          EOF
+          fi
           if [ "$INCLUDE_IREAL" = "1" ]; then
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parse;
-          use chordsketch_render_text::render_song;
+          mod chordpro;
 
           use chordsketch_ireal::parse as parse_ireal;
           use chordsketch_render_ireal::{render_svg, RenderOptions};
@@ -1204,8 +1213,7 @@ jobs:
           fn main() {
               // --- ChordPro snippet (mirrors README ## Library Usage) ---
               let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-              let song = parse(input).unwrap();
-              let text = render_song(&song);
+              let text = chordpro::render_text(input);
               println!("{text}");
 
               assert!(text.contains("Amazing Grace"), "missing title in output: {text}");
@@ -1227,13 +1235,11 @@ jobs:
           EOF
           else
             cat > "$SCRATCH/src/main.rs" << 'EOF'
-          use chordsketch_chordpro::parse;
-          use chordsketch_render_text::render_song;
+          mod chordpro;
 
           fn main() {
               let input = "{title: Amazing Grace}\n{subtitle: Traditional}\n\n[G]Amazing [G7]grace, how [C]sweet the [G]sound";
-              let song = parse(input).unwrap();
-              let text = render_song(&song);
+              let text = chordpro::render_text(input);
               println!("{text}");
 
               // Assertions: the rendered output must contain the title,

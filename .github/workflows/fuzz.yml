@@ -100,7 +100,7 @@ jobs:
             seeds: "*/fixtures/*"
           - target: musicxml
             surface: MusicXML importer
-            crate: convert-musicxml
+            crate: convert
             dict: musicxml.dict
             seeds: "*.xml"
     outputs:
@@ -122,11 +122,9 @@ jobs:
           # Sanitizer instrumentation is nightly-only.
           toolchain: nightly
 
-      - uses: ./.github/actions/rust-cache
-        with:
-          shared-key: fuzz-${{ matrix.crate }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # No `rust-cache`: the three entries held 420 MiB of the repository's
+      # 10 GiB pool, and installing cargo-fuzz and building a target from
+      # nothing takes about a minute of a job that fuzzes for fifteen.
       - name: Install cargo-fuzz
         # Pinned: `taiki-e/install-action` has no manifest for cargo-fuzz, and
         # an unpinned install would let a new release change what this job

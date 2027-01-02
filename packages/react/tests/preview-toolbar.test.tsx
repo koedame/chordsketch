@@ -8,13 +8,11 @@ const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF"
 
 function makePdfStub(): {
   default: ReturnType<typeof vi.fn>;
-  render_pdf: ReturnType<typeof vi.fn>;
-  render_pdf_with_options: ReturnType<typeof vi.fn>;
+  renderPdf: ReturnType<typeof vi.fn>;
 } {
   return {
     default: vi.fn(async () => undefined),
-    render_pdf: vi.fn(() => PDF_BYTES),
-    render_pdf_with_options: vi.fn(() => PDF_BYTES),
+    renderPdf: vi.fn(() => PDF_BYTES),
   };
 }
 
@@ -43,9 +41,9 @@ describe('<PreviewToolbar>', () => {
     expect(screen.getByRole('group', { name: 'Export' })).toBeTruthy();
   });
 
-  test('forwards exportFilename to the inner <PdfExport> download anchor', async () => {
+  test('forwards pdfFilename to the inner <PdfExport> download anchor', async () => {
     // The toolbar wraps <PdfExport> and is responsible for plumbing
-    // `exportFilename` through to `<PdfExport filename={...}>`. If a
+    // `pdfFilename` through to `<PdfExport filename={...}>`. If a
     // future refactor drops or renames the prop, the underlying anchor
     // falls back to the <PdfExport> default (`chordsketch-output.pdf`),
     // and the user receives the wrong filename on click with zero
@@ -76,7 +74,7 @@ describe('<PreviewToolbar>', () => {
           onSourceChange={vi.fn()}
           transpose={0}
           onTransposeChange={vi.fn()}
-          exportFilename="my-song.pdf"
+          pdfFilename="my-song.pdf"
           wasmLoader={makePdfLoader(stub)}
           pdfExportComponent={PdfExport}
         />,
@@ -93,13 +91,10 @@ describe('<PreviewToolbar>', () => {
       // stub wired: a regression that dropped `source` would also
       // surface here, not silently in production. The toolbar always
       // passes `options={{ transpose }}` with the current value (here
-      // `0`), so `usePdfExport` routes through `render_pdf_with_options`
-      // rather than `render_pdf` per the branch at
-      // `packages/react/src/use-pdf-export.ts:187-189`.
-      expect(stub.render_pdf_with_options).toHaveBeenCalledWith(SAMPLE, {
+      // `0`).
+      expect(stub.renderPdf).toHaveBeenCalledWith(SAMPLE, {
         transpose: 0,
       });
-      expect(stub.render_pdf).not.toHaveBeenCalled();
     } finally {
       // Restore the anchor-click prototype mock unconditionally so
       // subsequent tests in this file (or in tests sharing the jsdom
