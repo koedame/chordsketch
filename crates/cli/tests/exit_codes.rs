@@ -262,12 +262,13 @@ fn a_failed_write_to_stdout_exits_74() {
         .write(true)
         .open("/dev/full")
         .unwrap();
-    let status = std::process::Command::new(assert_cmd::cargo::cargo_bin("chordsketch"))
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("chordsketch"))
         .arg(fixture("simple.cho"))
         .stdout(full)
-        .status()
+        .output()
         .unwrap();
-    assert_eq!(status.code(), Some(74));
+    assert_eq!(output.status.code(), Some(74));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No space left on device"));
 }
 
 // --- 76: the MCP handshake failed ---
