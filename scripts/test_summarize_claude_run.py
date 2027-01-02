@@ -191,11 +191,15 @@ class WorkflowTests(unittest.TestCase):
         commands = {rule[5:-4].split()[0] for rule in self.allowed_tools() if rule.startswith("Bash(")}
         self.assertFalse(commands & {"env", "printenv", "curl", "wget", "sh", "bash", "ssh", "nc", "openssl"})
 
-    def test_gh_is_allowed_only_for_reading_pull_requests_issues_and_runs(self) -> None:
+    def test_gh_is_limited_to_reading_and_to_editing_a_pull_request(self) -> None:
         for rule in self.allowed_tools():
-            if rule.startswith("Bash(gh"):
+            if rule.startswith("Bash(gh") and rule != "Bash(gh pr edit:*)":
                 with self.subTest(rule=rule):
                     self.assertRegex(rule, r"^Bash\(gh (pr|issue|run) (diff|view|checks|list):\*\)$")
+
+    def test_the_review_can_record_deferred_items_in_the_pull_request_body(self) -> None:
+        # claude-review.yml asks for them under a "Deferred" heading there.
+        self.assertIn("Bash(gh pr edit:*)", self.allowed_tools())
 
     def test_git_is_allowed_only_by_subcommand_and_never_for_config_or_remote(self) -> None:
         for rule in self.allowed_tools():
